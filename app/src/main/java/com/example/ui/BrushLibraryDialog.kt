@@ -326,6 +326,21 @@ fun BrushLibraryDialog(
                   onClick = { onSelectPencil(PencilPalette.HATCHING) }
                 )
               }
+
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+              ) {
+                // Neon Glow Pen (নিয়ন গ্লো পেন)
+                BrushItemCard(
+                  name = "Neon Glow (নিয়ন পেন)",
+                  badge = "GLOW",
+                  iconText = "⚡",
+                  isSelected = !isEraser && activePencil.code == "NEON_GLOW",
+                  badgeColor = Color(0xFF00FFCC),
+                  onClick = { onSelectPencil(PencilPalette.NEON_GLOW) }
+                )
+              }
             }
           }
 

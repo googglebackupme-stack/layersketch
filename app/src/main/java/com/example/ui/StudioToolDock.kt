@@ -59,7 +59,17 @@ fun StudioToolDock(
   layersCount: Int = 1,
   onToggleLayers: () -> Unit = {},
   onUndo: () -> Unit = {},
-  onUndoLongClick: () -> Unit = {}
+  onUndoLongClick: () -> Unit = {},
+  symmetryMode: com.example.model.SymmetryMode = com.example.model.SymmetryMode.OFF,
+  onOpenSymmetry: () -> Unit = {},
+  stabilizerStrength: com.example.model.StabilizerStrength = com.example.model.StabilizerStrength.SMOOTH,
+  onOpenStabilizer: () -> Unit = {},
+  isGridActive: Boolean = false,
+  onOpenGrid: () -> Unit = {},
+  paperTexture: com.example.model.PaperTextureType = com.example.model.PaperTextureType.COLD_PRESS,
+  onOpenPaperTexture: () -> Unit = {},
+  isTracingTextActive: Boolean = false,
+  onOpenTracingText: () -> Unit = {}
 ) {
   val pencilScrollState = rememberScrollState()
 
@@ -251,6 +261,19 @@ fun StudioToolDock(
         }
       )
 
+      // 5h. Neon Glow Pen (নিয়ন গ্লো পেন)
+      ToolTabButton(
+        title = "নিয়ন পেন",
+        icon = "⚡",
+        isSelected = !isEraser && !isPanMode && activePencil.code == "NEON_GLOW",
+        activeColor = Color(0xFF00FFCC),
+        onClick = {
+          onTogglePanMode(false)
+          onToggleEraser(false)
+          onSelectPencil(PencilPalette.NEON_GLOW)
+        }
+      )
+
       // 6. Dedicated Eraser Tool (মুছনি)
       ToolTabButton(
         title = "মুছনি",
@@ -270,6 +293,51 @@ fun StudioToolDock(
         isSelected = false,
         activeColor = Color(0xFF0284C7),
         onClick = onUndo
+      )
+
+      // 6.2 Smart Symmetry Mirror Tool (সিমেট্রি মিরর)
+      ToolTabButton(
+        title = if (symmetryMode != com.example.model.SymmetryMode.OFF) "সিমেট্রি (${symmetryMode.icon})" else "সিমেট্রি",
+        icon = "🪞",
+        isSelected = symmetryMode != com.example.model.SymmetryMode.OFF,
+        activeColor = Color(0xFF0284C7),
+        onClick = onOpenSymmetry
+      )
+
+      // 6.3 Smooth Stroke Stabilizer (স্ট্রোক স্ট্যাবিলাইজার)
+      ToolTabButton(
+        title = if (stabilizerStrength != com.example.model.StabilizerStrength.OFF) "স্মুথ (${stabilizerStrength.levelPercent}%)" else "স্মুথ",
+        icon = "✨",
+        isSelected = stabilizerStrength != com.example.model.StabilizerStrength.OFF,
+        activeColor = Color(0xFF16A34A),
+        onClick = onOpenStabilizer
+      )
+
+      // 6.4 Artist Proportion Grid (প্রপোরশন গ্রিড)
+      ToolTabButton(
+        title = if (isGridActive) "গ্রিড অন" else "গ্রিড",
+        icon = "📐",
+        isSelected = isGridActive,
+        activeColor = Color(0xFF0284C7),
+        onClick = onOpenGrid
+      )
+
+      // 6.4.5 Tracing Text Guide (ফন্টে সাজিয়ে হাত ঘোরানো — এক্সপোর্টে আসবে না)
+      ToolTabButton(
+        title = if (isTracingTextActive) "ট্রেসিং অন" else "ট্রেসিং",
+        icon = "🔤",
+        isSelected = isTracingTextActive,
+        activeColor = Color(0xFF7C3AED),
+        onClick = onOpenTracingText
+      )
+
+      // 6.5 Textured Canvas Paper (টেক্সচার্ড পেপার)
+      ToolTabButton(
+        title = "পেপার",
+        icon = "📜",
+        isSelected = false,
+        activeColor = Color(0xFFD97706),
+        onClick = onOpenPaperTexture
       )
 
       // 7. Move / Pan Canvas Tool (ক্যানভাস নাড়ানো)

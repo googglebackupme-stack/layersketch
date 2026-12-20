@@ -18,7 +18,8 @@ import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChangeHistory
 import androidx.compose.material.icons.filled.Crop
-import androidx.compose.material.icons.filled.FormatColorFill
+import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Straighten
@@ -48,7 +49,11 @@ fun ToolsMenuDialog(
   onAddPhotoClick: () -> Unit,
   onTransformPhotoClick: () -> Unit,
   onOpenCanvasSetup: () -> Unit = {},
-  onOpenLayers: () -> Unit = {}
+  onOpenLayers: () -> Unit = {},
+  onSymmetryClick: () -> Unit = {},
+  onStabilizerClick: () -> Unit = {},
+  onGridClick: () -> Unit = {},
+  onPaperTextureClick: () -> Unit = {}
 ) {
   Dialog(onDismissRequest = onDismiss) {
     Column(
@@ -69,14 +74,17 @@ fun ToolsMenuDialog(
         Text("✕", fontSize = 16.sp, color = Color(0xFF94A3B8), modifier = Modifier.clickable(onClick = onDismiss).padding(4.dp))
       }
 
-      // Row 1: Selection, Transform, Canvas Setup
+      // Row 1: Paper Texture, Transform, Canvas Setup
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        ToolGridItem("সিলেকশন", Icons.Default.Crop) { onDismiss() }
+        ToolGridItem("টেক্সচার্ড পেপার\n(Watercolour)", Icons.Default.Palette, isHighlight = true) {
+          onPaperTextureClick()
+          onDismiss()
+        }
         ToolGridItem("ছবি ট্রান্সফর্ম", Icons.Default.OpenWith) {
           onTransformPhotoClick()
           onDismiss()
         }
-        ToolGridItem("ক্যানভাস রঙ ও ব্যাকগ্রাউন্ড", Icons.Default.FormatColorFill, isHighlight = true) {
+        ToolGridItem("ক্যানভাস সাইজ\nও মাপ", Icons.Default.Straighten, isHighlight = true) {
           onOpenCanvasSetup()
           onDismiss()
         }
@@ -84,8 +92,14 @@ fun ToolsMenuDialog(
 
       // Row 2: Guides, Symmetry, Draw Styles (Shapes)
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        ToolGridItem("গাইড রুলার", Icons.Default.Straighten) { onDismiss() }
-        ToolGridItem("সিমেট্রি", Icons.Default.AutoAwesome) { onDismiss() }
+        ToolGridItem("প্রপোরশন গ্রিড\n(৩x৩ / ৪x৪)", Icons.Default.GridOn, isHighlight = true) {
+          onGridClick()
+          onDismiss()
+        }
+        ToolGridItem("সিমেট্রি মিরর", Icons.Default.AutoAwesome, isHighlight = true) {
+          onSymmetryClick()
+          onDismiss()
+        }
         ToolGridItem("শেপ আর্ট", Icons.Default.ChangeHistory) {
           onAddShapeClick()
           onDismiss()
@@ -94,12 +108,15 @@ fun ToolsMenuDialog(
 
       // Row 3: Steady Stroke, Import Image, Text
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        ToolGridItem("স্মুথ স্ট্রোক", Icons.Default.Straighten) { onDismiss() }
+        ToolGridItem("স্মুথ স্ট্রোক", Icons.Default.Straighten, isHighlight = true) {
+          onStabilizerClick()
+          onDismiss()
+        }
         ToolGridItem("ছবি যুক্ত করুন", Icons.Default.AddPhotoAlternate) {
           onAddPhotoClick()
           onDismiss()
         }
-        ToolGridItem("টেক্সট যোগ", Icons.Default.TextFields) {
+        ToolGridItem("ট্রেসিং টেক্সট\n(ফন্ট গাইড)", Icons.Default.TextFields, isHighlight = true) {
           onAddTextClick()
           onDismiss()
         }

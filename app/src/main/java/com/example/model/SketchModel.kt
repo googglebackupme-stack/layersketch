@@ -40,12 +40,12 @@ object CanvasPresets {
   val YOUTUBE_HD = CanvasSize("ইউটিউব / ফুল এইচডি", 1920f, 1080f, "1920 × 1080 px (16:9)")
 
   val ALL = listOf(
+    STORY_HD,
     SQUARE,
     A4_PORTRAIT,
     A4_LANDSCAPE,
     A5_PORTRAIT,
     A5_LANDSCAPE,
-    STORY_HD,
     YOUTUBE_HD
   )
 }
@@ -92,6 +92,7 @@ enum class DrawingToolType {
   HATCHING,
   MARKER,
   PEN,
+  NEON_GLOW,
   ERASER
 }
 
@@ -317,6 +318,21 @@ object PencilPalette {
     toolType = DrawingToolType.MARKER
   )
 
+  // 11. Neon Glow Pen (নিয়ন গ্লো পেন) - Vibrant glowing neon light strokes with vivid luminescence
+  val NEON_GLOW = PencilGrade(
+    code = "NEON_GLOW",
+    name = "Neon Glow Pen (নিয়ন গ্লো পেন)",
+    hardness = "Luminescent Glow",
+    baseWidth = 4.8f,
+    baseOpacity = 1.0f,
+    graphiteColor = Color(0xFF00FFCC),
+    grain = 0f,
+    shadowWidthMultiplier = 2.4f,
+    shadowAlphaMultiplier = 0.45f,
+    coreAlpha = 1.0f,
+    toolType = DrawingToolType.NEON_GLOW
+  )
+
   // Razor-sharp authentic graphite pencils: with soft graphite shadow, dense core & real grain matching Image 2
   val PENCILS = listOf(
     PencilGrade("4H", "4H Pencil", "Extra Fine Hard", 1.4f, 0.32f, Color(0xFF6E7682), 0.05f, 1.22f, 0.12f, 0.85f),
@@ -351,6 +367,7 @@ object PencilPalette {
     if (code == "HATCHING") return HATCHING
     if (code == "PEN") return PEN
     if (code == "MARKER") return MARKER
+    if (code == "NEON_GLOW") return NEON_GLOW
     return PENCILS.find { it.code == code } ?: PENCILS[7] // default 2B
   }
 }
@@ -406,10 +423,16 @@ data class Layer(
   var imageScale: Float = 1.0f,
   var imageRotation: Float = 0f,
 
-  // Text Layer Specific
+  // Text Layer Specific (Tracing Text Guide — excluded from export)
   var text: String = "",
-  var textColor: Color = Color(0xFF1E293B),
-  var textSize: Float = 44f,
+  var textColor: Color = Color(0xFF0F172A),
+  var textSize: Float = 108f,
+  var textFontStyle: TracingFontStyle = TracingFontStyle.HIND_SILIGURI,
+  var isTracingGuide: Boolean = true,
+  var textLineSpacing: Float = 1.42f,
+  var textAlignCenter: Boolean = true,
+  var textOffsetX: Float = 0f,
+  var textOffsetY: Float = 0f,
 
   // Shape Layer Specific
   var shapeType: ShapeType = ShapeType.RECTANGLE,
@@ -420,6 +443,7 @@ data class Layer(
   var backgroundColor: Color = Color.White,
   var backgroundImageBitmap: ImageBitmap? = null,
   var backgroundImageUri: String? = null,
+  var paperTexture: PaperTextureType = PaperTextureType.COLD_PRESS,
 
   // Global Layer Transform
   var offsetX: Float = 0f,
@@ -428,5 +452,201 @@ data class Layer(
   var height: Float = 1080f,
   var scale: Float = 1f,
   var rotation: Float = 0f,
-  val keyframes: MutableList<Keyframe> = mutableListOf()
+  val keyframes: MutableList<Keyframe> = mutableListOf(),
+
+  // Alpha Lock & Clipping Mask (শুধুমাত্র রেখার ভেতরে রঙ ও শেডিং সীমাবদ্ধ রাখা)
+  var isAlphaLocked: Boolean = false,
+  var isClippingMask: Boolean = false
 )
+
+enum class TracingFontStyle(
+  val id: String,
+  val label: String,
+  val categoryLabel: String,
+  val sampleText: String,
+  val fontResId: Int
+) {
+  HIND_SILIGURI(
+    id = "hind_siliguri",
+    label = "হিন্দ শিলিগুড়ি",
+    categoryLabel = "বাংলা পরিষ্কার",
+    sampleText = "আমার সোনার বাংলা",
+    fontResId = com.example.R.font.hind_siliguri
+  ),
+  TIRO_BANGLA(
+    id = "tiro_bangla",
+    label = "তিরো বাংলা",
+    categoryLabel = "বাংলা ক্লাসিক",
+    sampleText = "সুন্দর হাতের লেখা",
+    fontResId = com.example.R.font.tiro_bangla
+  ),
+  GALADA(
+    id = "galada",
+    label = "গালাদা ক্যালিগ্রাফি",
+    categoryLabel = "বাংলা আর্টিস্টিক",
+    sampleText = "কলমের জাদু",
+    fontResId = com.example.R.font.galada
+  ),
+  CAVEAT(
+    id = "caveat",
+    label = "Caveat",
+    categoryLabel = "English Hand",
+    sampleText = "Beautiful Writing",
+    fontResId = com.example.R.font.caveat
+  ),
+  DANCING_SCRIPT(
+    id = "dancing_script",
+    label = "Dancing Script",
+    categoryLabel = "English Cursive",
+    sampleText = "Calligraphy Art",
+    fontResId = com.example.R.font.dancing_script
+  ),
+  PLAYFAIR_DISPLAY(
+    id = "playfair_display",
+    label = "Playfair Display",
+    categoryLabel = "English Serif",
+    sampleText = "Classic Letters",
+    fontResId = com.example.R.font.playfair_display
+  )
+}
+
+enum class PaperTextureType(
+  val id: String,
+  val title: String,
+  val icon: String,
+  val subtitle: String,
+  val toothGrain: Float,
+  val fiberDensity: Float
+) {
+  SMOOTH("smooth", "ক্রিস্প আর্ট পেপার (Smooth)", "📄", "মসৃণ হট-প্রেস আর্ট পেপার", 0f, 0f),
+  COLD_PRESS("cold_press", "কোল্ড-প্রেস ওয়াটারকালার (Cold-Press)", "🎨", "রাফ ওয়াটারকালার পেপারের বুনট ও খাঁজ", 0.65f, 0.45f),
+  ROUGH_CHARCOAL("rough_charcoal", "খসখসে চারকোল শিট (Charcoal Sheet)", "✏️", "ভারী দানাদার গ্রাফাইট ও কয়লা স্কেচিং শিট", 0.85f, 0.65f),
+  VINTAGE_KRAFT("vintage_kraft", "ভিন্টেজ খাকি পার্চমেন্ট (Kraft Sheet)", "📜", "অ্যান্টিক ফাইবার ও ভিন্টেজ আর্ট টেক্সচার", 0.50f, 0.70f),
+  CANVAS_GRAIN("canvas_grain", "লিলেন ক্যানভাস বোর্ড (Linen Canvas)", "🖼️", "ভারী বোনা লিলেন আর্ট ক্যানভাস বোর্ড", 0.75f, 0.80f)
+}
+
+enum class ProportionGridType(
+  val id: String,
+  val title: String,
+  val icon: String,
+  val description: String,
+  val divisionsX: Int,
+  val divisionsY: Int,
+  val isWritingGrid: Boolean = false
+) {
+  OFF("off", "গ্রিড বন্ধ (Off)", "✕", "কোনো গ্রিড প্রদর্শিত হবে না", 0, 0, false),
+  // Writing & Calligraphy Ruled Guides (বাংলা ও ইংরেজি লেখালেখি)
+  RULED_WIDE("ruled_wide", "রুলড লাইন — চওড়া", "📝", "বড় বাংলা ও ইংরেজি লেখার সোজা খাতার দাগ", 0, 8, true),
+  RULED_FINE("ruled_fine", "নোটবুক লাইন — সরু", "📓", "ছোট ও পরিপাটি লেখার ঘন সোজা দাগ", 0, 13, true),
+  BANGLA_MATRA("bangla_matra", "বাংলা মাত্রা ও বেসলাইন", "অ", "উপরে মাত্রা, মাঝের বডি ও নিচে কার/ফলার মাপ", 0, 6, true),
+  ENGLISH_FOUR_LINE("english_four", "ইংরেজি ফোর-লাইন", "Aa", "হ্যান্ডরাইটিং ও ক্যালিগ্রাফির ৪-দাগ গাইড", 0, 5, true),
+  CALLIGRAPHY_SLANT("slant_55", "ক্যালিগ্রাফি স্ল্যান্ট (৫৫°)", "✒️", "বাঁকা ও স্টাইলিশ অক্ষর লেখার কোণ গাইড", 0, 6, true),
+  // Classic Drawing & Portrait Proportion Grids
+  RULE_OF_THIRDS("thirds", "৩x৩ রুল অব থার্ডস (Rule of Thirds)", "📐", "পোর্ট্রেট ফোকাস ও ৩ ভাগে ৩ ভাগ অনুপাত", 3, 3, false),
+  GRID_4X4("grid_4", "৪x৪ ক্লাসিক গ্রিড (16 Blocks)", "▦", "মুখের অ্যানাটমি ও চোখের মাপ (১৬ ঘর)", 4, 4, false),
+  GRID_8X8("grid_8", "৮x৮ হাই-ডিটেইল গ্রিড (64 Blocks)", "▦", "চোখ, নাক, ঠোঁট নিখুঁত মাপার ফাইন গ্রিড (৬৪ ঘর)", 8, 8, false),
+  DIAGONAL("diagonal", "ডায়াগনাল ক্রস গাইড (Diagonal Cross)", "⤢", "পার্সপেক্টিভ ও ব্যালান্স ক্রস অক্ষ", 2, 2, false)
+}
+
+enum class GridLineStyle(val label: String) {
+  DOTTED("মৃদু ডটেড ফোটা"),
+  DASHED("ড্যাশড সূক্ষ্ম রেখা"),
+  SOLID("হালকা সলিড লাইন")
+}
+
+data class ArtistGridConfig(
+  val type: ProportionGridType = ProportionGridType.OFF,
+  val opacity: Float = 0.55f,
+  val lineStyle: GridLineStyle = GridLineStyle.SOLID,
+  val showCoordinates: Boolean = true,
+  val showMarginLine: Boolean = true,
+  val lineSpacingScale: Float = 1.0f,
+  val color: Color = Color(0xFF2563EB)
+)
+
+enum class SymmetryMode(val displayName: String, val icon: String, val description: String) {
+  OFF("অফ (Off)", "✕", "সাধারণ ফ্রিহ্যান্ড ড্রয়িং"),
+  VERTICAL("ভার্টিক্যাল (পোর্ট্রেট মিরর)", "🪞", "বাম পাশে চোখ/নাক আঁকলে ডানে নিখুঁত তৈরি হবে"),
+  HORIZONTAL("হরাইজন্টাল (আড়াআড়ি)", "⬍", "উপর-নিচে সমান মিরর"),
+  QUAD("৪-অক্ষ (Quad Mirror)", "✚", "চার কোণে একযোগে ৪টি প্রতিবিম্ব"),
+  RADIAL_8("রেডিয়াল মান্ডালা (Mandala 8x)", "☸", "৮-অক্ষে অপূর্ব সার্কুলার মান্ডালা আর্ট")
+}
+
+enum class StabilizerStrength(val displayName: String, val levelPercent: Int, val weight: Float) {
+  OFF("অফ (Raw Freehand)", 0, 0.0f),
+  LIGHT("হালকা স্ট্যাবিলাইজার (Light 30%)", 30, 0.35f),
+  SMOOTH("মাখনের মতো স্মুথ (Smooth 65%)", 65, 0.65f),
+  STREAMLINE("আল্ট্রা স্ট্রিমলাইন (Streamline 85%)", 85, 0.85f)
+}
+
+/**
+ * Generates symmetric stroke points for mirroring and mandala drawing
+ */
+object SymmetryCalculator {
+  fun computeSymmetricSets(
+    points: List<StrokePoint>,
+    mode: SymmetryMode,
+    canvasWidth: Float,
+    canvasHeight: Float
+  ): List<List<StrokePoint>> {
+    if (points.isEmpty() || mode == SymmetryMode.OFF) return emptyList()
+
+    val cx = canvasWidth / 2f
+    val cy = canvasHeight / 2f
+    val result = mutableListOf<List<StrokePoint>>()
+
+    when (mode) {
+      SymmetryMode.OFF -> {}
+      SymmetryMode.VERTICAL -> {
+        // Vertical Mirror: Left <-> Right (Perfect for portrait faces, eyes, and eyebrows)
+        result.add(points.map { pt ->
+          val mirroredX = 2 * cx - pt.offset.x
+          pt.copy(offset = Offset(mirroredX, pt.offset.y))
+        })
+      }
+      SymmetryMode.HORIZONTAL -> {
+        // Horizontal Mirror: Top <-> Bottom
+        result.add(points.map { pt ->
+          val mirroredY = 2 * cy - pt.offset.y
+          pt.copy(offset = Offset(pt.offset.x, mirroredY))
+        })
+      }
+      SymmetryMode.QUAD -> {
+        // 4-Quadrant Symmetry
+        // 1. Mirror X
+        result.add(points.map { pt ->
+          pt.copy(offset = Offset(2 * cx - pt.offset.x, pt.offset.y))
+        })
+        // 2. Mirror Y
+        result.add(points.map { pt ->
+          pt.copy(offset = Offset(pt.offset.x, 2 * cy - pt.offset.y))
+        })
+        // 3. Mirror Both X & Y
+        result.add(points.map { pt ->
+          pt.copy(offset = Offset(2 * cx - pt.offset.x, 2 * cy - pt.offset.y))
+        })
+      }
+      SymmetryMode.RADIAL_8 -> {
+        // 8-Fold Radial Mandala Symmetry (Rotations & Reflections around center)
+        for (step in 1 until 8) {
+          result.add(points.map { pt ->
+            val dx = pt.offset.x - cx
+            val dy = pt.offset.y - cy
+
+            val (nx, ny) = when (step) {
+              1 -> Pair(-dx, dy)      // Mirror X
+              2 -> Pair(dx, -dy)      // Mirror Y
+              3 -> Pair(-dx, -dy)     // Invert Both (180 deg)
+              4 -> Pair(-dy, dx)      // 90 deg Rotate
+              5 -> Pair(dy, -dx)      // 270 deg Rotate
+              6 -> Pair(dy, dx)       // Diagonal Mirror 1
+              else -> Pair(-dy, -dx)  // Diagonal Mirror 2
+            }
+            pt.copy(offset = Offset(cx + nx, cy + ny))
+          })
+        }
+      }
+    }
+    return result
+  }
+}

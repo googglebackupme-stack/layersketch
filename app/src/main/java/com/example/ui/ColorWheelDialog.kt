@@ -61,6 +61,10 @@ fun ColorWheelDialog(
     Color(0xFF0C0F15), // Deep Black
     Color(0xFF5E6774), // Graphite Grey
     Color(0xFFFFFFFF), // White
+    Color(0xFF00FFCC), // Neon Cyan Glow
+    Color(0xFFFF007F), // Neon Pink Glow
+    Color(0xFF39FF14), // Neon Electric Lime
+    Color(0xFFE11D48), // Watercolor Rose Wash
     Color(0xFFEF4444), // Red
     Color(0xFFF97316), // Orange
     Color(0xFFEAB308), // Yellow

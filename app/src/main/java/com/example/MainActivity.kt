@@ -57,9 +57,11 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -119,8 +121,8 @@ fun SketchbookAppScreen() {
   val context = LocalContext.current
   val coroutineScope = rememberCoroutineScope()
 
-  // Canvas Dimensions State (A4, A5, Square, Story, YouTube, Custom)
-  var currentCanvasSize by remember { mutableStateOf(CanvasPresets.SQUARE) }
+  // Canvas Dimensions State (Default: Reels / Mobile 9:16 Full-Screen)
+  var currentCanvasSize by remember { mutableStateOf(CanvasPresets.STORY_HD) }
   var canvasBackgroundColor by remember { mutableStateOf(Color.White) }
   var canvasBackgroundImage by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
   var isCanvasSizeDialogOpen by remember { mutableStateOf(false) }
@@ -144,11 +146,27 @@ fun SketchbookAppScreen() {
   // Hand Touch Image Resize/Move Mode
   var isImageEditMode by remember { mutableStateOf(false) }
 
-  // Canvas Viewport State (Zoom, Pan, and Hand Rotation)
-  var zoomScale by remember { mutableFloatStateOf(0.68f) }
-  var panOffset by remember { mutableStateOf(Offset(24f, 32f)) }
+  // Canvas Viewport State (Auto-fitted dynamically to available mobile screen)
+  var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+  var hasAppliedInitialFit by remember { mutableStateOf(false) }
+  var zoomScale by remember { mutableFloatStateOf(0.55f) }
+  var panOffset by remember { mutableStateOf(Offset.Zero) }
   var canvasRotation by remember { mutableFloatStateOf(0f) }
   var soloMode by remember { mutableStateOf(false) }
+
+  val fitCanvasToViewport: (CanvasSize) -> Unit = { targetCanvas ->
+    if (viewportSize.width > 0 && viewportSize.height > 0) {
+      val marginFactor = 0.96f
+      val scaleX = (viewportSize.width * marginFactor) / targetCanvas.width
+      val scaleY = (viewportSize.height * marginFactor) / targetCanvas.height
+      val fitZoom = minOf(scaleX, scaleY).coerceIn(0.15f, 3.0f)
+      val offsetX = (viewportSize.width - targetCanvas.width * fitZoom) / 2f
+      val offsetY = (viewportSize.height - targetCanvas.height * fitZoom) / 2f
+      zoomScale = fitZoom
+      panOffset = Offset(offsetX, offsetY)
+      canvasRotation = 0f
+    }
+  }
 
   // Modals & Panels State
   var isLayerPanelOpen by remember { mutableStateOf(false) }
@@ -160,9 +178,23 @@ fun SketchbookAppScreen() {
   var isAddTextDialogOpen by remember { mutableStateOf(false) }
   var isAddShapeDialogOpen by remember { mutableStateOf(false) }
 
+  // Smart Symmetry Mirror & Streamline Stroke Stabilizer State
+  var symmetryMode by remember { mutableStateOf(com.example.model.SymmetryMode.OFF) }
+  var stabilizerStrength by remember { mutableStateOf(com.example.model.StabilizerStrength.SMOOTH) }
+  var isSymmetryStabilizerDialogOpen by remember { mutableStateOf(false) }
+
+  // Artist Proportion Grid 3x3 / 4x4 & Guide Overlay State
+  var artistGridConfig by remember { mutableStateOf(com.example.model.ArtistGridConfig()) }
+  var isArtistGridDialogOpen by remember { mutableStateOf(false) }
+
+  // Textured Canvas Paper State (Cold-press Watercolour & Rough Charcoal Sheet)
+  var paperTexture by remember { mutableStateOf(com.example.model.PaperTextureType.COLD_PRESS) }
+  var isPaperTextureDialogOpen by remember { mutableStateOf(false) }
+
   // Live Layer Recording State (records ONLY the target layer while drawing)
   var isLiveRecording by remember { mutableStateOf(false) }
   var recordingElapsedSeconds by remember { mutableIntStateOf(0) }
+  var lastDrawActivityMs by remember { mutableLongStateOf(0L) }
   val recordedStrokesForTarget = remember { mutableStateListOf<PencilStroke>() }
 
   // Safety & Warning Modals (to prevent accidental recording stop or canvas reset)
@@ -366,12 +398,16 @@ fun SketchbookAppScreen() {
     }
   }
 
-  // Timer for Live Recording
+  // Timer for Live Recording — automatically pauses counting when user takes a break (>12s idle)
   LaunchedEffect(isLiveRecording) {
     if (isLiveRecording) {
+      lastDrawActivityMs = System.currentTimeMillis()
       while (isLiveRecording) {
         delay(1000)
-        recordingElapsedSeconds++
+        val idleMs = System.currentTimeMillis() - lastDrawActivityMs
+        if (idleMs <= 12_000L) {
+          recordingElapsedSeconds++
+        }
       }
     }
   }
@@ -402,57 +438,60 @@ fun SketchbookAppScreen() {
         )
       }
 
+      // Vertically center the starter sketch on the 1080x1920 Reels canvas
+      val yShift = (currentCanvasSize.height - 1080f) / 2f
+
       // Cap outline
       lCaricature.strokes.add(
         makeStroke(listOf(
-          Offset(360f, 260f), Offset(420f, 210f), Offset(540f, 200f),
-          Offset(660f, 220f), Offset(740f, 310f), Offset(710f, 340f),
-          Offset(480f, 330f), Offset(360f, 310f), Offset(360f, 260f)
+          Offset(360f, 260f + yShift), Offset(420f, 210f + yShift), Offset(540f, 200f + yShift),
+          Offset(660f, 220f + yShift), Offset(740f, 310f + yShift), Offset(710f, 340f + yShift),
+          Offset(480f, 330f + yShift), Offset(360f, 310f + yShift), Offset(360f, 260f + yShift)
         ), 4.2f)
       )
 
       // Face contour
       lCaricature.strokes.add(
         makeStroke(listOf(
-          Offset(340f, 400f), Offset(320f, 460f), Offset(340f, 520f),
-          Offset(420f, 580f), Offset(520f, 600f), Offset(630f, 570f),
-          Offset(720f, 490f), Offset(740f, 410f)
+          Offset(340f, 400f + yShift), Offset(320f, 460f + yShift), Offset(340f, 520f + yShift),
+          Offset(420f, 580f + yShift), Offset(520f, 600f + yShift), Offset(630f, 570f + yShift),
+          Offset(720f, 490f + yShift), Offset(740f, 410f + yShift)
         ), 4.2f)
       )
 
       // Eyes & Eyebrows
       lCaricature.strokes.add(
         makeStroke(listOf(
-          Offset(390f, 400f), Offset(430f, 385f), Offset(480f, 400f),
-          Offset(460f, 420f), Offset(410f, 420f), Offset(390f, 400f)
+          Offset(390f, 400f + yShift), Offset(430f, 385f + yShift), Offset(480f, 400f + yShift),
+          Offset(460f, 420f + yShift), Offset(410f, 420f + yShift), Offset(390f, 400f + yShift)
         ), 3.2f)
       )
       lCaricature.strokes.add(
         makeStroke(listOf(
-          Offset(580f, 400f), Offset(630f, 385f), Offset(680f, 405f),
-          Offset(660f, 425f), Offset(610f, 425f), Offset(580f, 400f)
+          Offset(580f, 400f + yShift), Offset(630f, 385f + yShift), Offset(680f, 405f + yShift),
+          Offset(660f, 425f + yShift), Offset(610f, 425f + yShift), Offset(580f, 400f + yShift)
         ), 3.2f)
       )
 
       // Smile & Beard
       lCaricature.strokes.add(
         makeStroke(listOf(
-          Offset(440f, 480f), Offset(490f, 520f), Offset(540f, 525f),
-          Offset(620f, 515f), Offset(660f, 475f)
+          Offset(440f, 480f + yShift), Offset(490f, 520f + yShift), Offset(540f, 525f + yShift),
+          Offset(620f, 515f + yShift), Offset(660f, 475f + yShift)
         ), 4.0f)
       )
       lCaricature.strokes.add(
         makeStroke(listOf(
-          Offset(320f, 520f), Offset(340f, 590f), Offset(420f, 640f),
-          Offset(540f, 660f), Offset(640f, 630f), Offset(720f, 560f), Offset(740f, 500f)
+          Offset(320f, 520f + yShift), Offset(340f, 590f + yShift), Offset(420f, 640f + yShift),
+          Offset(540f, 660f + yShift), Offset(640f, 630f + yShift), Offset(720f, 560f + yShift), Offset(740f, 500f + yShift)
         ), 3.8f)
       )
 
       // Shirt & Shoulders
       lCaricature.strokes.add(
         makeStroke(listOf(
-          Offset(280f, 750f), Offset(360f, 650f), Offset(450f, 620f),
-          Offset(540f, 630f), Offset(650f, 650f), Offset(750f, 750f)
+          Offset(280f, 750f + yShift), Offset(360f, 650f + yShift), Offset(450f, 620f + yShift),
+          Offset(540f, 630f + yShift), Offset(650f, 650f + yShift), Offset(750f, 750f + yShift)
         ), 4.2f)
       )
 
@@ -481,9 +520,11 @@ fun SketchbookAppScreen() {
   BackHandler(
     enabled = isLayerPanelOpen || isBrushLibraryOpen || isColorWheelOpen || isToolsMenuOpen ||
       isPlaybackDialogOpen || isCanvasSizeDialogOpen || isImageTransformDialogOpen ||
-      isAddTextDialogOpen || isAddShapeDialogOpen || isImageEditMode || showUndoHistoryDialog
+      isAddTextDialogOpen || isAddShapeDialogOpen || isImageEditMode || showUndoHistoryDialog ||
+      isSymmetryStabilizerDialogOpen
   ) {
-    if (showUndoHistoryDialog) showUndoHistoryDialog = false
+    if (isSymmetryStabilizerDialogOpen) isSymmetryStabilizerDialogOpen = false
+    else if (showUndoHistoryDialog) showUndoHistoryDialog = false
     else if (isImageEditMode) isImageEditMode = false
     else if (isLayerPanelOpen) isLayerPanelOpen = false
     else if (isCanvasSizeDialogOpen) isCanvasSizeDialogOpen = false
@@ -537,14 +578,24 @@ fun SketchbookAppScreen() {
         onColorWheelClick = { isColorWheelOpen = true },
         onLayersClick = { isLayerPanelOpen = !isLayerPanelOpen },
         onFitClick = {
-          zoomScale = 0.65f
-          panOffset = Offset(24f, 32f)
-          canvasRotation = 0f
+          fitCanvasToViewport(currentCanvasSize)
         }
       )
 
       // 2. Main Studio Canvas with Right-Side Layer Panel (Strictly clipped so zoom never bleeds over topbar)
-      Box(modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
+      Box(
+        modifier = Modifier
+          .weight(1f)
+          .fillMaxWidth()
+          .clipToBounds()
+          .onSizeChanged { measured ->
+            viewportSize = measured
+            if (!hasAppliedInitialFit && measured.width > 0 && measured.height > 0) {
+              hasAppliedInitialFit = true
+              fitCanvasToViewport(currentCanvasSize)
+            }
+          }
+      ) {
         SketchbookCanvas(
           modifier = Modifier.fillMaxSize().clipToBounds(),
           canvasSize = currentCanvasSize,
@@ -587,6 +638,13 @@ fun SketchbookAppScreen() {
             panOffset = newPan
             canvasRotation = newRot
           },
+          onFitClick = {
+            fitCanvasToViewport(currentCanvasSize)
+          },
+          symmetryMode = symmetryMode,
+          stabilizerStrength = stabilizerStrength,
+          artistGridConfig = artistGridConfig,
+          paperTexture = paperTexture,
           onStrokeCompleted = { stroke ->
             if (activeLayer != null) {
               activeLayer.strokes.add(stroke)
@@ -595,6 +653,7 @@ fun SketchbookAppScreen() {
               canvasRevision++
 
               if (isLiveRecording && activeLayer.id == recTargetLayerId) {
+                lastDrawActivityMs = System.currentTimeMillis()
                 recordedStrokesForTarget.add(stroke)
               }
             }
@@ -775,6 +834,20 @@ fun SketchbookAppScreen() {
                   }
                 },
                 onColorWheelClick = { isColorWheelOpen = true },
+                onToggleAlphaLock = { id ->
+                  layers.find { it.id == id }?.let {
+                    it.isAlphaLocked = !it.isAlphaLocked
+                    canvasRevision++
+                    Toast.makeText(context, if (it.isAlphaLocked) "🔒 আলফা লক চালু: শুধুমাত্র আঁকা রেখার ভেতরে রঙ থাকবে" else "🔓 আলফা লক বন্ধ", Toast.LENGTH_SHORT).show()
+                  }
+                },
+                onToggleClippingMask = { id ->
+                  layers.find { it.id == id }?.let {
+                    it.isClippingMask = !it.isClippingMask
+                    canvasRevision++
+                    Toast.makeText(context, if (it.isClippingMask) "✂️ ক্লিপিং মাস্ক চালু" else "✂️ ক্লিপিং মাস্ক বন্ধ", Toast.LENGTH_SHORT).show()
+                  }
+                },
                 onClose = { isLayerPanelOpen = false }
               )
             }
@@ -840,7 +913,17 @@ fun SketchbookAppScreen() {
         layersCount = layers.size,
         onToggleLayers = { isLayerPanelOpen = !isLayerPanelOpen },
         onUndo = performUndo,
-        onUndoLongClick = { showUndoHistoryDialog = true }
+        onUndoLongClick = { showUndoHistoryDialog = true },
+        symmetryMode = symmetryMode,
+        onOpenSymmetry = { isSymmetryStabilizerDialogOpen = true },
+        stabilizerStrength = stabilizerStrength,
+        onOpenStabilizer = { isSymmetryStabilizerDialogOpen = true },
+        isGridActive = artistGridConfig.type != com.example.model.ProportionGridType.OFF,
+        onOpenGrid = { isArtistGridDialogOpen = true },
+        paperTexture = paperTexture,
+        onOpenPaperTexture = { isPaperTextureDialogOpen = true },
+        isTracingTextActive = layers.any { it.type == LayerType.TEXT && it.visible },
+        onOpenTracingText = { isAddTextDialogOpen = true }
       )
     }
 
@@ -855,8 +938,7 @@ fun SketchbookAppScreen() {
         onApplyCanvasConfig = { newSize, newColor, clearBgImage ->
           currentCanvasSize = newSize
           canvasBackgroundColor = newColor
-          zoomScale = (720f / newSize.height.coerceAtLeast(newSize.width)).coerceIn(0.2f, 1.2f)
-          panOffset = Offset(24f, 32f)
+          fitCanvasToViewport(newSize)
           canvasRotation = 0f
 
           val bgLayer = layers.find { it.type == LayerType.BACKGROUND }
@@ -893,22 +975,68 @@ fun SketchbookAppScreen() {
       )
     }
 
-    // Add Text Dialog
+    // Tracing Text Guide Dialog (Bangla & English Calligraphy Fonts — excluded from export)
     if (isAddTextDialogOpen) {
+      val existingGuide = layers.find { it.type == LayerType.TEXT && it.isTracingGuide }
       AddTextDialog(
-        onAddText = { txt, sz ->
-          val lText = Layer(
-            name = "Text: ${txt.take(10)}",
-            type = LayerType.TEXT,
-            text = txt,
-            textSize = sz,
-            textColor = brushColor,
-            width = currentCanvasSize.width,
-            height = currentCanvasSize.height
-          )
-          layers.add(0, lText)
-          activeLayerId = lText.id
-          Toast.makeText(context, "টেক্সট লেয়ার যোগ করা হয়েছে", Toast.LENGTH_SHORT).show()
+        initialText = existingGuide?.text ?: "",
+        initialSize = existingGuide?.textSize ?: 108f,
+        initialOpacity = existingGuide?.opacity ?: 0.48f,
+        initialFontStyle = existingGuide?.textFontStyle ?: com.example.model.TracingFontStyle.HIND_SILIGURI,
+        initialLineSpacing = existingGuide?.textLineSpacing ?: 1.42f,
+        initialAlignCenter = existingGuide?.textAlignCenter ?: true,
+        initialOffsetY = existingGuide?.textOffsetY ?: 0f,
+        onAddText = { config ->
+          if (existingGuide != null) {
+            existingGuide.name = "গাইড: ${config.text.take(10)}"
+            existingGuide.text = config.text
+            existingGuide.textSize = config.size
+            existingGuide.opacity = config.opacity
+            existingGuide.textFontStyle = config.fontStyle
+            existingGuide.textLineSpacing = config.lineSpacing
+            existingGuide.textAlignCenter = config.alignCenter
+            existingGuide.textOffsetY = config.offsetY
+            existingGuide.visible = true
+            existingGuide.locked = true
+            existingGuide.isTracingGuide = true
+          } else {
+            val lText = Layer(
+              name = "গাইড: ${config.text.take(10)}",
+              type = LayerType.TEXT,
+              text = config.text,
+              textSize = config.size,
+              opacity = config.opacity,
+              textColor = Color(0xFF0F172A),
+              textFontStyle = config.fontStyle,
+              textLineSpacing = config.lineSpacing,
+              textAlignCenter = config.alignCenter,
+              textOffsetY = config.offsetY,
+              isTracingGuide = true,
+              locked = true,
+              width = currentCanvasSize.width,
+              height = currentCanvasSize.height
+            )
+            // Place tracing text guide right ABOVE the background layer so user traces directly on top
+            val bgIndex = layers.indexOfLast { it.type == LayerType.BACKGROUND }
+            if (bgIndex >= 0) {
+              layers.add(bgIndex, lText)
+            } else {
+              layers.add(lText)
+            }
+          }
+          // Ensure active layer stays a DRAWING layer so user can trace immediately!
+          if (activeLayer?.type != LayerType.DRAWING) {
+            val drawLayer = layers.find { it.type == LayerType.DRAWING }
+            if (drawLayer != null) {
+              activeLayerId = drawLayer.id
+            }
+          }
+          canvasRevision++
+          Toast.makeText(
+            context,
+            "ট্রেসিং গাইড প্রস্তুত! এখন এর ওপর হাত ঘোরান (এক্সপোর্টে আসবে না)",
+            Toast.LENGTH_LONG
+          ).show()
         },
         onDismiss = { isAddTextDialogOpen = false }
       )
@@ -973,7 +1101,11 @@ fun SketchbookAppScreen() {
           }
         },
         onOpenCanvasSetup = { isCanvasSizeDialogOpen = true },
-        onOpenLayers = { isLayerPanelOpen = true }
+        onOpenLayers = { isLayerPanelOpen = true },
+        onSymmetryClick = { isSymmetryStabilizerDialogOpen = true },
+        onStabilizerClick = { isSymmetryStabilizerDialogOpen = true },
+        onGridClick = { isArtistGridDialogOpen = true },
+        onPaperTextureClick = { isPaperTextureDialogOpen = true }
       )
     }
 
@@ -1015,6 +1147,46 @@ fun SketchbookAppScreen() {
           isEraser = false
         },
         onDismiss = { isColorWheelOpen = false }
+      )
+    }
+
+    // Smart Symmetry Mirror & Streamline Stroke Stabilizer Dialog
+    if (isSymmetryStabilizerDialogOpen) {
+      com.example.ui.SymmetryStabilizerDialog(
+        currentSymmetry = symmetryMode,
+        currentStabilizer = stabilizerStrength,
+        onSelectSymmetry = { symmetryMode = it },
+        onSelectStabilizer = { stabilizerStrength = it },
+        onDismiss = { isSymmetryStabilizerDialogOpen = false }
+      )
+    }
+
+    // Artist Proportion Grid Dialog (৩x৩ / ৪x৪ / ৮x৮ ও ডায়াগনাল অনুপাত গাইড)
+    if (isArtistGridDialogOpen) {
+      com.example.ui.ArtistGridDialog(
+        currentConfig = artistGridConfig,
+        onUpdateConfig = {
+          artistGridConfig = it
+          canvasRevision++
+        },
+        onDismiss = { isArtistGridDialogOpen = false }
+      )
+    }
+
+    // Textured Canvas Paper Dialog (Cold-press Watercolour Paper & Rough Charcoal Sheet)
+    if (isPaperTextureDialogOpen) {
+      com.example.ui.PaperTextureDialog(
+        currentTexture = paperTexture,
+        onSelectTexture = {
+          paperTexture = it
+          val bgLayer = layers.find { l -> l.type == LayerType.BACKGROUND }
+          if (bgLayer != null) {
+            bgLayer.paperTexture = it
+          }
+          canvasRevision++
+          Toast.makeText(context, "${it.title} পেপার টেক্সচার সক্রিয় হয়েছে", Toast.LENGTH_SHORT).show()
+        },
+        onDismiss = { isPaperTextureDialogOpen = false }
       )
     }
 

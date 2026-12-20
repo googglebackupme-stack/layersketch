@@ -71,6 +71,8 @@ fun SketchbookLayerPanel(
   onTransformImageLayer: () -> Unit,
   onDeleteLayer: (String) -> Unit,
   onColorWheelClick: () -> Unit,
+  onToggleAlphaLock: (String) -> Unit = {},
+  onToggleClippingMask: (String) -> Unit = {},
   onClose: () -> Unit = {}
 ) {
   val activeLayer = layers.find { it.id == activeLayerId }
@@ -207,6 +209,60 @@ fun SketchbookLayerPanel(
           colors = SliderDefaults.colors(thumbColor = Color(0xFF007ACC), activeTrackColor = Color(0xFF007ACC)),
           modifier = Modifier.fillMaxWidth().height(20.dp)
         )
+
+        // Alpha Lock & Clipping Mask Chips for Active Drawing Layer
+        if (activeLayer.type == LayerType.DRAWING) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+          ) {
+            // Alpha Lock Button
+            Box(
+              modifier = Modifier
+                .weight(1f)
+                .height(24.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(if (activeLayer.isAlphaLocked) Color(0xFFFEF3C7) else Color(0xFFF1F5F9))
+                .border(
+                  width = 1.dp,
+                  color = if (activeLayer.isAlphaLocked) Color(0xFFD97706) else Color(0xFFCBD5E1),
+                  shape = RoundedCornerShape(4.dp)
+                )
+                .clickable { onToggleAlphaLock(activeLayer.id) },
+              contentAlignment = Alignment.Center
+            ) {
+              Text(
+                text = if (activeLayer.isAlphaLocked) "🔒 লক" else "🔓 আলফা",
+                fontSize = 8.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (activeLayer.isAlphaLocked) Color(0xFFB45309) else Color(0xFF475569)
+              )
+            }
+
+            // Clipping Mask Button
+            Box(
+              modifier = Modifier
+                .weight(1f)
+                .height(24.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(if (activeLayer.isClippingMask) Color(0xFFEDE9FE) else Color(0xFFF1F5F9))
+                .border(
+                  width = 1.dp,
+                  color = if (activeLayer.isClippingMask) Color(0xFF7C3AED) else Color(0xFFCBD5E1),
+                  shape = RoundedCornerShape(4.dp)
+                )
+                .clickable { onToggleClippingMask(activeLayer.id) },
+              contentAlignment = Alignment.Center
+            ) {
+              Text(
+                text = if (activeLayer.isClippingMask) "✂️ মাস্ক" else "✂️ ক্লিপ",
+                fontSize = 8.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (activeLayer.isClippingMask) Color(0xFF6D28D9) else Color(0xFF475569)
+              )
+            }
+          }
+        }
       }
 
       // If active layer is BACKGROUND, show Background Color Picker!
@@ -371,32 +427,60 @@ fun SketchbookLayerPanel(
             }
           }
 
-          // Bottom Record Target Badge Button
-          Box(
+          // Bottom Record Target Badge Button & Alpha/Clip Badges
+          Row(
             modifier = Modifier
               .align(Alignment.BottomCenter)
-              .padding(bottom = 2.dp)
-              .clip(RoundedCornerShape(3.dp))
-              .background(if (isRecTarget) Color(0xFFDC2626) else Color(0x22DC2626))
-              .clickable { onSetRecTarget(layer.id) }
-              .padding(horizontal = 4.dp, vertical = 1.dp)
+              .padding(bottom = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically
           ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
+            if (layer.isAlphaLocked) {
               Box(
                 modifier = Modifier
-                  .size(5.dp)
-                  .clip(CircleShape)
-                  .background(if (isRecTarget) Color.White else Color(0xFFDC2626))
-              )
-              Text(
-                text = if (isRecTarget) "REC" else "Set REC",
-                fontSize = 7.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (isRecTarget) Color.White else Color(0xFFDC2626)
-              )
+                  .clip(RoundedCornerShape(3.dp))
+                  .background(Color(0xFFFEF3C7))
+                  .border(0.5.dp, Color(0xFFD97706), RoundedCornerShape(3.dp))
+                  .padding(horizontal = 2.5.dp, vertical = 0.5.dp)
+              ) {
+                Text("🔒", fontSize = 7.sp)
+              }
+            }
+            if (layer.isClippingMask) {
+              Box(
+                modifier = Modifier
+                  .clip(RoundedCornerShape(3.dp))
+                  .background(Color(0xFFEDE9FE))
+                  .border(0.5.dp, Color(0xFF7C3AED), RoundedCornerShape(3.dp))
+                  .padding(horizontal = 2.5.dp, vertical = 0.5.dp)
+              ) {
+                Text("✂️", fontSize = 7.sp)
+              }
+            }
+            Box(
+              modifier = Modifier
+                .clip(RoundedCornerShape(3.dp))
+                .background(if (isRecTarget) Color(0xFFDC2626) else Color(0x22DC2626))
+                .clickable { onSetRecTarget(layer.id) }
+                .padding(horizontal = 4.dp, vertical = 1.dp)
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+              ) {
+                Box(
+                  modifier = Modifier
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(if (isRecTarget) Color.White else Color(0xFFDC2626))
+                )
+                Text(
+                  text = if (isRecTarget) "REC" else "Set REC",
+                  fontSize = 7.5.sp,
+                  fontWeight = FontWeight.Bold,
+                  color = if (isRecTarget) Color.White else Color(0xFFDC2626)
+                )
+              }
             }
           }
         }
