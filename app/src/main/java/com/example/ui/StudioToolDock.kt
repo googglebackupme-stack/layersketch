@@ -23,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
@@ -69,13 +70,16 @@ fun StudioToolDock(
   paperTexture: com.example.model.PaperTextureType = com.example.model.PaperTextureType.COLD_PRESS,
   onOpenPaperTexture: () -> Unit = {},
   isTracingTextActive: Boolean = false,
-  onOpenTracingText: () -> Unit = {}
+  onOpenTracingText: () -> Unit = {},
+  isEyedropperMode: Boolean = false,
+  onToggleEyedropper: (Boolean) -> Unit = {},
+  recentColors: List<Color> = emptyList()
 ) {
   val pencilScrollState = rememberScrollState()
 
   // Scroll to active pencil on start
   LaunchedEffect(activePencil.code) {
-    val index = PencilPalette.PENCILS.indexOfFirst { it.code == activePencil.code }
+    val index = PencilPalette.ALL_QUICK_PENCILS.indexOfFirst { it.code == activePencil.code }
     if (index >= 0) {
       pencilScrollState.animateScrollTo(index * 60)
     }
@@ -121,11 +125,11 @@ fun StudioToolDock(
       ToolTabButton(
         title = "পেন্সিল (${activePencil.code})",
         icon = "✏️",
-        isSelected = !isEraser && !isPanMode && activePencil.toolType == com.example.model.DrawingToolType.PENCIL,
+        isSelected = !isEraser && !isPanMode && PencilPalette.isPencilTool(activePencil.toolType),
         onClick = {
           onTogglePanMode(false)
           onToggleEraser(false)
-          if (activePencil.toolType != com.example.model.DrawingToolType.PENCIL) {
+          if (!PencilPalette.isPencilTool(activePencil.toolType)) {
             onSelectPencil(PencilPalette.getGrade("2B"))
           }
         }
@@ -361,9 +365,19 @@ fun StudioToolDock(
         }
       )
 
+      // 8b. Eyedropper Color Picker (ক্যানভাস থেকে রঙ নিন)
+      ToolTabButton(
+        title = if (isEyedropperMode) "পিকার অন" else "পিকার",
+        icon = "🧪",
+        isSelected = isEyedropperMode,
+        activeColor = Color(0xFF0EA5E9),
+        onClick = { onToggleEyedropper(!isEyedropperMode) }
+      )
+
       // 9. Hand Color Picker
       Box(
         modifier = Modifier
+          .minimumInteractiveComponentSize()
           .height(34.dp)
           .clip(RoundedCornerShape(17.dp))
           .background(Color(0xFFF1F5F9))
@@ -483,7 +497,7 @@ fun StudioToolDock(
           horizontalArrangement = Arrangement.spacedBy(4.dp),
           verticalAlignment = Alignment.CenterVertically
         ) {
-          PencilPalette.PENCILS.forEach { pencil ->
+          PencilPalette.ALL_QUICK_PENCILS.forEach { pencil ->
             val isSelected = !isEraser && !isPanMode && activePencil.code == pencil.code
 
             Box(
@@ -524,20 +538,21 @@ fun StudioToolDock(
 
         Spacer(modifier = Modifier.width(4.dp))
 
-        // Direct Touch Swatches
+        // Quick Recent + Default Color Swatches
+        val displaySwatches = (recentColors + swatches).distinct().take(5)
         Row(
-          horizontalArrangement = Arrangement.spacedBy(3.dp),
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
           verticalAlignment = Alignment.CenterVertically
         ) {
-          swatches.take(4).forEach { color ->
+          displaySwatches.forEach { color ->
             val isCurrent = !isEraser && brushColor == color
             Box(
               modifier = Modifier
-                .size(18.dp)
+                .size(20.dp)
                 .clip(CircleShape)
                 .background(color)
                 .border(
-                  width = if (isCurrent) 2.dp else 1.dp,
+                  width = if (isCurrent) 2.2.dp else 1.dp,
                   color = if (isCurrent) Color(0xFF007ACC) else Color(0xFFCBD5E1),
                   shape = CircleShape
                 )
@@ -613,6 +628,7 @@ private fun ToolTabButton(
 ) {
   Box(
     modifier = Modifier
+      .minimumInteractiveComponentSize()
       .height(34.dp)
       .clip(RoundedCornerShape(8.dp))
       .background(if (isSelected) activeColor else Color(0xFFF1F5F9))

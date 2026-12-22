@@ -23,11 +23,14 @@ import androidx.compose.ui.graphics.toArgb
 import com.example.model.DrawingToolType
 import com.example.model.ExportCameraMode
 import com.example.model.ExportSpeed
+import com.example.model.FinalHoldMotionStyle
 import com.example.model.Layer
 import com.example.model.LayerType
 import com.example.model.PencilPalette
 import com.example.model.PencilStroke
 import com.example.model.PenStyle
+import com.example.model.ReelExportPackage
+import com.example.model.ReelTimingCalculator
 import com.example.model.StudioDeskStyle
 import com.example.model.StudioExportEffects
 import com.example.model.WatermarkConfig
@@ -41,8 +44,11 @@ object GalleryExporter {
   const val FINAL_HOLD_SECONDS = 10
 
   private data class EncodedVideoInfo(
+    val hookFrames: Int,
     val drawFrames: Int,
-    val totalFrames: Int
+    val totalFrames: Int,
+    val toolSegments: List<AsmrSketchAudioGenerator.ToolAsmrSegment>,
+    val strokeFrames: List<AsmrSketchAudioGenerator.StrokeAudioFrame>
   )
 
   /**
@@ -97,7 +103,16 @@ object GalleryExporter {
             // Already painted base
           }
           LayerType.DRAWING -> {
-            renderStrokesToCanvas(canvas, layer.strokes, scale, layer.strokes.size, layer.opacity)
+            renderStrokesToCanvas(
+              canvas,
+              layer.strokes,
+              scale,
+              layer.strokes.size,
+              layer.opacity,
+              bgLayer?.paperTexture ?: com.example.model.PaperTextureType.COLD_PRESS,
+              eraseAsClear = false,
+              eraserColor = (bgLayer?.backgroundColor ?: Color.White).toArgb()
+            )
           }
           LayerType.IMAGE -> {
             layer.imageBitmap?.let { composeBmp ->
@@ -169,9 +184,14 @@ object GalleryExporter {
     includeAsmrAudio: Boolean = true,
     watermarkConfig: WatermarkConfig = WatermarkConfig(),
     cameraMode: ExportCameraMode = ExportCameraMode.FIXED,
-    studioEffects: StudioExportEffects = StudioExportEffects()
+    studioEffects: StudioExportEffects = StudioExportEffects(),
+    reelConfig: ReelExportPackage = ReelExportPackage(
+      audioConfig = com.example.model.StudioAudioConfig(enableToolSpecificAsmr = includeAsmrAudio)
+    ),
+    onProgress: (status: String, progress: Float) -> Unit = { _, _ -> }
   ): Uri? = withContext(Dispatchers.IO) {
     try {
+      withContext(Dispatchers.Main) { onProgress("ফাইনাল আর্ট প্রস্তুত হচ্ছে...", 0.05f) }
       val videoFileName = "mahfujdrawing_${System.currentTimeMillis()}"
 
       // 1. Snapshot with canvas background color, texture & background image (grids/tracing text EXCLUDED)
@@ -190,7 +210,16 @@ object GalleryExporter {
         snapCanvas.drawBitmap(scaledBg, 0f, 0f, null)
       }
 
-      renderStrokesToCanvas(snapCanvas, strokes, 1.0f, strokes.size)
+      renderStrokesToCanvas(
+        snapCanvas,
+        strokes,
+        1.0f,
+        strokes.size,
+        1.0f,
+        resolvedTexture,
+        eraseAsClear = false,
+        eraserColor = resolvedColor.toArgb()
+      )
       saveBitmapToGallery(context, snapshotBitmap, "${videoFileName}_Art.png")
 
       // 2. Aspect-ratio aligned video dimensions
@@ -220,10 +249,13 @@ object GalleryExporter {
         includeAsmrAudio = includeAsmrAudio,
         watermarkConfig = watermarkConfig,
         cameraMode = cameraMode,
-        studioEffects = studioEffects
+        studioEffects = studioEffects,
+        reelConfig = reelConfig,
+        onProgress = onProgress
       )
 
       withContext(Dispatchers.Main) {
+        onProgress("সেভ সম্পন্ন!", 1.0f)
         Toast.makeText(
           context,
           "ভিডিও এবং আর্ট গ্যালারিতে সেভ হয়েছে! (mahfujdrawing)",
@@ -270,7 +302,7 @@ object GalleryExporter {
     return uri
   }
 
-  private fun exportVideoToMediaStore(
+  private suspend fun exportVideoToMediaStore(
     context: Context,
     fileName: String,
     strokes: List<PencilStroke>,
@@ -289,7 +321,9 @@ object GalleryExporter {
     includeAsmrAudio: Boolean = true,
     watermarkConfig: WatermarkConfig = WatermarkConfig(),
     cameraMode: ExportCameraMode = ExportCameraMode.FIXED,
-    studioEffects: StudioExportEffects = StudioExportEffects()
+    studioEffects: StudioExportEffects = StudioExportEffects(),
+    reelConfig: ReelExportPackage = ReelExportPackage(),
+    onProgress: (status: String, progress: Float) -> Unit = { _, _ -> }
   ): Uri? {
     val resolver = context.contentResolver
     val contentValues = ContentValues().apply {
@@ -307,40 +341,71 @@ object GalleryExporter {
 
     try {
       val encoded = encodeStrokesToMp4(
-        tempVideoFile,
-        strokes,
-        width,
-        height,
-        sourcePaperWidth,
-        sourcePaperHeight,
-        bgColor,
-        bgBitmap,
-        paperTexture,
-        includePenAnimation,
-        penScale,
-        penAngle,
-        penStyle,
-        speedMultiplier,
-        watermarkConfig,
-        cameraMode,
-        studioEffects
+        context = context,
+        outputFile = tempVideoFile,
+        strokes = strokes,
+        width = width,
+        height = height,
+        sourcePaperWidth = sourcePaperWidth,
+        sourcePaperHeight = sourcePaperHeight,
+        bgColor = bgColor,
+        bgBitmap = bgBitmap,
+        paperTexture = paperTexture,
+        includePenAnimation = includePenAnimation,
+        penScale = penScale,
+        penAngle = penAngle,
+        penStyle = penStyle,
+        speedMultiplier = speedMultiplier,
+        watermarkConfig = watermarkConfig,
+        cameraMode = cameraMode,
+        studioEffects = studioEffects,
+        reelConfig = reelConfig,
+        onProgress = onProgress
       )
 
       var fileToCopy = tempVideoFile
-      if (includeAsmrAudio && encoded.totalFrames > 0) {
+      val effectiveAudio = if (!includeAsmrAudio && reelConfig.audioConfig.customMusicUriString.isNullOrBlank()) {
+        reelConfig.audioConfig.copy(enableToolSpecificAsmr = false)
+      } else {
+        reelConfig.audioConfig
+      }
+
+      val wantAudio = (effectiveAudio.enableToolSpecificAsmr && effectiveAudio.asmrVolume > 0.01f) ||
+        !effectiveAudio.customMusicUriString.isNullOrBlank()
+
+      if (wantAudio && encoded.totalFrames > 0) {
+        withContext(Dispatchers.Main) { onProgress("ASMR ও মিউজিক অডিও মিক্স হচ্ছে...", 0.86f) }
         val durationSeconds = encoded.totalFrames.toFloat() / VIDEO_FPS.toFloat()
-        val activeDrawSeconds = encoded.drawFrames.toFloat() / VIDEO_FPS.toFloat()
-        val audioMuxSuccess = AsmrSketchAudioGenerator.addAsmrAudioToMp4(
+        val activeStartSec = encoded.hookFrames.toFloat() / VIDEO_FPS.toFloat()
+        val activeEndSec = (encoded.hookFrames + encoded.drawFrames).toFloat() / VIDEO_FPS.toFloat()
+        val mixResult = AsmrSketchAudioGenerator.mixAudioTracksToMp4(
+          context = context,
           videoOnlyFile = tempVideoFile,
           outputWithAudioFile = tempMuxedFile,
           durationSeconds = durationSeconds,
-          activeDrawingDurationSeconds = activeDrawSeconds
+          activeStartSec = activeStartSec,
+          activeEndSec = activeEndSec,
+          toolSegments = encoded.toolSegments,
+          audioConfig = effectiveAudio,
+          strokeFrames = encoded.strokeFrames,
+          videoFps = VIDEO_FPS,
+          paperTexture = paperTexture
         )
-        if (audioMuxSuccess && tempMuxedFile.exists() && tempMuxedFile.length() > 0) {
+        if (mixResult.customMusicFailed) {
+          withContext(Dispatchers.Main) {
+            Toast.makeText(
+              context,
+              "মিউজিক ফাইলটি পড়া যায়নি—ASMR সাউন্ডসহ ভিডিও সেভ হচ্ছে",
+              Toast.LENGTH_SHORT
+            ).show()
+          }
+        }
+        if (mixResult.success && tempMuxedFile.exists() && tempMuxedFile.length() > 0) {
           fileToCopy = tempMuxedFile
         }
       }
 
+      withContext(Dispatchers.Main) { onProgress("গ্যালারিতে সেভ হচ্ছে...", 0.96f) }
       if (videoUri != null && fileToCopy.exists()) {
         resolver.openOutputStream(videoUri)?.use { out ->
           fileToCopy.inputStream().use { input ->
@@ -365,7 +430,8 @@ object GalleryExporter {
     return videoUri
   }
 
-  private fun encodeStrokesToMp4(
+  private suspend fun encodeStrokesToMp4(
+    context: Context,
     outputFile: File,
     strokes: List<PencilStroke>,
     width: Int,
@@ -382,11 +448,13 @@ object GalleryExporter {
     speedMultiplier: Float = 1.0f,
     watermarkConfig: WatermarkConfig = WatermarkConfig(),
     cameraMode: ExportCameraMode = ExportCameraMode.FIXED,
-    studioEffects: StudioExportEffects = StudioExportEffects()
+    studioEffects: StudioExportEffects = StudioExportEffects(),
+    reelConfig: ReelExportPackage = ReelExportPackage(),
+    onProgress: (status: String, progress: Float) -> Unit = { _, _ -> }
   ): EncodedVideoInfo {
     val mimeType = "video/avc"
     val frameRate = VIDEO_FPS
-    val bitRate = 2_000_000
+    val bitRate = 2_400_000
 
     val format = MediaFormat.createVideoFormat(mimeType, width, height).apply {
       setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
@@ -420,10 +488,33 @@ object GalleryExporter {
     val timeline = ExportCameraEngine.prepareTimeline(strokes, sourcePaperWidth, sourcePaperHeight)
     val cameraTrack = ExportCameraEngine.buildCameraTrack(timeline, cameraMode)
     val baseFrames = timeline.computeBaseFrameCount()
-    val drawFrames = ((baseFrames.toFloat() / speedMultiplier.coerceIn(0.15f, 15f)).toInt()).coerceIn(30, 2400)
-    // Append a full 10-second static showcase hold at 1.0x so viewers can admire the completed work
-    val holdFrames = frameRate * FINAL_HOLD_SECONDS
-    val totalFrames = drawFrames + holdFrames
+
+    val hasHook = reelConfig.hookConfig.enableFinalFlashHook && !timeline.isEmpty
+    val breakdown = ReelTimingCalculator.compute(
+      baseDrawFrames = baseFrames,
+      manualSpeedMultiplier = speedMultiplier,
+      preset = reelConfig.durationPreset,
+      enableFinalFlashHook = hasHook
+    )
+    val hookFrames = breakdown.hookFrames
+    val drawFrames = breakdown.drawFrames
+    val holdFrames = breakdown.holdFrames
+    val totalFrames = breakdown.totalFrames
+
+    // Build time-aligned tool segments for realistic tool-specific ASMR sound switching
+    val activeStartSec = hookFrames / frameRate.toFloat()
+    val drawDurSec = drawFrames / frameRate.toFloat()
+    val toolSegments = timeline.strokes.map { ps ->
+      val sFrac = (ps.startWeight / timeline.totalWeight).coerceIn(0f, 1f)
+      val eFrac = (ps.endWeight / timeline.totalWeight).coerceIn(0f, 1f)
+      val grade = PencilPalette.getGrade(ps.stroke.pencilGrade)
+      val toolType = if (ps.stroke.isEraser) DrawingToolType.ERASER else grade.toolType
+      AsmrSketchAudioGenerator.ToolAsmrSegment(
+        startSec = activeStartSec + sFrac * drawDurSec,
+        endSec = activeStartSec + eFrac * drawDurSec,
+        toolType = toolType
+      )
+    }
 
     val frameBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     val frameCanvas = Canvas(frameBitmap)
@@ -443,118 +534,333 @@ object GalleryExporter {
       }
     } else null
 
-    // Pre-render the textured paper sheet once at exact placement dimensions
+    // Pre-render the clean textured paper sheet once
     val basePaperBitmap = Bitmap.createBitmap(paperWInt, paperHInt, Bitmap.Config.ARGB_8888)
     val basePaperCanvas = Canvas(basePaperBitmap)
     basePaperCanvas.drawColor(bgColor)
     renderPaperTextureToCanvas(basePaperCanvas, paperWInt, paperHInt, paperTexture)
     scaledBgBitmap?.let { basePaperCanvas.drawBitmap(it, 0f, 0f, null) }
 
+    // Pre-render the finished artwork sheet once (reused for fast 1s Flash Hook + 10s Ken Burns Zoom!)
+    val finishedPaperBitmap = Bitmap.createBitmap(paperWInt, paperHInt, Bitmap.Config.ARGB_8888)
+    val finishedPaperCanvas = Canvas(finishedPaperBitmap)
+    finishedPaperCanvas.drawBitmap(basePaperBitmap, 0f, 0f, null)
+    renderStrokesToCanvas(
+      finishedPaperCanvas,
+      timeline.strokes.map { it.stroke },
+      paperScale,
+      timeline.strokes.size,
+      1.0f,
+      paperTexture,
+      eraseAsClear = false,
+      eraserColor = bgColor
+    )
+
+    // Pre-load downsampled Reference Photo PiP once
+    val pipBitmap = if (reelConfig.pipConfig.enabled && !reelConfig.pipConfig.imageUriString.isNullOrBlank()) {
+      ReelsOverlayRenderer.loadDownsampledBitmap(context, reelConfig.pipConfig.imageUriString, maxDim = 480)
+    } else null
+
     val paperClipPath = Path().apply {
       addRoundRect(
-        android.graphics.RectF(0f, 0f, placement.width, placement.height),
+        RectF(0f, 0f, placement.width, placement.height),
         placement.cornerRadius,
         placement.cornerRadius,
         Path.Direction.CW
       )
     }
 
-    var renderedFinalHoldFrame = false
+    val deskFillColor = when (studioEffects.deskStyle) {
+      StudioDeskStyle.DARK_STUDIO -> android.graphics.Color.rgb(20, 24, 32)
+      StudioDeskStyle.WARM_WOOD -> android.graphics.Color.rgb(79, 53, 33)
+      StudioDeskStyle.NONE -> bgColor
+    }
+
+    val holdZoomPivotX = placement.left + timeline.contentCenterX * paperScale
+    val holdZoomPivotY = placement.top + timeline.contentCenterY * paperScale
+    val paperBlendPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    val enableHoldZoom = reelConfig.finalHoldMotion == FinalHoldMotionStyle.CINEMATIC_ZOOM_IN
+
+    // Auto-save crisp Reels Cover Thumbnail with desk, lighting, optional title badge & watermark
+    if (reelConfig.saveCoverThumbnail) {
+      val coverBmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+      val coverCanvas = Canvas(coverBmp)
+      coverCanvas.drawColor(deskFillColor)
+      baseDeskBitmap?.let { coverCanvas.drawBitmap(it, 0f, 0f, null) }
+      coverCanvas.save()
+      coverCanvas.translate(placement.left, placement.top)
+      if (placement.cornerRadius > 0.5f) coverCanvas.clipPath(paperClipPath)
+      else coverCanvas.clipRect(0f, 0f, placement.width, placement.height)
+      coverCanvas.drawBitmap(finishedPaperBitmap, 0f, 0f, null)
+      coverCanvas.restore()
+      StudioSceneRenderer.drawPaperBorderToCanvas(coverCanvas, placement, studioEffects.deskStyle)
+      if (studioEffects.enableStudioLighting) {
+        StudioSceneRenderer.drawStudioLightingAndVignetteToCanvas(coverCanvas, width.toFloat(), height.toFloat())
+      }
+      if (reelConfig.hookConfig.enableTitleOverlay && reelConfig.hookConfig.titleText.isNotBlank()) {
+        ReelsOverlayRenderer.drawTitleHookOverlayToCanvas(
+          context = context,
+          canvas = coverCanvas,
+          frameW = width,
+          frameH = height,
+          config = reelConfig.hookConfig,
+          drawElapsedSec = 0.8f
+        )
+      }
+      if (watermarkConfig.enabled && watermarkConfig.text.isNotBlank()) {
+        drawWatermarkToCanvas(coverCanvas, width, height, watermarkConfig)
+      }
+      val baseName = outputFile.nameWithoutExtension.removeSuffix("_temp_raw")
+      saveBitmapToGallery(context, coverBmp, "${baseName}_Cover.png")
+      coverBmp.recycle()
+    }
+
+    // Collect one exact StrokeAudioFrame per drawing frame for true stroke-synced ASMR
+    val strokeFrames = ArrayList<AsmrSketchAudioGenerator.StrokeAudioFrame>(drawFrames)
+    var prevAudioStrokeIdx = -1
+
     var encodedFrameCounter = 0L
     val frameDurationUs = 1_000_000L / frameRate.toLong()
+    val progressStep = (totalFrames / 24).coerceAtLeast(10)
 
     try {
       for (frameIndex in 0 until totalFrames) {
-        val isFinalHold = frameIndex >= drawFrames
-        if (!isFinalHold || !renderedFinalHoldFrame) {
-          val progress = if (isFinalHold) 1.0f else (frameIndex.toFloat() / drawFrames.toFloat())
-          val sample = timeline.sampleAt(progress)
-          val cam = ExportCameraEngine.sampleCamera(cameraTrack, progress, isFinalHold, sourcePaperWidth, sourcePaperHeight)
+        if (frameIndex % progressStep == 0) {
+          val frac = 0.08f + (frameIndex.toFloat() / totalFrames.toFloat()) * 0.74f
+          val statusLabel = when {
+            frameIndex < hookFrames -> "ওপেনিং হুক তৈরি হচ্ছে..."
+            frameIndex < hookFrames + drawFrames -> "ফ্রেম তৈরি হচ্ছে... ${(frameIndex * 100 / totalFrames)}%"
+            else -> "ফাইনাল সিনেমাটিক রিভিল তৈরি হচ্ছে..."
+          }
+          withContext(Dispatchers.Main) { onProgress(statusLabel, frac) }
+        }
 
-          frameCanvas.drawColor(
-            if (studioEffects.deskStyle == StudioDeskStyle.DARK_STUDIO) android.graphics.Color.rgb(20, 24, 32)
-            else if (studioEffects.deskStyle == StudioDeskStyle.WARM_WOOD) android.graphics.Color.rgb(79, 53, 33)
-            else bgColor
-          )
+        frameCanvas.drawColor(deskFillColor)
 
-          frameCanvas.save()
-          // Apply smooth cinematic camera zoom/pan anchored inside paper bounds
-          if (cam.zoom > 1.001f) {
-            val camCenterX = placement.left + cam.centerX * paperScale
-            val camCenterY = placement.top + cam.centerY * paperScale
-            frameCanvas.translate(width / 2f, height / 2f)
-            frameCanvas.scale(cam.zoom, cam.zoom)
-            frameCanvas.translate(-camCenterX, -camCenterY)
+        when {
+          // =========================================================
+          // PHASE 1: 1-SECOND FINISHED ARTWORK FLASH HOOK
+          // =========================================================
+          frameIndex < hookFrames -> {
+            val hookFrac = frameIndex.toFloat() / hookFrames.coerceAtLeast(1).toFloat()
+            val (artAlpha, hookZoom, flashAlpha) = ReelsOverlayRenderer.hookFlashState(hookFrac)
+
+            frameCanvas.save()
+            if (hookZoom > 1.001f) {
+              frameCanvas.translate(width / 2f, height / 2f)
+              frameCanvas.scale(hookZoom, hookZoom)
+              frameCanvas.translate(-width / 2f, -height / 2f)
+            }
+            baseDeskBitmap?.let { frameCanvas.drawBitmap(it, 0f, 0f, null) }
+
+            frameCanvas.save()
+            frameCanvas.translate(placement.left, placement.top)
+            if (placement.cornerRadius > 0.5f) frameCanvas.clipPath(paperClipPath)
+            else frameCanvas.clipRect(0f, 0f, placement.width, placement.height)
+
+            // Base blank paper underneath so soft dissolve reveals the starting sheet
+            frameCanvas.drawBitmap(basePaperBitmap, 0f, 0f, null)
+            paperBlendPaint.alpha = (artAlpha * 255).toInt().coerceIn(0, 255)
+            frameCanvas.drawBitmap(finishedPaperBitmap, 0f, 0f, paperBlendPaint)
+            frameCanvas.restore()
+
+            StudioSceneRenderer.drawPaperBorderToCanvas(frameCanvas, placement, studioEffects.deskStyle)
+            frameCanvas.restore()
+
+            if (studioEffects.enableStudioLighting) {
+              StudioSceneRenderer.drawStudioLightingAndVignetteToCanvas(frameCanvas, width.toFloat(), height.toFloat())
+            }
+            ReelsOverlayRenderer.drawFlashOverlayToCanvas(frameCanvas, width, height, flashAlpha)
           }
 
-          // 1. Overhead studio desk background + layered paper contact shadow
-          baseDeskBitmap?.let { frameCanvas.drawBitmap(it, 0f, 0f, null) }
+          // =========================================================
+          // PHASE 2: ACTIVE DRAWING (SMART ZOOM, WET SHEEN, PEN, PiP, 2s TITLE)
+          // =========================================================
+          frameIndex < hookFrames + drawFrames -> {
+            val drawIdx = frameIndex - hookFrames
+            val linearDrawProgress = drawIdx.toFloat() / drawFrames.toFloat()
+            val drawProgress = ReelTimingCalculator.applySpeedRamp(linearDrawProgress, reelConfig.enableSpeedRamp)
+            val drawElapsedSec = drawIdx / frameRate.toFloat()
+            val sample = timeline.sampleAt(drawProgress)
+            val cam = ExportCameraEngine.sampleCamera(cameraTrack, drawProgress, false, sourcePaperWidth, sourcePaperHeight)
 
-          // 2. Paper sheet, strokes, wet ink drying sheen & dynamic artist pen
-          frameCanvas.save()
-          frameCanvas.translate(placement.left, placement.top)
-          if (placement.cornerRadius > 0.5f) {
-            frameCanvas.clipPath(paperClipPath)
-          } else {
-            frameCanvas.clipRect(0f, 0f, placement.width, placement.height)
-          }
-
-          frameCanvas.drawBitmap(basePaperBitmap, 0f, 0f, null)
-
-          val currentFrameStrokes = ArrayList<PencilStroke>(sample.completedStrokes.size + 1)
-          currentFrameStrokes.addAll(sample.completedStrokes)
-          sample.activePartialStroke?.let { currentFrameStrokes.add(it) }
-
-          renderStrokesToCanvas(frameCanvas, currentFrameStrokes, paperScale, currentFrameStrokes.size)
-
-          // Tactile wet ink drying highlight sheen / graphite nib glint
-          if (studioEffects.enableWetInkSheen && !isFinalHold) {
-            StudioSceneRenderer.drawWetInkSheenToCanvas(
-              canvas = frameCanvas,
-              freshStrokes = sample.freshWetStrokes,
-              scale = paperScale
-            )
-          }
-
-          frameCanvas.restore()
-
-          // Crisp subtle paper edge border
-          StudioSceneRenderer.drawPaperBorderToCanvas(frameCanvas, placement, studioEffects.deskStyle)
-
-          // Render Animated Artist Stylus Pen / Hand ABOVE paper edge so body extends onto desk realistically!
-          if (includePenAnimation && !isFinalHold && !timeline.isEmpty) {
-            sample.penTip?.let { tip ->
-              val penTipX = placement.left + tip.x * paperScale
-              val penTipY = placement.top + tip.y * paperScale
-              val adjustedPenScale = (paperScale * 1.35f * penScale) / cam.zoom.coerceIn(1.0f, 1.35f)
-              PenStylusRenderer.drawPenToCanvas(
-                canvas = frameCanvas,
-                tipX = penTipX,
-                tipY = penTipY,
-                scale = adjustedPenScale,
-                angleDegrees = penAngle,
-                penStyle = penStyle,
+            // Record exact stroke touch-down, velocity, pressure & tool type for frame-locked ASMR
+            val isStart = sample.isPenTouching && sample.activeStrokeIndex >= 0 && sample.activeStrokeIndex != prevAudioStrokeIdx
+            strokeFrames.add(
+              AsmrSketchAudioGenerator.StrokeAudioFrame(
                 isTouching = sample.isPenTouching,
                 speedNorm = sample.penSpeedNorm,
-                tiltOffsetDeg = sample.penTiltDeltaDeg
+                pressure = sample.penPressure,
+                toolType = sample.activeToolType,
+                isStrokeStart = isStart
               )
+            )
+            if (sample.isPenTouching && sample.activeStrokeIndex >= 0) {
+              prevAudioStrokeIdx = sample.activeStrokeIndex
+            } else if (!sample.isPenTouching) {
+              prevAudioStrokeIdx = -1
+            }
+
+            frameCanvas.save()
+            if (cam.zoom > 1.001f) {
+              val camCenterX = placement.left + cam.centerX * paperScale
+              val camCenterY = placement.top + cam.centerY * paperScale
+              frameCanvas.translate(width / 2f, height / 2f)
+              frameCanvas.scale(cam.zoom, cam.zoom)
+              frameCanvas.translate(-camCenterX, -camCenterY)
+            }
+
+            baseDeskBitmap?.let { frameCanvas.drawBitmap(it, 0f, 0f, null) }
+
+            frameCanvas.save()
+            frameCanvas.translate(placement.left, placement.top)
+            if (placement.cornerRadius > 0.5f) frameCanvas.clipPath(paperClipPath)
+            else frameCanvas.clipRect(0f, 0f, placement.width, placement.height)
+
+            frameCanvas.drawBitmap(basePaperBitmap, 0f, 0f, null)
+
+            val currentFrameStrokes = ArrayList<PencilStroke>(sample.completedStrokes.size + 1)
+            currentFrameStrokes.addAll(sample.completedStrokes)
+            sample.activePartialStroke?.let { currentFrameStrokes.add(it) }
+            renderStrokesToCanvas(
+              frameCanvas,
+              currentFrameStrokes,
+              paperScale,
+              currentFrameStrokes.size,
+              1.0f,
+              paperTexture,
+              eraseAsClear = false,
+              eraserColor = bgColor
+            )
+
+            if (studioEffects.enableWetInkSheen) {
+              StudioSceneRenderer.drawWetInkSheenToCanvas(
+                canvas = frameCanvas,
+                freshStrokes = sample.freshWetStrokes,
+                scale = paperScale
+              )
+            }
+            frameCanvas.restore()
+
+            StudioSceneRenderer.drawPaperBorderToCanvas(frameCanvas, placement, studioEffects.deskStyle)
+
+            if (includePenAnimation && !timeline.isEmpty) {
+              sample.penTip?.let { tip ->
+                val penTipX = placement.left + tip.x * paperScale
+                val penTipY = placement.top + tip.y * paperScale
+                val adjustedPenScale = (paperScale * 1.35f * penScale) / cam.zoom.coerceIn(1.0f, 1.35f)
+                PenStylusRenderer.drawPenToCanvas(
+                  canvas = frameCanvas,
+                  tipX = penTipX,
+                  tipY = penTipY,
+                  scale = adjustedPenScale,
+                  angleDegrees = penAngle,
+                  penStyle = penStyle,
+                  isTouching = sample.isPenTouching,
+                  speedNorm = sample.penSpeedNorm,
+                  tiltOffsetDeg = sample.penTiltDeltaDeg
+                )
+              }
+            }
+            frameCanvas.restore()
+
+            if (studioEffects.enableStudioLighting) {
+              StudioSceneRenderer.drawStudioLightingAndVignetteToCanvas(frameCanvas, width.toFloat(), height.toFloat())
+            }
+
+            // Corner Reference Photo PiP
+            ReelsOverlayRenderer.drawReferencePipToCanvas(
+              canvas = frameCanvas,
+              frameW = width,
+              frameH = height,
+              pipBitmap = pipBitmap,
+              config = reelConfig.pipConfig,
+              alphaMultiplier = 1.0f
+            )
+
+            // First 2 seconds animated Hook Title Overlay
+            ReelsOverlayRenderer.drawTitleHookOverlayToCanvas(
+              context = context,
+              canvas = frameCanvas,
+              frameW = width,
+              frameH = height,
+              config = reelConfig.hookConfig,
+              drawElapsedSec = drawElapsedSec
+            )
+
+            if (watermarkConfig.enabled && watermarkConfig.text.isNotBlank()) {
+              drawWatermarkToCanvas(frameCanvas, width, height, watermarkConfig)
             }
           }
 
-          frameCanvas.restore()
+          // =========================================================
+          // PHASE 3: 10-SECOND FINAL SHOWCASE HOLD (KEN BURNS ZOOM + OUTRO CARD)
+          // =========================================================
+          else -> {
+            val holdIdx = frameIndex - (hookFrames + drawFrames)
+            val holdFrac = holdIdx.toFloat() / holdFrames.coerceAtLeast(1).toFloat()
+            val holdElapsedSec = holdIdx / frameRate.toFloat()
+            val holdZoom = ReelsOverlayRenderer.finalHoldKenBurnsZoom(holdFrac, enableHoldZoom)
 
-          // 3. Soft studio lamp glow & subtle cinematic edge vignette (fixed to camera lens)
-          if (studioEffects.enableStudioLighting) {
-            StudioSceneRenderer.drawStudioLightingAndVignetteToCanvas(frameCanvas, width.toFloat(), height.toFloat())
-          }
+            frameCanvas.save()
+            if (holdZoom > 1.001f) {
+              // Anchor gentle zoom smoothly toward the artwork center, interpolating from frame center
+              val blend = ReelsOverlayRenderer.smoothStep(holdFrac)
+              val targetX = (width / 2f) * (1f - blend * 0.45f) + holdZoomPivotX * (blend * 0.45f)
+              val targetY = (height / 2f) * (1f - blend * 0.45f) + holdZoomPivotY * (blend * 0.45f)
+              frameCanvas.translate(width / 2f, height / 2f)
+              frameCanvas.scale(holdZoom, holdZoom)
+              frameCanvas.translate(-targetX, -targetY)
+            }
 
-          // 4. Watermark / Artist Stamp pinned outside camera zoom so it stays steady
-          if (watermarkConfig.enabled && watermarkConfig.text.isNotBlank()) {
-            drawWatermarkToCanvas(frameCanvas, width, height, watermarkConfig)
-          }
+            baseDeskBitmap?.let { frameCanvas.drawBitmap(it, 0f, 0f, null) }
 
-          if (isFinalHold) {
-            renderedFinalHoldFrame = true
+            frameCanvas.save()
+            frameCanvas.translate(placement.left, placement.top)
+            if (placement.cornerRadius > 0.5f) frameCanvas.clipPath(paperClipPath)
+            else frameCanvas.clipRect(0f, 0f, placement.width, placement.height)
+            frameCanvas.drawBitmap(finishedPaperBitmap, 0f, 0f, null)
+
+            // Warm diagonal Light-Sweep Reveal shimmer across first 1.35s of final hold
+            val sweepProg = ReelsOverlayRenderer.lightSweepProgress(holdElapsedSec, reelConfig.enableLightSweepReveal)
+            if (sweepProg >= 0f) {
+              ReelsOverlayRenderer.drawLightSweepToCanvas(frameCanvas, placement.width, placement.height, sweepProg)
+            }
+            frameCanvas.restore()
+
+            StudioSceneRenderer.drawPaperBorderToCanvas(frameCanvas, placement, studioEffects.deskStyle)
+            frameCanvas.restore()
+
+            if (studioEffects.enableStudioLighting) {
+              StudioSceneRenderer.drawStudioLightingAndVignetteToCanvas(frameCanvas, width.toFloat(), height.toFloat())
+            }
+
+            // Softly fade out PiP during final showcase so viewer enjoys the clean finished piece
+            val pipFade = (1f - ReelsOverlayRenderer.smoothStep((holdElapsedSec / 0.8f).coerceIn(0f, 1f)))
+            if (pipFade > 0.02f) {
+              ReelsOverlayRenderer.drawReferencePipToCanvas(
+                canvas = frameCanvas,
+                frameW = width,
+                frameH = height,
+                pipBitmap = pipBitmap,
+                config = reelConfig.pipConfig,
+                alphaMultiplier = pipFade
+              )
+            }
+
+            if (watermarkConfig.enabled && watermarkConfig.text.isNotBlank()) {
+              drawWatermarkToCanvas(frameCanvas, width, height, watermarkConfig)
+            }
+
+            // Animated Artist Signature & Follow CTA Outro Card
+            ReelsOverlayRenderer.drawOutroFollowCardToCanvas(
+              context = context,
+              canvas = frameCanvas,
+              frameW = width,
+              frameH = height,
+              config = reelConfig.outroConfig,
+              holdElapsedSec = holdElapsedSec
+            )
           }
         }
 
@@ -616,19 +922,25 @@ object GalleryExporter {
         }
       }
     } finally {
+      try { codec.stop(); codec.release() } catch (_: Exception) {}
       try {
-        codec.stop()
-        codec.release()
-      } catch (e: Exception) {}
-      try {
-        if (muxerStarted) {
-          muxer.stop()
-        }
+        if (muxerStarted) muxer.stop()
         muxer.release()
-      } catch (e: Exception) {}
+      } catch (_: Exception) {}
+      try { pipBitmap?.recycle() } catch (_: Exception) {}
+      try { finishedPaperBitmap.recycle() } catch (_: Exception) {}
+      try { basePaperBitmap.recycle() } catch (_: Exception) {}
+      try { baseDeskBitmap?.recycle() } catch (_: Exception) {}
+      try { frameBitmap.recycle() } catch (_: Exception) {}
     }
 
-    return EncodedVideoInfo(drawFrames = drawFrames, totalFrames = totalFrames)
+    return EncodedVideoInfo(
+      hookFrames = hookFrames,
+      drawFrames = drawFrames,
+      totalFrames = totalFrames,
+      toolSegments = toolSegments,
+      strokeFrames = strokeFrames
+    )
   }
 
   /**
@@ -699,509 +1011,27 @@ object GalleryExporter {
    * 3. Sharp dense core
    * 4. Natural grain tooth speckles
    */
-  private fun renderStrokesToCanvas(
+  fun renderStrokesToCanvas(
     canvas: Canvas,
     strokes: List<PencilStroke>,
     scale: Float,
     count: Int,
-    layerAlpha: Float = 1.0f
+    layerAlpha: Float = 1.0f,
+    paperTexture: com.example.model.PaperTextureType = com.example.model.PaperTextureType.COLD_PRESS,
+    eraseAsClear: Boolean = false,
+    eraserColor: Int = android.graphics.Color.WHITE
   ) {
     val strokesToDraw = strokes.take(count)
     for (stroke in strokesToDraw) {
-      val ptCount = stroke.points.size
-      if (ptCount > 1) {
-        val grade = PencilPalette.getGrade(stroke.pencilGrade)
-        val baseColor = if (stroke.isEraser) android.graphics.Color.WHITE else stroke.color.toArgb()
-        val baseWidth = (stroke.width * scale).coerceAtLeast(1.0f)
-        val strokeEffectiveAlpha = (stroke.opacity * layerAlpha).coerceIn(0f, 1f)
-
-        val path = Path()
-        val pts = stroke.points
-        if (ptCount == 2) {
-          path.moveTo(pts[0].offset.x * scale, pts[0].offset.y * scale)
-          path.lineTo(pts[1].offset.x * scale, pts[1].offset.y * scale)
-        } else {
-          path.moveTo(pts[0].offset.x * scale, pts[0].offset.y * scale)
-          for (i in 1 until ptCount - 1) {
-            val p0 = pts[i].offset
-            val p1 = pts[i + 1].offset
-            val midX = (p0.x + p1.x) / 2f * scale
-            val midY = (p0.y + p1.y) / 2f * scale
-            path.quadTo(p0.x * scale, p0.y * scale, midX, midY)
-          }
-          path.lineTo(pts.last().offset.x * scale, pts.last().offset.y * scale)
-        }
-
-        if (stroke.isEraser) {
-          val erasePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-            color = android.graphics.Color.WHITE
-            strokeWidth = baseWidth
-            alpha = (strokeEffectiveAlpha * 255).toInt().coerceIn(0, 255)
-          }
-          canvas.drawPath(path, erasePaint)
-        } else {
-          when (grade.toolType) {
-            DrawingToolType.TECH_PEN -> {
-              // 0.3mm Fine Technical Pen for clean crisp portrait contours
-              val penPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = baseColor
-                strokeWidth = baseWidth.coerceAtLeast(0.8f * scale)
-                alpha = (strokeEffectiveAlpha * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawPath(path, penPaint)
-            }
-            DrawingToolType.HAIR_PEN -> {
-              // Ultra-fine 0.15mm hairline pen for hair strands and lashes
-              val hairPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = baseColor
-                strokeWidth = (baseWidth * 0.75f).coerceIn(0.5f * scale, 2.5f * scale)
-                alpha = (strokeEffectiveAlpha * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawPath(path, hairPaint)
-            }
-            DrawingToolType.HIGHLIGHT_PEN -> {
-              // White Gel Highlight Pen: Luminous white with outer glow
-              val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = android.graphics.Color.WHITE
-                strokeWidth = (baseWidth * 1.55f).coerceAtLeast(2.0f * scale)
-                alpha = ((strokeEffectiveAlpha * 0.40f) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawPath(path, glowPaint)
-              val whiteCorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = android.graphics.Color.WHITE
-                strokeWidth = baseWidth.coerceAtLeast(1.0f * scale)
-                alpha = (strokeEffectiveAlpha * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawPath(path, whiteCorePaint)
-            }
-            DrawingToolType.WATERCOLOR -> {
-              // Translucent watercolor wash: 3-pass organic gradient with soft granulation
-              val wash1 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = baseColor
-                strokeWidth = (baseWidth * 2.2f).coerceAtLeast(8.0f * scale)
-                alpha = ((strokeEffectiveAlpha * 0.14f) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawPath(path, wash1)
-              val wash2 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = baseColor
-                strokeWidth = (baseWidth * 1.4f).coerceAtLeast(4.5f * scale)
-                alpha = ((strokeEffectiveAlpha * 0.28f) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawPath(path, wash2)
-              val wash3 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = baseColor
-                strokeWidth = baseWidth.coerceAtLeast(2.5f * scale)
-                alpha = ((strokeEffectiveAlpha * 0.48f) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawPath(path, wash3)
-              // Delicate watercolor granulation speckles along the stroke
-              val step = (ptCount / 10).coerceAtLeast(2)
-              val granPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = baseColor
-                alpha = ((strokeEffectiveAlpha * 0.22f) * 255).toInt().coerceIn(0, 255)
-              }
-              for (i in 0 until ptCount step step) {
-                val pt = stroke.points[i].offset
-                val seed = ((pt.x * 43 + pt.y * 23).toInt() and 0x7FFFFFFF)
-                val jx = ((seed % 100) / 100f - 0.5f) * stroke.width * scale * 0.9f
-                val jy = (((seed / 100) % 100) / 100f - 0.5f) * stroke.width * scale * 0.9f
-                val r = (stroke.width * scale * 0.22f).coerceIn(0.8f, 3.5f)
-                canvas.drawCircle(pt.x * scale + jx, pt.y * scale + jy, r, granPaint)
-              }
-            }
-            DrawingToolType.AIRBRUSH -> {
-              // Soft diffuse airbrush spray: 3-pass gaussian dispersion with fine mist
-              val air1 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = baseColor
-                strokeWidth = (baseWidth * 2.6f).coerceAtLeast(14.0f * scale)
-                alpha = ((strokeEffectiveAlpha * 0.08f) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawPath(path, air1)
-              val air2 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = baseColor
-                strokeWidth = (baseWidth * 1.6f).coerceAtLeast(8.0f * scale)
-                alpha = ((strokeEffectiveAlpha * 0.16f) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawPath(path, air2)
-              val air3 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = baseColor
-                strokeWidth = baseWidth.coerceAtLeast(4.0f * scale)
-                alpha = ((strokeEffectiveAlpha * 0.32f) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawPath(path, air3)
-              // Airbrush spray mist particles
-              val step = (ptCount / 12).coerceAtLeast(2)
-              val mistPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = baseColor
-                alpha = ((strokeEffectiveAlpha * 0.18f) * 255).toInt().coerceIn(0, 255)
-              }
-              for (i in 0 until ptCount step step) {
-                val pt = stroke.points[i].offset
-                val seed = ((pt.x * 29 + pt.y * 37).toInt() and 0x7FFFFFFF)
-                val jx = ((seed % 100) / 100f - 0.5f) * stroke.width * scale * 1.4f
-                val jy = (((seed / 100) % 100) / 100f - 0.5f) * stroke.width * scale * 1.4f
-                val r = (stroke.width * scale * 0.12f).coerceIn(0.5f, 2.0f)
-                canvas.drawCircle(pt.x * scale + jx, pt.y * scale + jy, r, mistPaint)
-              }
-            }
-            DrawingToolType.NEON_GLOW -> {
-              // Vibrant Neon Glow: Ambient bloom, neon halo, and white core
-              val bloom = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = baseColor
-                strokeWidth = (baseWidth * 3.4f).coerceAtLeast(12.0f * scale)
-                alpha = ((strokeEffectiveAlpha * 0.18f) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawPath(path, bloom)
-              val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = baseColor
-                strokeWidth = (baseWidth * 2.0f).coerceAtLeast(7.0f * scale)
-                alpha = ((strokeEffectiveAlpha * 0.42f) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawPath(path, halo)
-              val mainNeon = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = baseColor
-                strokeWidth = (baseWidth * 1.15f).coerceAtLeast(3.5f * scale)
-                alpha = ((strokeEffectiveAlpha * 0.85f) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawPath(path, mainNeon)
-              val whiteCore = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = android.graphics.Color.WHITE
-                strokeWidth = (baseWidth * 0.45f).coerceAtLeast(1.2f * scale)
-                alpha = ((strokeEffectiveAlpha * 0.95f) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawPath(path, whiteCore)
-            }
-            DrawingToolType.DIP_PEN -> {
-              // G-Pen / Dip Pen
-              val dipShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = baseColor
-                strokeWidth = (baseWidth * 1.25f).coerceAtLeast(1.2f * scale)
-                alpha = ((strokeEffectiveAlpha * 0.25f) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawPath(path, dipShadow)
-              val dipCore = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = baseColor
-                strokeWidth = baseWidth.coerceAtLeast(0.9f * scale)
-                alpha = (strokeEffectiveAlpha * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawPath(path, dipCore)
-            }
-            DrawingToolType.HATCHING -> {
-              // Academic cross-hatching pencil
-              val hatchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.SQUARE
-                strokeJoin = Paint.Join.MITER
-                color = baseColor
-                strokeWidth = baseWidth.coerceAtLeast(1.0f * scale)
-                alpha = ((strokeEffectiveAlpha * 0.85f) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawPath(path, hatchPaint)
-            }
-            DrawingToolType.BRUSH_PEN -> {
-              val brushPass1 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = baseColor
-                strokeWidth = (baseWidth * 1.35f).coerceAtLeast(1.5f * scale)
-                alpha = ((strokeEffectiveAlpha * 0.35f) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawPath(path, brushPass1)
-              val brushPass2 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = baseColor
-                strokeWidth = baseWidth.coerceAtLeast(1.0f * scale)
-                alpha = (strokeEffectiveAlpha * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawPath(path, brushPass2)
-            }
-            DrawingToolType.MARKER -> {
-              // Chisel Marker with broad flat edge, square cap, bevel join & true lower opacity
-              val markerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.SQUARE
-                strokeJoin = Paint.Join.BEVEL
-                color = baseColor
-                strokeWidth = baseWidth.coerceAtLeast(4.0f * scale)
-                alpha = ((strokeEffectiveAlpha * 0.65f) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawPath(path, markerPaint)
-            }
-            DrawingToolType.PEN -> {
-              val penPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = baseColor
-                strokeWidth = baseWidth.coerceAtLeast(1.0f * scale)
-                alpha = (strokeEffectiveAlpha * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawPath(path, penPaint)
-            }
-            DrawingToolType.BLENDER -> {
-              val blend1 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = baseColor
-                strokeWidth = (baseWidth * 1.8f).coerceAtLeast(4.0f * scale)
-                alpha = ((strokeEffectiveAlpha * 0.28f) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawPath(path, blend1)
-              val blend2 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = baseColor
-                strokeWidth = (baseWidth * 1.1f).coerceAtLeast(2.0f * scale)
-                alpha = ((strokeEffectiveAlpha * 0.45f) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawPath(path, blend2)
-            }
-            DrawingToolType.CHARCOAL -> {
-              val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = baseColor
-                strokeWidth = (baseWidth * 1.55f).coerceAtLeast(2.0f * scale)
-                alpha = ((strokeEffectiveAlpha * 0.35f) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawPath(path, shadowPaint)
-              val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = baseColor
-                strokeWidth = baseWidth.coerceAtLeast(1.2f * scale)
-                alpha = ((strokeEffectiveAlpha * 0.88f) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawPath(path, bodyPaint)
-              val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = baseColor
-                strokeWidth = (baseWidth * 0.65f).coerceAtLeast(0.9f * scale)
-                alpha = ((strokeEffectiveAlpha * 0.98f) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawPath(path, corePaint)
-              val step = (ptCount / 12).coerceAtLeast(2)
-              val grainPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = baseColor
-                alpha = ((strokeEffectiveAlpha * 0.55f) * 255).toInt().coerceIn(0, 255)
-              }
-              for (i in 0 until ptCount step step) {
-                val pt = stroke.points[i].offset
-                val seed = ((pt.x * 37 + pt.y * 19).toInt() and 0x7FFFFFFF)
-                val jx = ((seed % 100) / 100f - 0.5f) * stroke.width * scale * 0.8f
-                val jy = (((seed / 100) % 100) / 100f - 0.5f) * stroke.width * scale * 0.8f
-                val r = (stroke.width * scale * 0.18f).coerceIn(0.6f, 2.5f)
-                canvas.drawCircle(pt.x * scale + jx, pt.y * scale + jy, r, grainPaint)
-              }
-            }
-            else -> {
-              // Authentic Hyper-Realistic Graphite Pencil Strokes matching portrait photo
-              // Pass 1: Soft Graphite Powder Halo / Velvet Sheen
-              val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = baseColor
-                strokeWidth = (baseWidth * (grade.shadowWidthMultiplier + grade.grain * 0.35f)).coerceAtLeast(1.8f * scale)
-                alpha = (((strokeEffectiveAlpha * (grade.shadowAlphaMultiplier * 0.9f + 0.08f))).coerceIn(0f, 1f) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawPath(path, shadowPaint)
-
-              // Pass 2: Main Textured Graphite Body
-              val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = baseColor
-                strokeWidth = baseWidth
-                alpha = ((strokeEffectiveAlpha * 0.88f) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawPath(path, bodyPaint)
-
-              // Pass 3: Dense Sharp Dark Core
-              val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = baseColor
-                strokeWidth = (baseWidth * 0.48f).coerceAtLeast(0.7f * scale)
-                alpha = ((strokeEffectiveAlpha * grade.coreAlpha) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawPath(path, corePaint)
-
-              // Pass 4: Continuous Multi-Frequency Graphite Paper Tooth Micro-Speckles
-              val step = (ptCount / 26).coerceIn(1, 3)
-              val grainPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = baseColor
-                alpha = (((strokeEffectiveAlpha * (0.38f + grade.grain * 0.40f))).coerceIn(0f, 1f) * 255).toInt().coerceIn(0, 255)
-              }
-              for (i in 0 until ptCount step step) {
-                val pt = stroke.points[i].offset
-                val seed = ((pt.x * 37 + pt.y * 19 + i * 23).toInt() and 0x7FFFFFFF)
-                val jx = ((seed % 100) / 100f - 0.5f) * stroke.width * scale * 0.72f
-                val jy = (((seed / 100) % 100) / 100f - 0.5f) * stroke.width * scale * 0.72f
-                val r = (stroke.width * scale * 0.14f).coerceIn(0.45f, 2.0f)
-                canvas.drawCircle(pt.x * scale + jx, pt.y * scale + jy, r, grainPaint)
-
-                if (grade.grain > 0.12f && (seed % 3 == 0)) {
-                  val jx2 = (((seed / 1000) % 100) / 100f - 0.5f) * stroke.width * scale * 0.9f
-                  val jy2 = (((seed / 10000) % 100) / 100f - 0.5f) * stroke.width * scale * 0.9f
-                  canvas.drawCircle(pt.x * scale + jx2, pt.y * scale + jy2, (r * 0.75f).coerceAtLeast(0.35f), grainPaint)
-                }
-              }
-
-              // Pass 5: Endpoint taper dynamics for eyelashes and eyebrow hair flicks
-              if (ptCount >= 3) {
-                val lastPt = pts.last().offset
-                val flickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                  color = baseColor
-                  alpha = ((strokeEffectiveAlpha * 0.85f) * 255).toInt().coerceIn(0, 255)
-                }
-                canvas.drawCircle(
-                  lastPt.x * scale,
-                  lastPt.y * scale,
-                  (stroke.width * scale * 0.28f).coerceIn(0.35f, 1.2f),
-                  flickPaint
-                )
-              }
-            }
-          }
-        }
-      } else if (ptCount == 1) {
-        val pt = stroke.points[0]
-        val grade = PencilPalette.getGrade(stroke.pencilGrade)
-        val baseColor = if (stroke.isEraser) android.graphics.Color.WHITE else stroke.color.toArgb()
-        val strokeEffectiveAlpha = (stroke.opacity * layerAlpha).coerceIn(0f, 1f)
-        val r = ((stroke.width * scale * (0.6f + pt.pressure * 0.5f)) / 2f).coerceAtLeast(0.8f)
-
-        if (stroke.isEraser) {
-          val eraseDot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.WHITE
-            alpha = (strokeEffectiveAlpha * 255).toInt().coerceIn(0, 255)
-          }
-          canvas.drawCircle(pt.offset.x * scale, pt.offset.y * scale, r, eraseDot)
-        } else {
-          when (grade.toolType) {
-            DrawingToolType.HIGHLIGHT_PEN -> {
-              val glowDot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = android.graphics.Color.WHITE
-                alpha = ((strokeEffectiveAlpha * 0.45f) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawCircle(pt.offset.x * scale, pt.offset.y * scale, (stroke.width * scale * 1.35f).coerceAtLeast(1.5f), glowDot)
-              val coreDot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = android.graphics.Color.WHITE
-                alpha = (strokeEffectiveAlpha * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawCircle(pt.offset.x * scale, pt.offset.y * scale, (stroke.width * scale / 2f).coerceAtLeast(0.8f), coreDot)
-            }
-            DrawingToolType.WATERCOLOR -> {
-              val washDot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = baseColor
-                alpha = ((strokeEffectiveAlpha * 0.22f) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawCircle(pt.offset.x * scale, pt.offset.y * scale, (stroke.width * scale * 1.2f).coerceAtLeast(3f), washDot)
-            }
-            DrawingToolType.AIRBRUSH -> {
-              val airDot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = baseColor
-                alpha = ((strokeEffectiveAlpha * 0.15f) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawCircle(pt.offset.x * scale, pt.offset.y * scale, (stroke.width * scale * 1.5f).coerceAtLeast(4f), airDot)
-            }
-            DrawingToolType.BLENDER -> {
-              val blendDot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = baseColor
-                alpha = ((strokeEffectiveAlpha * 0.40f) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawCircle(pt.offset.x * scale, pt.offset.y * scale, (stroke.width * scale * 1.5f), blendDot)
-            }
-            DrawingToolType.MARKER -> {
-              val markerDot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = baseColor
-                alpha = ((strokeEffectiveAlpha * 0.65f) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawCircle(pt.offset.x * scale, pt.offset.y * scale, r, markerDot)
-            }
-            else -> {
-              val shadowDot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = baseColor
-                alpha = ((strokeEffectiveAlpha * grade.shadowAlphaMultiplier) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawCircle(pt.offset.x * scale, pt.offset.y * scale, (r * grade.shadowWidthMultiplier).coerceAtLeast(1.2f), shadowDot)
-              val bodyDot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = baseColor
-                alpha = ((strokeEffectiveAlpha * 0.85f) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawCircle(pt.offset.x * scale, pt.offset.y * scale, r, bodyDot)
-              val coreDot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = baseColor
-                alpha = ((strokeEffectiveAlpha * grade.coreAlpha) * 255).toInt().coerceIn(0, 255)
-              }
-              canvas.drawCircle(pt.offset.x * scale, pt.offset.y * scale, (r * 0.52f).coerceAtLeast(0.5f), coreDot)
-            }
-          }
-        }
-      }
+      RealisticPencilEngine.drawStroke(
+        canvas = canvas,
+        stroke = stroke,
+        scale = scale,
+        layerAlpha = layerAlpha,
+        paperTexture = paperTexture,
+        eraseAsClear = eraseAsClear,
+        eraserColor = eraserColor
+      )
     }
   }
 

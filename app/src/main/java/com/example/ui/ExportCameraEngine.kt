@@ -1,7 +1,9 @@
 package com.example.ui
 
 import androidx.compose.ui.geometry.Offset
+import com.example.model.DrawingToolType
 import com.example.model.ExportCameraMode
+import com.example.model.PencilPalette
 import com.example.model.PencilStroke
 import com.example.model.StrokePoint
 import kotlin.math.hypot
@@ -28,7 +30,10 @@ data class TimelineSample(
   val isPenTouching: Boolean = true,
   val penSpeedNorm: Float = 0.0f,
   val penTiltDeltaDeg: Float = 0.0f,
-  val freshWetStrokes: List<Pair<PencilStroke, Float>> = emptyList()
+  val freshWetStrokes: List<Pair<PencilStroke, Float>> = emptyList(),
+  val penPressure: Float = 0.65f,
+  val activeToolType: DrawingToolType = DrawingToolType.PENCIL,
+  val activeStrokeIndex: Int = -1
 )
 
 /**
@@ -90,7 +95,7 @@ object ExportCameraEngine {
       val completed = ArrayList<PencilStroke>(strokes.size)
       val wetList = ArrayList<Pair<PencilStroke, Float>>(8)
 
-      for (ps in strokes) {
+      for ((sIdx, ps) in strokes.withIndex()) {
         if (targetW >= ps.endWeight) {
           completed.add(ps.stroke)
           val ageW = targetW - ps.endWeight
@@ -100,6 +105,7 @@ object ExportCameraEngine {
           }
           continue
         }
+        val psTool = if (ps.stroke.isEraser) DrawingToolType.ERASER else PencilPalette.getGrade(ps.stroke.pencilGrade).toolType
         if (targetW <= ps.startWeight) {
           // Very start of timeline or brief pen lift between strokes
           val tip = if (completed.isNotEmpty()) {
@@ -112,9 +118,12 @@ object ExportCameraEngine {
             activePartialStroke = null,
             penTip = tip,
             isPenTouching = false,
-            penSpeedNorm = 0.75f,
+            penSpeedNorm = 0.0f,
             penTiltDeltaDeg = -2.2f,
-            freshWetStrokes = wetList
+            freshWetStrokes = wetList,
+            penPressure = 0.0f,
+            activeToolType = psTool,
+            activeStrokeIndex = -1
           )
         }
 
@@ -128,9 +137,12 @@ object ExportCameraEngine {
             activePartialStroke = ps.stroke,
             penTip = pts.firstOrNull()?.offset,
             isPenTouching = true,
-            penSpeedNorm = 0.1f,
+            penSpeedNorm = 0.15f,
             penTiltDeltaDeg = 0f,
-            freshWetStrokes = wetList
+            freshWetStrokes = wetList,
+            penPressure = pts.firstOrNull()?.pressure ?: 0.65f,
+            activeToolType = psTool,
+            activeStrokeIndex = sIdx
           )
         }
 
@@ -169,7 +181,10 @@ object ExportCameraEngine {
           isPenTouching = true,
           penSpeedNorm = speedNorm,
           penTiltDeltaDeg = tiltDelta,
-          freshWetStrokes = wetList
+          freshWetStrokes = wetList,
+          penPressure = interpPressure.coerceIn(0.15f, 1.0f),
+          activeToolType = psTool,
+          activeStrokeIndex = sIdx
         )
       }
 

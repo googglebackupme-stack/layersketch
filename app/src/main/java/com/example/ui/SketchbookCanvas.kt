@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,18 +32,29 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,6 +87,7 @@ import androidx.compose.ui.unit.sp
 import com.example.model.CanvasSize
 import com.example.model.DrawingToolType
 import com.example.model.Layer
+import com.example.model.LayerBlendMode
 import com.example.model.LayerType
 import com.example.model.PencilGrade
 import com.example.model.PencilPalette
@@ -106,6 +119,11 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tan
+
+private data class LayerStrokeCacheEntry(
+  val signature: Int,
+  val bitmap: ImageBitmap
+)
 
 data class AnimatedTransform(
   val offsetX: Float,
@@ -223,7 +241,9 @@ fun drawSingleLayerIsolated(
   typefaceMap: Map<TracingFontStyle, Typeface> = emptyMap(),
   textMeasurer: TextMeasurer? = null,
   fontFamilyMap: Map<TracingFontStyle, FontFamily> = emptyMap(),
-  isDarkBackground: Boolean = false
+  isDarkBackground: Boolean = false,
+  cachedBitmap: ImageBitmap? = null,
+  paperTexture: PaperTextureType = PaperTextureType.COLD_PRESS
 ) {
   val anim = calculateLayerAnimatedTransform(layer, timeSeconds)
 
@@ -231,24 +251,34 @@ fun drawSingleLayerIsolated(
     drawScope.rotate(anim.rotation, Offset(paperWidth / 2f, paperHeight / 2f)) {
       drawScope.translate(anim.offsetX, anim.offsetY) {
         val layerAlpha = anim.opacity.coerceIn(0f, 1f)
+        val layerBlend = layer.blendMode.composeBlendMode
 
         when (layer.type) {
           LayerType.DRAWING -> {
-            if (layer.isAlphaLocked && layer.strokes.size > 1) {
+            if (cachedBitmap != null && !layer.isAlphaLocked) {
+              drawScope.drawImage(
+                image = cachedBitmap,
+                dstOffset = IntOffset.Zero,
+                dstSize = IntSize(paperWidth.toInt().coerceAtLeast(1), paperHeight.toInt().coerceAtLeast(1)),
+                alpha = layerAlpha,
+                blendMode = layerBlend
+              )
+            } else if (layer.isAlphaLocked && layer.strokes.size > 1) {
               // Base stroke drawn normally to define silhouette
-              drawSharpPencilStroke(drawScope, layer.strokes[0], layerAlpha)
+              drawSharpPencilStroke(drawScope, layer.strokes[0], layerAlpha, blendMode = layerBlend, paperTexture = paperTexture)
               // Subsequent shading strokes constrained to drawn alpha mask
               for (i in 1 until layer.strokes.size) {
                 drawSharpPencilStroke(
                   drawScope,
                   layer.strokes[i],
                   layerAlpha,
-                  blendMode = androidx.compose.ui.graphics.BlendMode.SrcAtop
+                  blendMode = androidx.compose.ui.graphics.BlendMode.SrcAtop,
+                  paperTexture = paperTexture
                 )
               }
             } else {
               for (stroke in layer.strokes) {
-                drawSharpPencilStroke(drawScope, stroke, layerAlpha)
+                drawSharpPencilStroke(drawScope, stroke, layerAlpha, blendMode = layerBlend, paperTexture = paperTexture)
               }
             }
           }
@@ -269,7 +299,8 @@ fun drawSingleLayerIsolated(
                   image = bmp,
                   dstOffset = IntOffset((centerX - targetW / 2f).toInt(), (centerY - targetH / 2f).toInt()),
                   dstSize = IntSize(targetW.toInt(), targetH.toInt()),
-                  alpha = layerAlpha
+                  alpha = layerAlpha,
+                  blendMode = layerBlend
                 )
               }
             }
@@ -319,599 +350,41 @@ fun drawSingleLayerIsolated(
  * 4. Natural grain tooth speckles along the path
  * 5. Special rendering for Technical Pen (0.3mm), Hair Brush Pen, Charcoal & Blending Stump
  */
+private fun toPorterDuffXfermode(blendMode: androidx.compose.ui.graphics.BlendMode): android.graphics.PorterDuffXfermode? {
+  val mode = when (blendMode) {
+    androidx.compose.ui.graphics.BlendMode.SrcAtop -> android.graphics.PorterDuff.Mode.SRC_ATOP
+    androidx.compose.ui.graphics.BlendMode.Multiply -> android.graphics.PorterDuff.Mode.MULTIPLY
+    androidx.compose.ui.graphics.BlendMode.Screen -> android.graphics.PorterDuff.Mode.SCREEN
+    androidx.compose.ui.graphics.BlendMode.Overlay -> android.graphics.PorterDuff.Mode.OVERLAY
+    androidx.compose.ui.graphics.BlendMode.Darken -> android.graphics.PorterDuff.Mode.DARKEN
+    androidx.compose.ui.graphics.BlendMode.Lighten -> android.graphics.PorterDuff.Mode.LIGHTEN
+    else -> return null
+  }
+  return android.graphics.PorterDuffXfermode(mode)
+}
+
+/**
+ * Delegates directly to RealisticPencilEngine so live strokes, cached layers,
+ * brush previews, and exported Reels MP4 frames share identical realistic graphite physics.
+ */
 fun drawSharpPencilStroke(
   drawScope: DrawScope,
   stroke: PencilStroke,
   parentAlpha: Float,
-  blendMode: androidx.compose.ui.graphics.BlendMode = androidx.compose.ui.graphics.BlendMode.SrcOver
+  blendMode: androidx.compose.ui.graphics.BlendMode = androidx.compose.ui.graphics.BlendMode.SrcOver,
+  paperTexture: PaperTextureType = PaperTextureType.COLD_PRESS
 ) {
   if (stroke.points.isEmpty()) return
-
-  val effectiveAlpha = (stroke.opacity * parentAlpha).coerceIn(0f, 1f)
-  val grade = PencilPalette.getGrade(stroke.pencilGrade)
-  val ptCount = stroke.points.size
-
-  if (ptCount == 1) {
-    val pt = stroke.points[0]
-    val r = (stroke.width * (0.6f + pt.pressure * 0.5f)) / 2f
-
-    if (stroke.isEraser) {
-      drawScope.drawCircle(
-        color = stroke.color,
-        radius = r.coerceAtLeast(0.8f),
-        center = pt.offset,
-        alpha = effectiveAlpha,
-        blendMode = blendMode
-      )
-      return
-    }
-
-    when (grade.toolType) {
-      DrawingToolType.TECH_PEN, DrawingToolType.HAIR_PEN, DrawingToolType.DIP_PEN -> {
-        drawScope.drawCircle(
-          color = stroke.color,
-          radius = (stroke.width / 2f).coerceAtLeast(0.5f),
-          center = pt.offset,
-          alpha = effectiveAlpha,
-          blendMode = blendMode
-        )
-      }
-      DrawingToolType.HIGHLIGHT_PEN -> {
-        // Bright luminous highlight dot with outer soft glow
-        drawScope.drawCircle(
-          color = Color.White.copy(alpha = (effectiveAlpha * 0.45f).coerceIn(0f, 1f)),
-          radius = (stroke.width * 1.35f).coerceAtLeast(1.5f),
-          center = pt.offset,
-          blendMode = blendMode
-        )
-        drawScope.drawCircle(
-          color = Color.White,
-          radius = (stroke.width / 2f).coerceAtLeast(0.8f),
-          center = pt.offset,
-          alpha = effectiveAlpha,
-          blendMode = blendMode
-        )
-      }
-      DrawingToolType.WATERCOLOR -> {
-        drawScope.drawCircle(
-          color = stroke.color,
-          radius = (stroke.width * 1.2f).coerceAtLeast(3f),
-          center = pt.offset,
-          alpha = (effectiveAlpha * 0.22f).coerceIn(0f, 1f),
-          blendMode = blendMode
-        )
-      }
-      DrawingToolType.AIRBRUSH -> {
-        drawScope.drawCircle(
-          color = stroke.color,
-          radius = (stroke.width * 1.5f).coerceAtLeast(4f),
-          center = pt.offset,
-          alpha = (effectiveAlpha * 0.15f).coerceIn(0f, 1f),
-          blendMode = blendMode
-        )
-      }
-      DrawingToolType.BLENDER -> {
-        drawScope.drawCircle(
-          color = stroke.color.copy(alpha = 0.25f),
-          radius = (stroke.width * 1.5f),
-          center = pt.offset,
-          alpha = (effectiveAlpha * 0.4f).coerceIn(0f, 1f),
-          blendMode = blendMode
-        )
-      }
-      DrawingToolType.NEON_GLOW -> {
-        drawScope.drawCircle(
-          color = stroke.color,
-          radius = (stroke.width * 2.2f).coerceAtLeast(6f),
-          center = pt.offset,
-          alpha = (effectiveAlpha * 0.25f).coerceIn(0f, 1f),
-          blendMode = blendMode
-        )
-        drawScope.drawCircle(
-          color = stroke.color,
-          radius = (stroke.width * 1.2f).coerceAtLeast(3f),
-          center = pt.offset,
-          alpha = (effectiveAlpha * 0.65f).coerceIn(0f, 1f),
-          blendMode = blendMode
-        )
-        drawScope.drawCircle(
-          color = Color.White,
-          radius = (stroke.width * 0.45f).coerceAtLeast(1.2f),
-          center = pt.offset,
-          alpha = (effectiveAlpha * 0.95f).coerceIn(0f, 1f),
-          blendMode = blendMode
-        )
-      }
-      else -> {
-        // 1. Soft Graphite Shadow under-dot
-        drawScope.drawCircle(
-          color = stroke.color,
-          radius = (r * grade.shadowWidthMultiplier).coerceAtLeast(1.2f),
-          center = pt.offset,
-          alpha = (effectiveAlpha * grade.shadowAlphaMultiplier).coerceIn(0f, 1f),
-          blendMode = blendMode
-        )
-        // 2. Main Dot Body
-        drawScope.drawCircle(
-          color = stroke.color,
-          radius = r.coerceAtLeast(0.8f),
-          center = pt.offset,
-          alpha = (effectiveAlpha * 0.85f).coerceIn(0f, 1f),
-          blendMode = blendMode
-        )
-        // 3. Dense Core Dot
-        drawScope.drawCircle(
-          color = stroke.color,
-          radius = (r * 0.52f).coerceAtLeast(0.5f),
-          center = pt.offset,
-          alpha = (effectiveAlpha * grade.coreAlpha).coerceIn(0f, 1f),
-          blendMode = blendMode
-        )
-      }
-    }
-    return
-  }
-
-  val path = Path()
-  val pts = stroke.points
-  if (ptCount == 2) {
-    path.moveTo(pts[0].offset.x, pts[0].offset.y)
-    path.lineTo(pts[1].offset.x, pts[1].offset.y)
-  } else {
-    path.moveTo(pts[0].offset.x, pts[0].offset.y)
-    for (i in 1 until ptCount - 1) {
-      val p0 = pts[i].offset
-      val p1 = pts[i + 1].offset
-      val mid = Offset((p0.x + p1.x) / 2f, (p0.y + p1.y) / 2f)
-      path.quadraticTo(p0.x, p0.y, mid.x, mid.y)
-    }
-    path.lineTo(pts.last().offset.x, pts.last().offset.y)
-  }
-
-  if (stroke.isEraser) {
-    drawScope.drawPath(
-      path = path,
-      color = stroke.color,
-      alpha = effectiveAlpha,
-      style = Stroke(
-        width = stroke.width.coerceAtLeast(1.0f),
-        cap = StrokeCap.Round,
-        join = StrokeJoin.Round
-      )
+  val xfer = toPorterDuffXfermode(blendMode)
+  drawScope.drawIntoCanvas { canvas ->
+    RealisticPencilEngine.drawStroke(
+      canvas = canvas.nativeCanvas,
+      stroke = stroke,
+      scale = 1.0f,
+      layerAlpha = parentAlpha,
+      paperTexture = paperTexture,
+      xfermode = xfer
     )
-    return
-  }
-
-  when (grade.toolType) {
-    DrawingToolType.TECH_PEN -> {
-      // 0.3mm Fine Technical Pen for clean crisp portrait contours (eyes, lips, signature)
-      drawScope.drawPath(
-        path = path,
-        color = stroke.color,
-        alpha = effectiveAlpha,
-        style = Stroke(
-          width = stroke.width.coerceAtLeast(0.8f),
-          cap = StrokeCap.Round,
-          join = StrokeJoin.Round
-        )
-      )
-    }
-
-    DrawingToolType.HAIR_PEN -> {
-      // Ultra-fine 0.15mm hairline pen for individual hair strands and delicate eyelashes
-      drawScope.drawPath(
-        path = path,
-        color = stroke.color,
-        alpha = effectiveAlpha,
-        style = Stroke(
-          width = (stroke.width * 0.75f).coerceIn(0.5f, 2.5f),
-          cap = StrokeCap.Round,
-          join = StrokeJoin.Round
-        )
-      )
-    }
-
-    DrawingToolType.HIGHLIGHT_PEN -> {
-      // White Gel Highlight Pen: Luminous white core with subtle outer glow for eyes and lips
-      drawScope.drawPath(
-        path = path,
-        color = Color.White,
-        alpha = (effectiveAlpha * 0.40f).coerceIn(0f, 1f),
-        style = Stroke(
-          width = (stroke.width * 1.55f).coerceAtLeast(2.0f),
-          cap = StrokeCap.Round,
-          join = StrokeJoin.Round
-        )
-      )
-      drawScope.drawPath(
-        path = path,
-        color = Color.White,
-        alpha = effectiveAlpha,
-        style = Stroke(
-          width = stroke.width.coerceAtLeast(1.0f),
-          cap = StrokeCap.Round,
-          join = StrokeJoin.Round
-        )
-      )
-    }
-
-    DrawingToolType.WATERCOLOR -> {
-      // Authentic Watercolor Wash: multi-layer translucent diffusion with bleeding edge
-      drawScope.drawPath(
-        path = path,
-        color = stroke.color,
-        alpha = (effectiveAlpha * 0.14f).coerceIn(0f, 1f),
-        style = Stroke(
-          width = (stroke.width * 2.2f).coerceAtLeast(8.0f),
-          cap = StrokeCap.Round,
-          join = StrokeJoin.Round
-        )
-      )
-      drawScope.drawPath(
-        path = path,
-        color = stroke.color,
-        alpha = (effectiveAlpha * 0.28f).coerceIn(0f, 1f),
-        style = Stroke(
-          width = (stroke.width * 1.4f).coerceAtLeast(4.5f),
-          cap = StrokeCap.Round,
-          join = StrokeJoin.Round
-        )
-      )
-      drawScope.drawPath(
-        path = path,
-        color = stroke.color,
-        alpha = (effectiveAlpha * 0.48f).coerceIn(0f, 1f),
-        style = Stroke(
-          width = stroke.width.coerceAtLeast(2.5f),
-          cap = StrokeCap.Round,
-          join = StrokeJoin.Round
-        )
-      )
-      // Delicate wet watercolor granulation speckles along the stroke
-      val step = (ptCount / 10).coerceAtLeast(2)
-      for (i in 0 until ptCount step step) {
-        val pt = stroke.points[i].offset
-        val seed = ((pt.x * 43 + pt.y * 23).toInt() and 0x7FFFFFFF)
-        val jx = ((seed % 100) / 100f - 0.5f) * stroke.width * 0.9f
-        val jy = (((seed / 100) % 100) / 100f - 0.5f) * stroke.width * 0.9f
-        drawScope.drawCircle(
-          color = stroke.color,
-          radius = (stroke.width * 0.22f).coerceIn(0.8f, 3.5f),
-          center = Offset(pt.x + jx, pt.y + jy),
-          alpha = (effectiveAlpha * 0.22f).coerceIn(0f, 1f)
-        )
-      }
-    }
-
-    DrawingToolType.AIRBRUSH -> {
-      // Soft diffuse airbrush spray: 3-pass gaussian dispersion with fine mist dots
-      drawScope.drawPath(
-        path = path,
-        color = stroke.color,
-        alpha = (effectiveAlpha * 0.08f).coerceIn(0f, 1f),
-        style = Stroke(
-          width = (stroke.width * 2.6f).coerceAtLeast(14.0f),
-          cap = StrokeCap.Round,
-          join = StrokeJoin.Round
-        )
-      )
-      drawScope.drawPath(
-        path = path,
-        color = stroke.color,
-        alpha = (effectiveAlpha * 0.16f).coerceIn(0f, 1f),
-        style = Stroke(
-          width = (stroke.width * 1.6f).coerceAtLeast(8.0f),
-          cap = StrokeCap.Round,
-          join = StrokeJoin.Round
-        )
-      )
-      drawScope.drawPath(
-        path = path,
-        color = stroke.color,
-        alpha = (effectiveAlpha * 0.32f).coerceIn(0f, 1f),
-        style = Stroke(
-          width = stroke.width.coerceAtLeast(4.0f),
-          cap = StrokeCap.Round,
-          join = StrokeJoin.Round
-        )
-      )
-      // Fine airbrush spray mist particles
-      val step = (ptCount / 12).coerceAtLeast(2)
-      for (i in 0 until ptCount step step) {
-        val pt = stroke.points[i].offset
-        val seed = ((pt.x * 29 + pt.y * 37).toInt() and 0x7FFFFFFF)
-        val jx = ((seed % 100) / 100f - 0.5f) * stroke.width * 1.4f
-        val jy = (((seed / 100) % 100) / 100f - 0.5f) * stroke.width * 1.4f
-        drawScope.drawCircle(
-          color = stroke.color,
-          radius = (stroke.width * 0.12f).coerceIn(0.5f, 2.0f),
-          center = Offset(pt.x + jx, pt.y + jy),
-          alpha = (effectiveAlpha * 0.18f).coerceIn(0f, 1f)
-        )
-      }
-    }
-
-    DrawingToolType.NEON_GLOW -> {
-      // Vibrant Neon Glow Pen: Outer ambient bloom, middle neon halo, and intense white-hot core
-      drawScope.drawPath(
-        path = path,
-        color = stroke.color,
-        alpha = (effectiveAlpha * 0.18f).coerceIn(0f, 1f),
-        style = Stroke(
-          width = (stroke.width * 3.4f).coerceAtLeast(12.0f),
-          cap = StrokeCap.Round,
-          join = StrokeJoin.Round
-        )
-      )
-      drawScope.drawPath(
-        path = path,
-        color = stroke.color,
-        alpha = (effectiveAlpha * 0.42f).coerceIn(0f, 1f),
-        style = Stroke(
-          width = (stroke.width * 2.0f).coerceAtLeast(7.0f),
-          cap = StrokeCap.Round,
-          join = StrokeJoin.Round
-        )
-      )
-      drawScope.drawPath(
-        path = path,
-        color = stroke.color,
-        alpha = (effectiveAlpha * 0.85f).coerceIn(0f, 1f),
-        style = Stroke(
-          width = (stroke.width * 1.15f).coerceAtLeast(3.5f),
-          cap = StrokeCap.Round,
-          join = StrokeJoin.Round
-        )
-      )
-      // Bright luminous white-hot core inside the glowing stroke
-      drawScope.drawPath(
-        path = path,
-        color = Color.White,
-        alpha = (effectiveAlpha * 0.95f).coerceIn(0f, 1f),
-        style = Stroke(
-          width = (stroke.width * 0.45f).coerceAtLeast(1.2f),
-          cap = StrokeCap.Round,
-          join = StrokeJoin.Round
-        )
-      )
-    }
-
-    DrawingToolType.DIP_PEN -> {
-      // Dynamic Spring G-Pen for expressive comic & portrait inking
-      drawScope.drawPath(
-        path = path,
-        color = stroke.color,
-        alpha = (effectiveAlpha * 0.25f).coerceIn(0f, 1f),
-        style = Stroke(
-          width = (stroke.width * 1.25f).coerceAtLeast(1.2f),
-          cap = StrokeCap.Round,
-          join = StrokeJoin.Round
-        )
-      )
-      drawScope.drawPath(
-        path = path,
-        color = stroke.color,
-        alpha = effectiveAlpha,
-        style = Stroke(
-          width = stroke.width.coerceAtLeast(0.9f),
-          cap = StrokeCap.Round,
-          join = StrokeJoin.Round
-        )
-      )
-    }
-
-    DrawingToolType.HATCHING -> {
-      // Academic cross-hatch shading pencil
-      drawScope.drawPath(
-        path = path,
-        color = stroke.color,
-        alpha = (effectiveAlpha * 0.85f).coerceIn(0f, 1f),
-        style = Stroke(
-          width = stroke.width.coerceAtLeast(1.0f),
-          cap = StrokeCap.Square,
-          join = StrokeJoin.Miter
-        )
-      )
-    }
-
-    DrawingToolType.BLENDER -> {
-      // Soft Blending Stump for smooth skin/shadow shading without harsh lines
-      drawScope.drawPath(
-        path = path,
-        color = stroke.color,
-        alpha = (effectiveAlpha * 0.28f).coerceIn(0f, 1f),
-        style = Stroke(
-          width = (stroke.width * 1.8f).coerceAtLeast(4.0f),
-          cap = StrokeCap.Round,
-          join = StrokeJoin.Round
-        )
-      )
-      drawScope.drawPath(
-        path = path,
-        color = stroke.color,
-        alpha = (effectiveAlpha * 0.45f).coerceIn(0f, 1f),
-        style = Stroke(
-          width = (stroke.width * 1.1f).coerceAtLeast(2.0f),
-          cap = StrokeCap.Round,
-          join = StrokeJoin.Round
-        )
-      )
-    }
-
-    DrawingToolType.BRUSH_PEN -> {
-      // Dynamic calligraphy / hair brush pen
-      drawScope.drawPath(
-        path = path,
-        color = stroke.color,
-        alpha = (effectiveAlpha * 0.35f).coerceIn(0f, 1f),
-        style = Stroke(
-          width = (stroke.width * 1.35f).coerceAtLeast(1.5f),
-          cap = StrokeCap.Round,
-          join = StrokeJoin.Round
-        )
-      )
-      drawScope.drawPath(
-        path = path,
-        color = stroke.color,
-        alpha = effectiveAlpha,
-        style = Stroke(
-          width = stroke.width.coerceAtLeast(1.0f),
-          cap = StrokeCap.Round,
-          join = StrokeJoin.Round
-        )
-      )
-    }
-
-    DrawingToolType.MARKER -> {
-      // Chisel Marker with broad flat edge
-      drawScope.drawPath(
-        path = path,
-        color = stroke.color,
-        alpha = (effectiveAlpha * 0.65f).coerceIn(0f, 1f),
-        style = Stroke(
-          width = stroke.width.coerceAtLeast(4.0f),
-          cap = StrokeCap.Square,
-          join = StrokeJoin.Bevel
-        )
-      )
-    }
-
-    DrawingToolType.PEN -> {
-      // Solid clean inking pen
-      drawScope.drawPath(
-        path = path,
-        color = stroke.color,
-        alpha = effectiveAlpha,
-        style = Stroke(
-          width = stroke.width.coerceAtLeast(1.0f),
-          cap = StrokeCap.Round,
-          join = StrokeJoin.Round
-        )
-      )
-    }
-
-    DrawingToolType.CHARCOAL -> {
-      // Deep matte velvety carbon charcoal with rich tooth & grain for hair shading
-      val shadowWidth = (stroke.width * 1.55f).coerceAtLeast(2.0f)
-      drawScope.drawPath(
-        path = path,
-        color = stroke.color,
-        alpha = (effectiveAlpha * 0.35f).coerceIn(0f, 1f),
-        style = Stroke(width = shadowWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
-      )
-      drawScope.drawPath(
-        path = path,
-        color = stroke.color,
-        alpha = (effectiveAlpha * 0.88f).coerceIn(0f, 1f),
-        style = Stroke(width = stroke.width.coerceAtLeast(1.2f), cap = StrokeCap.Round, join = StrokeJoin.Round)
-      )
-      drawScope.drawPath(
-        path = path,
-        color = stroke.color,
-        alpha = (effectiveAlpha * 0.98f).coerceIn(0f, 1f),
-        style = Stroke(width = (stroke.width * 0.65f).coerceAtLeast(0.9f), cap = StrokeCap.Round, join = StrokeJoin.Round)
-      )
-      // Charcoal grain dots along the stroke
-      val step = (ptCount / 12).coerceAtLeast(2)
-      for (i in 0 until ptCount step step) {
-        val pt = stroke.points[i].offset
-        val seed = ((pt.x * 37 + pt.y * 19).toInt() and 0x7FFFFFFF)
-        val jx = ((seed % 100) / 100f - 0.5f) * stroke.width * 0.8f
-        val jy = (((seed / 100) % 100) / 100f - 0.5f) * stroke.width * 0.8f
-        drawScope.drawCircle(
-          color = stroke.color,
-          radius = (stroke.width * 0.18f).coerceIn(0.6f, 2.5f),
-          center = Offset(pt.x + jx, pt.y + jy),
-          alpha = (effectiveAlpha * 0.55f).coerceIn(0f, 1f)
-        )
-      }
-    }
-
-    else -> {
-      // 1. Realistic Graphite Powder Halo / Velvet Sheen (বাস্তব আর্ট পেপারে গ্রাফাইট ছড়িয়ে যাওয়ার নরম ভাব)
-      val shadowWidth = (stroke.width * (grade.shadowWidthMultiplier + grade.grain * 0.35f)).coerceAtLeast(1.8f)
-      drawScope.drawPath(
-        path = path,
-        color = stroke.color,
-        alpha = (effectiveAlpha * (grade.shadowAlphaMultiplier * 0.9f + 0.08f)).coerceIn(0f, 1f),
-        style = Stroke(
-          width = shadowWidth,
-          cap = StrokeCap.Round,
-          join = StrokeJoin.Round
-        ),
-        blendMode = blendMode
-      )
-
-      // 2. Main Textured Graphite Body (আসল গ্রাফাইট সীসার বডি ও টেক্সচার)
-      drawScope.drawPath(
-        path = path,
-        color = stroke.color,
-        alpha = (effectiveAlpha * 0.88f).coerceIn(0f, 1f),
-        style = Stroke(
-          width = stroke.width.coerceAtLeast(1.0f),
-          cap = StrokeCap.Round,
-          join = StrokeJoin.Round
-        ),
-        blendMode = blendMode
-      )
-
-      // 3. Dense Sharp Core (শার্প ডার্ক গ্রাফাইট কোর - চোখের পাপড়ি, ভ্রু ও কনট্যুর)
-      drawScope.drawPath(
-        path = path,
-        color = stroke.color,
-        alpha = (effectiveAlpha * grade.coreAlpha).coerceIn(0f, 1f),
-        style = Stroke(
-          width = (stroke.width * 0.48f).coerceAtLeast(0.7f),
-          cap = StrokeCap.Round,
-          join = StrokeJoin.Round
-        ),
-        blendMode = blendMode
-      )
-
-      // 4. Authentic Multi-Frequency Graphite Paper Tooth Micro-Speckles (আপলোড করা ছবির মতো বাস্তব কাগজের খাঁজে গ্রাফাইট কণার নিখুঁত বুনট)
-      val step = (ptCount / 26).coerceIn(1, 3)
-      for (i in 0 until ptCount step step) {
-        val pt = stroke.points[i].offset
-        val seed = ((pt.x * 37 + pt.y * 19 + i * 23).toInt() and 0x7FFFFFFF)
-        val jx = ((seed % 100) / 100f - 0.5f) * stroke.width * 0.72f
-        val jy = (((seed / 100) % 100) / 100f - 0.5f) * stroke.width * 0.72f
-        val r = (stroke.width * 0.14f).coerceIn(0.45f, 2.0f)
-
-        // Micro-particle
-        drawScope.drawCircle(
-          color = stroke.color,
-          radius = r,
-          center = Offset(pt.x + jx, pt.y + jy),
-          alpha = (effectiveAlpha * (0.38f + grade.grain * 0.40f)).coerceIn(0f, 1f),
-          blendMode = blendMode
-        )
-
-        // Secondary tiny tooth flake for high-grade pencils (2B to 9B)
-        if (grade.grain > 0.12f && (seed % 3 == 0)) {
-          val jx2 = (((seed / 1000) % 100) / 100f - 0.5f) * stroke.width * 0.9f
-          val jy2 = (((seed / 10000) % 100) / 100f - 0.5f) * stroke.width * 0.9f
-          drawScope.drawCircle(
-            color = stroke.color,
-            radius = (r * 0.75f).coerceAtLeast(0.35f),
-            center = Offset(pt.x + jx2, pt.y + jy2),
-            alpha = (effectiveAlpha * 0.28f).coerceIn(0f, 1f),
-            blendMode = blendMode
-          )
-        }
-      }
-
-      // 5. Tapered tip dynamics at endpoints for eyelashes and eyebrow flicks
-      if (ptCount >= 3) {
-        val lastPt = pts.last().offset
-        drawScope.drawCircle(
-          color = stroke.color,
-          radius = (stroke.width * 0.28f).coerceIn(0.35f, 1.2f),
-          center = lastPt,
-          alpha = (effectiveAlpha * 0.85f).coerceIn(0f, 1f),
-          blendMode = blendMode
-        )
-      }
-    }
   }
 }
 
@@ -1093,12 +566,128 @@ fun SketchbookCanvas(
   symmetryMode: com.example.model.SymmetryMode = com.example.model.SymmetryMode.OFF,
   stabilizerStrength: com.example.model.StabilizerStrength = com.example.model.StabilizerStrength.SMOOTH,
   artistGridConfig: ArtistGridConfig = ArtistGridConfig(),
-  paperTexture: PaperTextureType = PaperTextureType.COLD_PRESS
+  paperTexture: PaperTextureType = PaperTextureType.COLD_PRESS,
+  isLiveCanvasSoundEnabled: Boolean = true,
+  onToggleLiveCanvasSound: (Boolean) -> Unit = {},
+  isEyedropperMode: Boolean = false,
+  onColorPicked: (Color) -> Unit = {}
 ) {
-  val activeStrokePoints = remember { mutableStateListOf<StrokePoint>() }
-  var liveStrokeStartTime by remember { mutableLongStateOf(0L) }
   val paperWidth = canvasSize.width
   val paperHeight = canvasSize.height
+  val currentLiveSoundEnabled by rememberUpdatedState(isLiveCanvasSoundEnabled)
+  val currentPaperTexture by rememberUpdatedState(paperTexture)
+  val currentEyedropperMode by rememberUpdatedState(isEyedropperMode)
+  val currentOnColorPicked by rememberUpdatedState(onColorPicked)
+  var eyedropperTouchPos by remember { mutableStateOf<Offset?>(null) }
+  var eyedropperColor by remember { mutableStateOf<Color?>(null) }
+
+  // Cached composite bitmap for instant O(1) eyedropper color sampling
+  val eyedropperSnapshot = remember(isEyedropperMode, canvasRevision, paperWidth.toInt(), paperHeight.toInt()) {
+    if (isEyedropperMode) {
+      val bgLayer = layers.find { it.type == LayerType.BACKGROUND }
+      try {
+        com.example.data.DraftSerializer.renderCompositeBitmap(
+          layers = layers,
+          paperWidth = paperWidth,
+          paperHeight = paperHeight,
+          canvasBackgroundColor = bgLayer?.backgroundColor ?: Color.White,
+          paperTexture = bgLayer?.paperTexture ?: paperTexture,
+          maxDimension = 540
+        )
+      } catch (_: Exception) { null }
+    } else null
+  }
+  val currentEyedropperSnapshot by rememberUpdatedState(eyedropperSnapshot)
+
+  // Cached static paper texture ImageBitmap (eliminates 10,000-16,000 per-frame draw calls!)
+  val bgPaperLayer = layers.find { it.type == LayerType.BACKGROUND }
+  val cachedEffectivePaperTexture = bgPaperLayer?.paperTexture ?: paperTexture
+  val cachedPaperTextureBitmap = remember(paperWidth.toInt(), paperHeight.toInt(), cachedEffectivePaperTexture) {
+    val texW = paperWidth.toInt().coerceIn(64, 1440)
+    val texH = paperHeight.toInt().coerceIn(64, 2560)
+    try {
+      val bmp = android.graphics.Bitmap.createBitmap(texW, texH, android.graphics.Bitmap.Config.ARGB_8888)
+      val c = android.graphics.Canvas(bmp)
+      GalleryExporter.renderPaperTextureToCanvas(
+        canvas = c,
+        paperWidth = texW,
+        paperHeight = texH,
+        textureType = cachedEffectivePaperTexture
+      )
+      bmp.asImageBitmap()
+    } catch (_: Exception) { null }
+  }
+
+  // Per-layer completed stroke bitmap cache (single-blit rendering for smooth drawing)
+  val layerStrokeCache = remember { mutableStateMapOf<String, LayerStrokeCacheEntry>() }
+  SideEffect {
+    val activeIds = layers.mapTo(HashSet(layers.size)) { it.id }
+    layerStrokeCache.keys.retainAll(activeIds)
+  }
+  val cachedLayerBitmaps: Map<String, ImageBitmap> = remember(
+    canvasRevision,
+    layers.size,
+    paperWidth.toInt(),
+    paperHeight.toInt(),
+    cachedEffectivePaperTexture
+  ) {
+    val pw = paperWidth.toInt().coerceAtLeast(1)
+    val ph = paperHeight.toInt().coerceAtLeast(1)
+    val cacheScale = (1440f / maxOf(pw, ph)).coerceAtMost(1.0f)
+    val bw = (pw * cacheScale).toInt().coerceAtLeast(1)
+    val bh = (ph * cacheScale).toInt().coerceAtLeast(1)
+    val result = HashMap<String, ImageBitmap>()
+    for (layer in layers) {
+      if (layer.type != LayerType.DRAWING || layer.isAlphaLocked || layer.strokes.isEmpty()) continue
+      val sig = layer.strokes.fold(layer.strokes.size) { acc, s -> acc * 31 + s.id.hashCode() } xor
+        (pw * 7919 + ph) xor
+        (cachedEffectivePaperTexture.ordinal * 1000033)
+      val existing = layerStrokeCache[layer.id]
+      if (existing != null && existing.signature == sig) {
+        result[layer.id] = existing.bitmap
+      } else {
+        try {
+          val bmp = android.graphics.Bitmap.createBitmap(bw, bh, android.graphics.Bitmap.Config.ARGB_8888)
+          val c = android.graphics.Canvas(bmp)
+          GalleryExporter.renderStrokesToCanvas(
+            canvas = c,
+            strokes = layer.strokes,
+            scale = cacheScale,
+            count = layer.strokes.size,
+            layerAlpha = 1.0f,
+            paperTexture = cachedEffectivePaperTexture,
+            eraseAsClear = true
+          )
+          val img = bmp.asImageBitmap()
+          layerStrokeCache[layer.id] = LayerStrokeCacheEntry(sig, img)
+          result[layer.id] = img
+        } catch (_: Exception) {
+          // Fallback to direct stroke drawing if bitmap allocation fails
+        }
+      }
+    }
+    result
+  }
+
+  LaunchedEffect(isEyedropperMode) {
+    if (!isEyedropperMode) {
+      eyedropperTouchPos = null
+      eyedropperColor = null
+    }
+  }
+  LaunchedEffect(isLiveCanvasSoundEnabled) {
+    if (!isLiveCanvasSoundEnabled) {
+      AsmrSketchAudioGenerator.pausePreviewSound()
+    }
+  }
+  DisposableEffect(Unit) {
+    onDispose {
+      AsmrSketchAudioGenerator.pausePreviewSound()
+    }
+  }
+
+  val activeStrokePoints = remember { mutableStateListOf<StrokePoint>() }
+  var liveStrokeStartTime by remember { mutableLongStateOf(0L) }
   val context = LocalContext.current
   val textMeasurer = rememberTextMeasurer()
   val tracingFontFamilyMap = remember {
@@ -1152,6 +741,8 @@ fun SketchbookCanvas(
           var strokeStartPos = Offset.Zero
           var strokeMaxDist = 0f
           var lastRecordedPos = Offset.Zero
+          var lastPointTimeMs = 0L
+          var lastEstimatedPressure = 0.44f
 
           while (true) {
             val event = awaitPointerEvent()
@@ -1165,6 +756,9 @@ fun SketchbookCanvas(
               strokeStartPos = Offset.Zero
               strokeMaxDist = 0f
               lastRecordedPos = Offset.Zero
+              if (currentLiveSoundEnabled) {
+                AsmrSketchAudioGenerator.pausePreviewSound()
+              }
 
               val p1 = changes[0].position
               val p2 = changes[1].position
@@ -1300,6 +894,33 @@ fun SketchbookCanvas(
                   imageDragMode = ImageDragMode.NONE
                 }
                 change.consume()
+              } else if (currentEyedropperMode) {
+                // O(1) Eyedropper sampling from cached composite snapshot
+                val canvasPos = screenToCanvas(
+                  change.position,
+                  panOffset,
+                  zoomScale,
+                  canvasRotation,
+                  paperWidth,
+                  paperHeight
+                )
+                val snap = currentEyedropperSnapshot
+                val sampledColor = if (snap != null) {
+                  val sx = ((canvasPos.x / paperWidth.coerceAtLeast(1f)) * (snap.width - 1)).toInt().coerceIn(0, snap.width - 1)
+                  val sy = ((canvasPos.y / paperHeight.coerceAtLeast(1f)) * (snap.height - 1)).toInt().coerceIn(0, snap.height - 1)
+                  Color(snap.getPixel(sx, sy))
+                } else {
+                  bgPaperLayer?.backgroundColor ?: Color.White
+                }
+                if (change.pressed) {
+                  eyedropperTouchPos = change.position
+                  eyedropperColor = sampledColor
+                } else {
+                  eyedropperTouchPos = null
+                  eyedropperColor = null
+                  currentOnColorPicked(sampledColor)
+                }
+                change.consume()
               } else if (isPanMode) {
                 // Pan Canvas Mode
                 if (change.pressed) {
@@ -1331,24 +952,50 @@ fun SketchbookCanvas(
                       eraserRadius = (brushSize * 2.2f).coerceAtLeast(10f),
                       onStrokeErased = onStrokeErased
                     )
+                    if (currentLiveSoundEnabled) {
+                      AsmrSketchAudioGenerator.updateLiveStrokeState(
+                        isTouching = true,
+                        speedNorm = 0.55f,
+                        pressure = 0.65f,
+                        toolType = DrawingToolType.ERASER,
+                        paperTexture = currentPaperTexture,
+                        isStrokeStart = false,
+                        volume = 0.55f,
+                        holdMs = 150L
+                      )
+                    }
+                  } else if (currentLiveSoundEnabled) {
+                    AsmrSketchAudioGenerator.pausePreviewSound()
                   }
                   change.consume()
                 } else {
                   val isStylus = change.type == PointerType.Stylus
-                  val pressure = if (isStylus) {
-                    change.pressure.coerceIn(0.1f, 1.0f)
-                  } else {
-                    0.5f
-                  }
+                  val nowMs = System.currentTimeMillis()
+                  val stylusPressure = change.pressure.coerceIn(0.12f, 1.0f)
 
                   if (change.pressed) {
                     if (activeStrokePoints.isEmpty()) {
-                      strokeStartTimeMs = System.currentTimeMillis()
+                      strokeStartTimeMs = nowMs
+                      lastPointTimeMs = nowMs
                       liveStrokeStartTime = strokeStartTimeMs
                       strokeStartPos = canvasPos
                       strokeMaxDist = 0f
                       lastRecordedPos = canvasPos
-                      activeStrokePoints.add(StrokePoint(canvasPos, pressure, strokeStartTimeMs))
+                      val startPressure = if (isStylus) stylusPressure else 0.42f
+                      lastEstimatedPressure = startPressure
+                      activeStrokePoints.add(StrokePoint(canvasPos, startPressure, strokeStartTimeMs))
+                      if (currentLiveSoundEnabled) {
+                        AsmrSketchAudioGenerator.updateLiveStrokeState(
+                          isTouching = true,
+                          speedNorm = 0.28f,
+                          pressure = startPressure,
+                          toolType = activePencil.toolType,
+                          paperTexture = currentPaperTexture,
+                          isStrokeStart = true,
+                          volume = 0.65f,
+                          holdMs = 180L
+                        )
+                      }
                     } else {
                       val dx = canvasPos.x - lastRecordedPos.x
                       val dy = canvasPos.y - lastRecordedPos.y
@@ -1366,16 +1013,46 @@ fun SketchbookCanvas(
                         com.example.model.StabilizerStrength.STREAMLINE -> 3.2f
                       }
                       if (distFromLast >= minThresh) {
+                        val dtMs = (nowMs - lastPointTimeMs).coerceAtLeast(4L)
+                        val pressure = if (isStylus) {
+                          stylusPressure
+                        } else {
+                          RealisticPencilEngine.estimateFingerPressure(
+                            distPx = distFromLast,
+                            dtMs = dtMs,
+                            prevPressure = lastEstimatedPressure,
+                            velocitySensitivity = activePencil.velocitySensitivity
+                          )
+                        }
+                        lastEstimatedPressure = pressure
+                        lastPointTimeMs = nowMs
+
                         val w = stabilizerStrength.weight // 0.0f, 0.35f, 0.65f, 0.85f
                         val smoothX = if (w > 0.05f) lastRecordedPos.x * w + canvasPos.x * (1f - w) else (lastRecordedPos.x * 0.20f + canvasPos.x * 0.80f)
                         val smoothY = if (w > 0.05f) lastRecordedPos.y * w + canvasPos.y * (1f - w) else (lastRecordedPos.y * 0.20f + canvasPos.y * 0.80f)
                         val smoothedPos = Offset(smoothX, smoothY)
-                        activeStrokePoints.add(StrokePoint(smoothedPos, pressure, System.currentTimeMillis()))
+                        activeStrokePoints.add(StrokePoint(smoothedPos, pressure, nowMs))
                         lastRecordedPos = smoothedPos
+                        if (currentLiveSoundEnabled) {
+                          val velNorm = (distFromLast / 28f).coerceIn(0.10f, 1.0f)
+                          AsmrSketchAudioGenerator.updateLiveStrokeState(
+                            isTouching = true,
+                            speedNorm = velNorm,
+                            pressure = pressure,
+                            toolType = activePencil.toolType,
+                            paperTexture = currentPaperTexture,
+                            isStrokeStart = false,
+                            volume = 0.65f,
+                            holdMs = 160L
+                          )
+                        }
                       }
                     }
                     change.consume()
                   } else {
+                    if (currentLiveSoundEnabled) {
+                      AsmrSketchAudioGenerator.pausePreviewSound()
+                    }
                     // Finger lifted: evaluate if this was an accidental contact or a deliberate stroke
                     val durationMs = if (strokeStartTimeMs > 0L) System.currentTimeMillis() - strokeStartTimeMs else 0L
 
@@ -1480,175 +1157,14 @@ fun SketchbookCanvas(
             )
 
             // =========================================================
-            // TEXTURED CANVAS PAPER BACKGROUND (Cold-Press & Charcoal)
+            // TEXTURED CANVAS PAPER BACKGROUND (Cached ImageBitmap — 60fps fast!)
             // =========================================================
-            val effectivePaperTexture = bgLayer?.paperTexture ?: paperTexture
-            when (effectivePaperTexture) {
-              PaperTextureType.COLD_PRESS -> {
-                // Cold-press Watercolour Paper with organic tooth fibers and valleys
-                val step = 16f
-                val countX = (paperWidth / step).toInt().coerceAtMost(90)
-                val countY = (paperHeight / step).toInt().coerceAtMost(140)
-                for (gx in 0 until countX) {
-                  for (gy in 0 until countY) {
-                    val hash = (gx * 31337 + gy * 7919 + 17)
-                    val ox = (hash % 11 - 5) * 1.2f
-                    val oy = ((hash / 11) % 11 - 5) * 1.2f
-                    val px = gx * step + ox
-                    val py = gy * step + oy
-
-                    // Dark tooth indentation
-                    val toothDepth = (hash % 5)
-                    if (toothDepth > 1) {
-                      val alpha = (0.04f + (toothDepth * 0.015f)).coerceIn(0.02f, 0.12f)
-                      drawCircle(
-                        color = Color.Black.copy(alpha = alpha),
-                        radius = (1.2f + (hash % 3) * 0.4f),
-                        center = Offset(px, py)
-                      )
-                    } else if (toothDepth == 1) {
-                      // Crisp paper fiber crest highlight
-                      drawCircle(
-                        color = Color.White.copy(alpha = 0.14f),
-                        radius = 1.0f,
-                        center = Offset(px + 1.2f, py + 1.2f)
-                      )
-                    }
-
-                    // Occasional watercolor paper pulp fiber streak
-                    if (hash % 19 == 0) {
-                      val fiberLen = 4f + (hash % 5) * 1.5f
-                      drawLine(
-                        color = Color(0x18000000),
-                        start = Offset(px, py),
-                        end = Offset(px + fiberLen, py + (hash % 3 - 1) * 2f),
-                        strokeWidth = 0.9f
-                      )
-                    }
-                  }
-                }
-              }
-
-              PaperTextureType.ROUGH_CHARCOAL -> {
-                // Rough Charcoal Sheet: Heavy textured tooth with dense micro-pits
-                val step = 13f
-                val countX = (paperWidth / step).toInt().coerceAtMost(100)
-                val countY = (paperHeight / step).toInt().coerceAtMost(160)
-                for (gx in 0 until countX) {
-                  for (gy in 0 until countY) {
-                    val hash = (gx * 65537 + gy * 1301081 + 31)
-                    val px = gx * step + (hash % 9 - 4) * 1.4f
-                    val py = gy * step + ((hash / 9) % 9 - 4) * 1.4f
-                    val pitType = (hash % 6)
-                    if (pitType in 1..3) {
-                      // Deep charcoal bite pit
-                      drawCircle(
-                        color = Color(0x18000000),
-                        radius = (0.9f + (hash % 4) * 0.45f),
-                        center = Offset(px, py)
-                      )
-                    } else if (pitType == 4) {
-                      // Elevated tooth grain ridge
-                      drawCircle(
-                        color = Color.White.copy(alpha = 0.16f),
-                        radius = 1.1f,
-                        center = Offset(px + 0.8f, py + 0.8f)
-                      )
-                    }
-                    if (hash % 13 == 0) {
-                      // Cross tooth texture
-                      drawLine(
-                        color = Color(0x10000000),
-                        start = Offset(px - 2.5f, py),
-                        end = Offset(px + 2.5f, py),
-                        strokeWidth = 0.8f
-                      )
-                    }
-                  }
-                }
-              }
-
-              PaperTextureType.VINTAGE_KRAFT -> {
-                // Vintage Kraft Paper: Organic wood pulp flecks and antique streaks
-                val step = 18f
-                val countX = (paperWidth / step).toInt().coerceAtMost(80)
-                val countY = (paperHeight / step).toInt().coerceAtMost(120)
-                for (gx in 0 until countX) {
-                  for (gy in 0 until countY) {
-                    val hash = (gx * 48271 + gy * 99991 + 101)
-                    val px = gx * step + (hash % 13 - 6) * 1.3f
-                    val py = gy * step + ((hash / 13) % 13 - 6) * 1.3f
-                    if (hash % 7 == 0) {
-                      // Wood pulp fiber
-                      val angle = (hash % 8) * 45f
-                      val length = 5f + (hash % 7) * 2f
-                      val rad = Math.toRadians(angle.toDouble())
-                      val dx = (Math.cos(rad) * length).toFloat()
-                      val dy = (Math.sin(rad) * length).toFloat()
-                      drawLine(
-                        color = Color(0x205C4033),
-                        start = Offset(px, py),
-                        end = Offset(px + dx, py + dy),
-                        strokeWidth = 1.0f
-                      )
-                    } else if (hash % 9 == 0) {
-                      drawCircle(
-                        color = Color(0x153E2723),
-                        radius = 1.2f,
-                        center = Offset(px, py)
-                      )
-                    }
-                  }
-                }
-              }
-
-              PaperTextureType.CANVAS_GRAIN -> {
-                // Linen Canvas Board: Cross-woven warp & weft weave threads
-                val weaveStep = 10f
-                val countX = (paperWidth / weaveStep).toInt().coerceAtMost(120)
-                val countY = (paperHeight / weaveStep).toInt().coerceAtMost(200)
-                for (gx in 0 until countX) {
-                  val x = gx * weaveStep
-                  val threadAlpha = if (gx % 2 == 0) 0.05f else 0.025f
-                  drawLine(
-                    color = Color.Black.copy(alpha = threadAlpha),
-                    start = Offset(x, 0f),
-                    end = Offset(x, paperHeight),
-                    strokeWidth = 1.2f
-                  )
-                }
-                for (gy in 0 until countY) {
-                  val y = gy * weaveStep
-                  val threadAlpha = if (gy % 2 == 0) 0.05f else 0.025f
-                  drawLine(
-                    color = Color.Black.copy(alpha = threadAlpha),
-                    start = Offset(0f, y),
-                    end = Offset(paperWidth, y),
-                    strokeWidth = 1.2f
-                  )
-                }
-              }
-
-              PaperTextureType.SMOOTH -> {
-                // Smooth Fine Art Paper: Ultra-subtle satin tooth
-                val step = 32f
-                val countX = (paperWidth / step).toInt().coerceAtMost(50)
-                val countY = (paperHeight / step).toInt().coerceAtMost(70)
-                for (gx in 0 until countX) {
-                  for (gy in 0 until countY) {
-                    val hash = (gx * 17 + gy * 31)
-                    if (hash % 5 == 0) {
-                      val px = gx * step + (hash % 7 - 3) * 1.5f
-                      val py = gy * step + ((hash / 7) % 7 - 3) * 1.5f
-                      drawCircle(
-                        color = Color(0x06000000),
-                        radius = 0.8f,
-                        center = Offset(px, py)
-                      )
-                    }
-                  }
-                }
-              }
+            cachedPaperTextureBitmap?.let { texBmp ->
+              drawImage(
+                image = texBmp,
+                dstOffset = IntOffset.Zero,
+                dstSize = IntSize(paperWidth.toInt(), paperHeight.toInt())
+              )
             }
 
             // Paper Background Image (যদি ব্যাকগ্রাউন্ড ছবি নির্বাচন করা থাকে)
@@ -1742,13 +1258,37 @@ fun SketchbookCanvas(
               if (soloMode && activeLayer != null) {
                 // Keep visible tracing text guides visible even in Solo Mode so user can still trace!
                 layers.reversed().filter { it.visible && it.type == LayerType.TEXT && it.isTracingGuide && it.id != activeLayer.id }.forEach { guideLayer ->
-                  drawSingleLayerIsolated(this, guideLayer, currentTime, paperWidth, paperHeight, tracingTypefaceMap, textMeasurer, tracingFontFamilyMap, isDarkPaper)
+                  drawSingleLayerIsolated(this, guideLayer, currentTime, paperWidth, paperHeight, tracingTypefaceMap, textMeasurer, tracingFontFamilyMap, isDarkPaper, paperTexture = cachedEffectivePaperTexture)
                 }
-                drawSingleLayerIsolated(this, activeLayer, currentTime, paperWidth, paperHeight, tracingTypefaceMap, textMeasurer, tracingFontFamilyMap, isDarkPaper)
+                drawSingleLayerIsolated(
+                  this,
+                  activeLayer,
+                  currentTime,
+                  paperWidth,
+                  paperHeight,
+                  tracingTypefaceMap,
+                  textMeasurer,
+                  tracingFontFamilyMap,
+                  isDarkPaper,
+                  cachedBitmap = cachedLayerBitmaps[activeLayer.id],
+                  paperTexture = cachedEffectivePaperTexture
+                )
               } else {
                 for (layer in layers.reversed()) {
                   if (!layer.visible) continue
-                  drawSingleLayerIsolated(this, layer, currentTime, paperWidth, paperHeight, tracingTypefaceMap, textMeasurer, tracingFontFamilyMap, isDarkPaper)
+                  drawSingleLayerIsolated(
+                    this,
+                    layer,
+                    currentTime,
+                    paperWidth,
+                    paperHeight,
+                    tracingTypefaceMap,
+                    textMeasurer,
+                    tracingFontFamilyMap,
+                    isDarkPaper,
+                    cachedBitmap = cachedLayerBitmaps[layer.id],
+                    paperTexture = cachedEffectivePaperTexture
+                  )
                 }
               }
 
@@ -1766,7 +1306,7 @@ fun SketchbookCanvas(
                     isEraser = false
                   )
                   val liveBlend = if (activeLayer.isAlphaLocked && activeLayer.strokes.isNotEmpty()) androidx.compose.ui.graphics.BlendMode.SrcAtop else androidx.compose.ui.graphics.BlendMode.SrcOver
-                  drawSharpPencilStroke(this, liveStroke, activeLayer.opacity, blendMode = liveBlend)
+                  drawSharpPencilStroke(this, liveStroke, activeLayer.opacity, blendMode = liveBlend, paperTexture = cachedEffectivePaperTexture)
 
                   // Live Symmetrical Mirror Rendering!
                   if (symmetryMode != com.example.model.SymmetryMode.OFF) {
@@ -1778,7 +1318,7 @@ fun SketchbookCanvas(
                     )
                     for (symPts in symmetricSets) {
                       val symStroke = liveStroke.copy(points = symPts)
-                      drawSharpPencilStroke(this, symStroke, activeLayer.opacity, blendMode = liveBlend)
+                      drawSharpPencilStroke(this, symStroke, activeLayer.opacity, blendMode = liveBlend, paperTexture = cachedEffectivePaperTexture)
                     }
                   }
                 }
@@ -2344,6 +1884,60 @@ fun SketchbookCanvas(
       }
     }
 
+    // 3b. Active Eyedropper Mode Banner & Floating Live Color Loupe
+    if (isEyedropperMode) {
+      Box(
+        modifier = Modifier
+          .align(Alignment.TopCenter)
+          .padding(top = 10.dp)
+          .clip(RoundedCornerShape(16.dp))
+          .background(Color(0xE60F172A))
+          .border(1.dp, Color(0xFF38BDF8), RoundedCornerShape(16.dp))
+          .padding(horizontal = 12.dp, vertical = 6.dp)
+      ) {
+        Text(
+          text = "🧪 Eyedropper: Tap & drag on canvas / রঙ নিতে স্পর্শ করুন",
+          fontSize = 10.5.sp,
+          fontWeight = FontWeight.Bold,
+          color = Color.White
+        )
+      }
+      val touch = eyedropperTouchPos
+      val sampled = eyedropperColor
+      if (touch != null && sampled != null) {
+        val hex = String.format("#%06X", 0xFFFFFF and sampled.toArgb())
+        Row(
+          modifier = Modifier
+            .offset {
+              IntOffset(
+                x = (touch.x - 110f).toInt().coerceAtLeast(12),
+                y = (touch.y - 165f).toInt().coerceAtLeast(12)
+              )
+            }
+            .clip(RoundedCornerShape(22.dp))
+            .background(Color(0xF00F172A))
+            .border(2.dp, Color.White, RoundedCornerShape(22.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          Box(
+            modifier = Modifier
+              .size(28.dp)
+              .clip(CircleShape)
+              .background(sampled)
+              .border(2.dp, Color.White, CircleShape)
+          )
+          Text(
+            text = hex,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = Color.White
+          )
+        }
+      }
+    }
+
     // 4. Floating Zoom & Rotation Controls (Far Top-Right Corner)
     Row(
       modifier = Modifier
@@ -2450,6 +2044,24 @@ fun SketchbookCanvas(
             color = if (isPanMode) Color.White else Color(0xFF0F172A)
           )
         }
+      }
+
+      // Live Stroke-Synced ASMR Sound Toggle (minimum 48dp touch target)
+      Box(
+        modifier = Modifier
+          .minimumInteractiveComponentSize()
+          .clip(RoundedCornerShape(12.dp))
+          .background(if (isLiveCanvasSoundEnabled) Color(0xFFDCFCE7) else Color(0xFFF1F5F9))
+          .clickable { onToggleLiveCanvasSound(!isLiveCanvasSoundEnabled) }
+          .padding(horizontal = 6.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center
+      ) {
+        Icon(
+          imageVector = if (isLiveCanvasSoundEnabled) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
+          contentDescription = if (isLiveCanvasSoundEnabled) "লাইভ সাউন্ড বন্ধ করুন" else "লাইভ সাউন্ড চালু করুন",
+          tint = if (isLiveCanvasSoundEnabled) Color(0xFF15803D) else Color(0xFF64748B),
+          modifier = Modifier.size(15.dp)
+        )
       }
     }
   }

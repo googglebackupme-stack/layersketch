@@ -57,14 +57,24 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.DraftRepository
+import com.example.data.DraftSnapshot
+import com.example.data.StudioPreferences
+import com.example.ui.DraftGalleryDialog
+import kotlinx.coroutines.delay
 import com.example.model.CanvasPresets
 import com.example.model.CanvasSize
 import com.example.model.Layer
@@ -136,6 +146,20 @@ fun SketchbookAppScreen() {
   // Tool & Pencil State (15 Sharp Pencils: 4H to 9B, Inking Pen, Chisel Marker, Eraser)
   var activePencil by remember { mutableStateOf(PencilPalette.getGrade("2B")) }
   var brushColor by remember { mutableStateOf(Color(0xFF1B222C)) }
+  val recentColors = remember {
+    mutableStateListOf<Color>().apply {
+      addAll(StudioPreferences.loadRecentColors(context).map { Color(it) })
+    }
+  }
+  val recordRecentColor: (Color) -> Unit = { color ->
+    val argb = color.toArgb()
+    recentColors.removeAll { it.toArgb() == argb }
+    recentColors.add(0, color)
+    while (recentColors.size > 10) {
+      recentColors.removeAt(recentColors.lastIndex)
+    }
+    StudioPreferences.saveRecentColors(context, recentColors.map { it.toArgb() })
+  }
   var brushSize by remember { mutableFloatStateOf(4.0f) }
   var brushOpacity by remember { mutableFloatStateOf(1.0f) }
   var isEraser by remember { mutableStateOf(false) }
@@ -190,6 +214,26 @@ fun SketchbookAppScreen() {
   // Textured Canvas Paper State (Cold-press Watercolour & Rough Charcoal Sheet)
   var paperTexture by remember { mutableStateOf(com.example.model.PaperTextureType.COLD_PRESS) }
   var isPaperTextureDialogOpen by remember { mutableStateOf(false) }
+
+  // Live stroke-synced ASMR sound while drawing on the canvas (persisted across launches)
+  var isLiveCanvasSoundEnabled by remember {
+    mutableStateOf(StudioPreferences.loadLiveCanvasSoundEnabled(context))
+  }
+
+  // Eyedropper color sampling mode
+  var isEyedropperMode by remember { mutableStateOf(false) }
+
+  // Local offline Auto-Save & Draft Gallery (Room + file-backed JSON/thumbnails)
+  val draftRepository = remember { DraftRepository(context) }
+  val savedDrafts by draftRepository.allDrafts.collectAsStateWithLifecycle(initialValue = emptyList())
+  var currentDraftId by remember {
+    mutableStateOf(StudioPreferences.loadLastDraftId(context) ?: UUID.randomUUID().toString())
+  }
+  var currentDraftTitle by remember { mutableStateOf("Sketch Draft") }
+  var isDraftGalleryOpen by remember { mutableStateOf(false) }
+  var lastAutoSaveLabel by remember { mutableStateOf("") }
+  var hasAutoSaved by remember { mutableStateOf(false) }
+  var hasCheckedInitialDraft by remember { mutableStateOf(false) }
 
   // Live Layer Recording State (records ONLY the target layer while drawing)
   var isLiveRecording by remember { mutableStateOf(false) }
@@ -514,6 +558,149 @@ fun SketchbookAppScreen() {
     }
   }
 
+  val saveCurrentDraft: (Boolean) -> Unit = { showToast ->
+    if (layers.isNotEmpty()) {
+      val snapshot = DraftSnapshot(
+        draftId = currentDraftId,
+        title = currentDraftTitle,
+        canvasSize = currentCanvasSize,
+        canvasBackgroundColor = canvasBackgroundColor,
+        paperTexture = paperTexture,
+        layers = layers.toList(),
+        activeLayerId = activeLayerId,
+        recTargetLayerId = recTargetLayerId,
+        recordedStrokes = recordedStrokesForTarget.toList()
+      )
+      coroutineScope.launch {
+        try {
+          draftRepository.saveDraft(snapshot)
+          StudioPreferences.saveLastDraftId(context, currentDraftId)
+          val timeStr = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+          lastAutoSaveLabel = timeStr
+          hasAutoSaved = true
+          if (showToast) {
+            Toast.makeText(context, "ড্রাফট সেভ হয়েছে / Draft saved", Toast.LENGTH_SHORT).show()
+          }
+        } catch (_: Exception) {}
+      }
+    }
+  }
+
+  val loadDraftIntoStudio: (String) -> Unit = { draftId ->
+    coroutineScope.launch {
+      val snap = draftRepository.loadDraft(draftId)
+      if (snap != null) {
+        currentDraftId = snap.draftId
+        currentDraftTitle = snap.title
+        currentCanvasSize = snap.canvasSize
+        canvasBackgroundColor = snap.canvasBackgroundColor
+        paperTexture = snap.paperTexture
+        layers.clear()
+        layers.addAll(snap.layers)
+        val bg = layers.find { it.type == LayerType.BACKGROUND }
+        canvasBackgroundImage = bg?.backgroundImageBitmap
+        activeLayerId = snap.activeLayerId.takeIf { id -> layers.any { it.id == id } } ?: layers.firstOrNull()?.id.orEmpty()
+        recTargetLayerId = snap.recTargetLayerId.takeIf { id -> layers.any { it.id == id } } ?: layers.firstOrNull()?.id.orEmpty()
+        recordedStrokesForTarget.clear()
+        recordedStrokesForTarget.addAll(snap.recordedStrokes)
+        undoStack.clear()
+        redoStack.clear()
+        canvasRevision++
+        StudioPreferences.saveLastDraftId(context, currentDraftId)
+        fitCanvasToViewport(currentCanvasSize)
+        hasAutoSaved = true
+        Toast.makeText(context, "ড্রাফট খোলা হয়েছে: ${snap.title}", Toast.LENGTH_SHORT).show()
+      }
+    }
+  }
+
+  val startFreshCanvas: () -> Unit = {
+    currentDraftId = UUID.randomUUID().toString()
+    val num = savedDrafts.size + 1
+    currentDraftTitle = "Sketch #$num"
+    canvasBackgroundColor = Color.White
+    canvasBackgroundImage = null
+    paperTexture = com.example.model.PaperTextureType.COLD_PRESS
+    val bgLayer = Layer(
+      id = UUID.randomUUID().toString(),
+      name = "Background Paper (কাগজ)",
+      type = LayerType.BACKGROUND,
+      backgroundColor = Color.White,
+      paperTexture = paperTexture
+    )
+    val drawLayer = Layer(
+      id = UUID.randomUUID().toString(),
+      name = "Layer 1: Drawing",
+      type = LayerType.DRAWING,
+      isRecTarget = true
+    )
+    layers.clear()
+    layers.addAll(listOf(drawLayer, bgLayer))
+    activeLayerId = drawLayer.id
+    recTargetLayerId = drawLayer.id
+    recordedStrokesForTarget.clear()
+    undoStack.clear()
+    redoStack.clear()
+    isLiveRecording = false
+    recordingElapsedSeconds = 0
+    canvasRevision++
+    StudioPreferences.saveLastDraftId(context, currentDraftId)
+    fitCanvasToViewport(currentCanvasSize)
+    saveCurrentDraft(false)
+  }
+
+  // Silently restore last auto-saved draft on app launch (if one exists)
+  LaunchedEffect(Unit) {
+    if (!hasCheckedInitialDraft) {
+      hasCheckedInitialDraft = true
+      val lastId = StudioPreferences.loadLastDraftId(context)
+      if (!lastId.isNullOrBlank()) {
+        val snap = draftRepository.loadDraft(lastId)
+        if (snap != null && snap.layers.isNotEmpty()) {
+          currentDraftId = snap.draftId
+          currentDraftTitle = snap.title
+          currentCanvasSize = snap.canvasSize
+          canvasBackgroundColor = snap.canvasBackgroundColor
+          paperTexture = snap.paperTexture
+          layers.clear()
+          layers.addAll(snap.layers)
+          canvasBackgroundImage = layers.find { it.type == LayerType.BACKGROUND }?.backgroundImageBitmap
+          activeLayerId = snap.activeLayerId.takeIf { id -> layers.any { it.id == id } } ?: layers.firstOrNull()?.id.orEmpty()
+          recTargetLayerId = snap.recTargetLayerId.takeIf { id -> layers.any { it.id == id } } ?: layers.firstOrNull()?.id.orEmpty()
+          recordedStrokesForTarget.clear()
+          recordedStrokesForTarget.addAll(snap.recordedStrokes)
+          undoStack.clear()
+          redoStack.clear()
+          canvasRevision++
+          hasAutoSaved = true
+          fitCanvasToViewport(currentCanvasSize)
+        }
+      }
+    }
+  }
+
+  // Debounced auto-save after drawing/editing stops (zero lag while sketching)
+  LaunchedEffect(canvasRevision) {
+    if (canvasRevision > 0L && layers.isNotEmpty()) {
+      delay(1800L)
+      saveCurrentDraft(false)
+    }
+  }
+
+  // Immediate safety auto-save when the user leaves the app
+  val lifecycleOwner = LocalLifecycleOwner.current
+  DisposableEffect(lifecycleOwner) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_STOP && layers.any { it.strokes.isNotEmpty() || it.type == LayerType.IMAGE }) {
+        saveCurrentDraft(false)
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose {
+      lifecycleOwner.lifecycle.removeObserver(observer)
+    }
+  }
+
   val recTargetLayer = layers.find { it.id == recTargetLayerId } ?: layers.firstOrNull()
 
   // Handle back button to dismiss panels
@@ -521,9 +708,11 @@ fun SketchbookAppScreen() {
     enabled = isLayerPanelOpen || isBrushLibraryOpen || isColorWheelOpen || isToolsMenuOpen ||
       isPlaybackDialogOpen || isCanvasSizeDialogOpen || isImageTransformDialogOpen ||
       isAddTextDialogOpen || isAddShapeDialogOpen || isImageEditMode || showUndoHistoryDialog ||
-      isSymmetryStabilizerDialogOpen
+      isSymmetryStabilizerDialogOpen || isDraftGalleryOpen || isEyedropperMode
   ) {
-    if (isSymmetryStabilizerDialogOpen) isSymmetryStabilizerDialogOpen = false
+    if (isEyedropperMode) isEyedropperMode = false
+    else if (isDraftGalleryOpen) isDraftGalleryOpen = false
+    else if (isSymmetryStabilizerDialogOpen) isSymmetryStabilizerDialogOpen = false
     else if (showUndoHistoryDialog) showUndoHistoryDialog = false
     else if (isImageEditMode) isImageEditMode = false
     else if (isLayerPanelOpen) isLayerPanelOpen = false
@@ -579,7 +768,12 @@ fun SketchbookAppScreen() {
         onLayersClick = { isLayerPanelOpen = !isLayerPanelOpen },
         onFitClick = {
           fitCanvasToViewport(currentCanvasSize)
-        }
+        },
+        onDraftsClick = {
+          saveCurrentDraft(false)
+          isDraftGalleryOpen = true
+        },
+        isAutoSaved = hasAutoSaved
       )
 
       // 2. Main Studio Canvas with Right-Side Layer Panel (Strictly clipped so zoom never bleeds over topbar)
@@ -645,6 +839,21 @@ fun SketchbookAppScreen() {
           stabilizerStrength = stabilizerStrength,
           artistGridConfig = artistGridConfig,
           paperTexture = paperTexture,
+          isLiveCanvasSoundEnabled = isLiveCanvasSoundEnabled,
+          onToggleLiveCanvasSound = { enabled ->
+            isLiveCanvasSoundEnabled = enabled
+            StudioPreferences.saveLiveCanvasSoundEnabled(context, enabled)
+          },
+          isEyedropperMode = isEyedropperMode,
+          onColorPicked = { picked ->
+            brushColor = picked
+            recordRecentColor(picked)
+            isEyedropperMode = false
+            isEraser = false
+            isPanMode = false
+            val hex = String.format("#%06X", 0xFFFFFF and picked.toArgb())
+            Toast.makeText(context, "রঙ নেওয়া হয়েছে: $hex", Toast.LENGTH_SHORT).show()
+          },
           onStrokeCompleted = { stroke ->
             if (activeLayer != null) {
               activeLayer.strokes.add(stroke)
@@ -803,20 +1012,32 @@ fun SketchbookAppScreen() {
                   ).show()
                 },
                 onToggleVisibility = { id ->
-                  layers.find { it.id == id }?.let { it.visible = !it.visible }
+                  val idx = layers.indexOfFirst { it.id == id }
+                  if (idx >= 0) {
+                    layers[idx] = layers[idx].copy(visible = !layers[idx].visible)
+                    canvasRevision++
+                  }
                 },
                 onUpdateOpacity = { id, newOpacity ->
-                  layers.find { it.id == id }?.let { it.opacity = newOpacity }
+                  val idx = layers.indexOfFirst { it.id == id }
+                  if (idx >= 0) {
+                    layers[idx] = layers[idx].copy(opacity = newOpacity)
+                    canvasRevision++
+                  }
                 },
                 onSelectBackgroundColor = { color ->
-                  layers.find { it.type == LayerType.BACKGROUND }?.let {
-                    it.backgroundColor = color
+                  val idx = layers.indexOfFirst { it.type == LayerType.BACKGROUND }
+                  if (idx >= 0) {
+                    layers[idx] = layers[idx].copy(backgroundColor = color)
+                    canvasBackgroundColor = color
+                    canvasRevision++
                   }
                 },
                 onAddLayer = {
                   val newL = Layer(name = "Layer ${layers.size + 1}", type = LayerType.DRAWING)
                   layers.add(0, newL)
                   activeLayerId = newL.id
+                  canvasRevision++
                 },
                 onAddImageLayer = {
                   photoPickerLauncher.launch(
@@ -831,21 +1052,115 @@ fun SketchbookAppScreen() {
                     layers.removeAll { it.id == id }
                     if (activeLayerId == id) activeLayerId = layers.first().id
                     if (recTargetLayerId == id) recTargetLayerId = layers.first().id
+                    canvasRevision++
                   }
                 },
                 onColorWheelClick = { isColorWheelOpen = true },
                 onToggleAlphaLock = { id ->
-                  layers.find { it.id == id }?.let {
-                    it.isAlphaLocked = !it.isAlphaLocked
+                  val idx = layers.indexOfFirst { it.id == id }
+                  if (idx >= 0) {
+                    val updated = layers[idx].copy(isAlphaLocked = !layers[idx].isAlphaLocked)
+                    layers[idx] = updated
                     canvasRevision++
-                    Toast.makeText(context, if (it.isAlphaLocked) "🔒 আলফা লক চালু: শুধুমাত্র আঁকা রেখার ভেতরে রঙ থাকবে" else "🔓 আলফা লক বন্ধ", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, if (updated.isAlphaLocked) "🔒 আলফা লক চালু: শুধুমাত্র আঁকা রেখার ভেতরে রঙ থাকবে" else "🔓 আলফা লক বন্ধ", Toast.LENGTH_SHORT).show()
                   }
                 },
                 onToggleClippingMask = { id ->
-                  layers.find { it.id == id }?.let {
-                    it.isClippingMask = !it.isClippingMask
+                  val idx = layers.indexOfFirst { it.id == id }
+                  if (idx >= 0) {
+                    val updated = layers[idx].copy(isClippingMask = !layers[idx].isClippingMask)
+                    layers[idx] = updated
                     canvasRevision++
-                    Toast.makeText(context, if (it.isClippingMask) "✂️ ক্লিপিং মাস্ক চালু" else "✂️ ক্লিপিং মাস্ক বন্ধ", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, if (updated.isClippingMask) "✂️ ক্লিপিং মাস্ক চালু" else "✂️ ক্লিপিং মাস্ক বন্ধ", Toast.LENGTH_SHORT).show()
+                  }
+                },
+                onMoveLayerUp = { id ->
+                  val idx = layers.indexOfFirst { it.id == id }
+                  if (idx > 0 && layers[idx].type != LayerType.BACKGROUND) {
+                    val item = layers.removeAt(idx)
+                    layers.add(idx - 1, item)
+                    canvasRevision++
+                  }
+                },
+                onMoveLayerDown = { id ->
+                  val idx = layers.indexOfFirst { it.id == id }
+                  if (idx >= 0 && idx + 1 < layers.size &&
+                    layers[idx].type != LayerType.BACKGROUND &&
+                    layers[idx + 1].type != LayerType.BACKGROUND
+                  ) {
+                    val item = layers.removeAt(idx)
+                    layers.add(idx + 1, item)
+                    canvasRevision++
+                  }
+                },
+                onRenameLayer = { id, newName ->
+                  val idx = layers.indexOfFirst { it.id == id }
+                  val trimmed = newName.trim()
+                  if (idx >= 0 && trimmed.isNotEmpty()) {
+                    layers[idx] = layers[idx].copy(name = trimmed)
+                    canvasRevision++
+                    Toast.makeText(context, "নাম পরিবর্তন: '$trimmed'", Toast.LENGTH_SHORT).show()
+                  }
+                },
+                onDuplicateLayer = { id ->
+                  val idx = layers.indexOfFirst { it.id == id }
+                  if (idx >= 0) {
+                    val src = layers[idx]
+                    val copiedStrokes = mutableStateListOf<PencilStroke>().apply {
+                      addAll(src.strokes.map { it.copy(id = UUID.randomUUID().toString()) })
+                    }
+                    val dup = src.copy(
+                      id = UUID.randomUUID().toString(),
+                      name = "${src.name} Copy",
+                      isRecTarget = false,
+                      strokes = copiedStrokes
+                    )
+                    layers.add(idx, dup)
+                    activeLayerId = dup.id
+                    canvasRevision++
+                    Toast.makeText(context, "ডুপ্লিকেট তৈরি: '${dup.name}'", Toast.LENGTH_SHORT).show()
+                  }
+                },
+                onToggleLayerLock = { id ->
+                  val idx = layers.indexOfFirst { it.id == id }
+                  if (idx >= 0) {
+                    val updated = layers[idx].copy(locked = !layers[idx].locked)
+                    layers[idx] = updated
+                    canvasRevision++
+                    Toast.makeText(
+                      context,
+                      if (updated.locked) "🔒 '${updated.name}' লক করা হয়েছে" else "🔓 '${updated.name}' আনলক হয়েছে",
+                      Toast.LENGTH_SHORT
+                    ).show()
+                  }
+                },
+                onMergeLayerDown = { id ->
+                  val idx = layers.indexOfFirst { it.id == id }
+                  if (idx >= 0 && idx + 1 < layers.size) {
+                    val upper = layers[idx]
+                    val lower = layers[idx + 1]
+                    if (upper.type == LayerType.DRAWING && lower.type == LayerType.DRAWING && !lower.locked) {
+                      lower.strokes.addAll(upper.strokes)
+                      layers.removeAt(idx)
+                      activeLayerId = lower.id
+                      if (recTargetLayerId == id) recTargetLayerId = lower.id
+                      canvasRevision++
+                      Toast.makeText(
+                        context,
+                        "'${upper.name}' নিচের '${lower.name}' লেয়ারে মার্জ হয়েছে",
+                        Toast.LENGTH_SHORT
+                      ).show()
+                    } else if (lower.locked) {
+                      Toast.makeText(context, "নিচের লেয়ারটি লক করা আছে!", Toast.LENGTH_SHORT).show()
+                    }
+                  }
+                },
+                onUpdateBlendMode = { id, newMode ->
+                  val idx = layers.indexOfFirst { it.id == id }
+                  if (idx >= 0) {
+                    layers[idx] = layers[idx].copy(blendMode = newMode)
+                    canvasRevision++
+                    Toast.makeText(context, "ব্লেন্ড মোড: ${newMode.label}", Toast.LENGTH_SHORT).show()
                   }
                 },
                 onClose = { isLayerPanelOpen = false }
@@ -870,6 +1185,7 @@ fun SketchbookAppScreen() {
         brushColor = brushColor,
         onSelectColor = { c ->
           brushColor = c
+          recordRecentColor(c)
           isEraser = false
           isPanMode = false
         },
@@ -923,7 +1239,17 @@ fun SketchbookAppScreen() {
         paperTexture = paperTexture,
         onOpenPaperTexture = { isPaperTextureDialogOpen = true },
         isTracingTextActive = layers.any { it.type == LayerType.TEXT && it.visible },
-        onOpenTracingText = { isAddTextDialogOpen = true }
+        onOpenTracingText = { isAddTextDialogOpen = true },
+        isEyedropperMode = isEyedropperMode,
+        onToggleEyedropper = { enabled ->
+          isEyedropperMode = enabled
+          if (enabled) {
+            isPanMode = false
+            isEraser = false
+            isImageEditMode = false
+          }
+        },
+        recentColors = recentColors.toList()
       )
     }
 
@@ -1105,7 +1431,17 @@ fun SketchbookAppScreen() {
         onSymmetryClick = { isSymmetryStabilizerDialogOpen = true },
         onStabilizerClick = { isSymmetryStabilizerDialogOpen = true },
         onGridClick = { isArtistGridDialogOpen = true },
-        onPaperTextureClick = { isPaperTextureDialogOpen = true }
+        onPaperTextureClick = { isPaperTextureDialogOpen = true },
+        onDraftsClick = {
+          saveCurrentDraft(false)
+          isDraftGalleryOpen = true
+        },
+        onEyedropperClick = {
+          isEyedropperMode = true
+          isPanMode = false
+          isEraser = false
+          isImageEditMode = false
+        }
       )
     }
 
@@ -1117,6 +1453,7 @@ fun SketchbookAppScreen() {
         brushOpacity = brushOpacity * activePencil.baseOpacity,
         brushColor = brushColor,
         isEraser = isEraser,
+        paperTexture = paperTexture,
         onSelectPencil = { p ->
           if (p.isEraser) {
             isEraser = true
@@ -1142,8 +1479,10 @@ fun SketchbookAppScreen() {
     if (isColorWheelOpen) {
       ColorWheelDialog(
         initialColor = brushColor,
+        recentColors = recentColors.toList(),
         onColorSelected = {
           brushColor = it
+          recordRecentColor(it)
           isEraser = false
         },
         onDismiss = { isColorWheelOpen = false }
@@ -1192,6 +1531,9 @@ fun SketchbookAppScreen() {
 
     // Isolated Layer Recording Playback / Pause & Preview / Save to Gallery Dialog
     if (isPlaybackDialogOpen) {
+      LaunchedEffect(Unit) {
+        com.example.ui.AsmrSketchAudioGenerator.pausePreviewSound()
+      }
       RecordingPlaybackDialog(
         canvasSize = currentCanvasSize,
         layerName = recTargetLayer?.name ?: "Target Layer",
@@ -1216,13 +1558,22 @@ fun SketchbookAppScreen() {
           isPlaybackDialogOpen = false
           Toast.makeText(context, "রেকর্ডিং সম্পূর্ণ হয়েছে", Toast.LENGTH_SHORT).show()
         },
-        onShareClick = {
-          val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "Layer Recording: ${recTargetLayer?.name}")
-            putExtra(Intent.EXTRA_TEXT, "Exported isolated layer recording of '${recTargetLayer?.name}' (${recordedStrokesForTarget.size} strokes) from mahfujdrawing")
+        onShareClick = { videoUri ->
+          if (videoUri != null) {
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+              type = "video/mp4"
+              putExtra(Intent.EXTRA_STREAM, videoUri)
+              putExtra(Intent.EXTRA_SUBJECT, "Reels Video: ${recTargetLayer?.name ?: "Artwork"}")
+              addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            try {
+              context.startActivity(Intent.createChooser(shareIntent, "Share Reels MP4"))
+            } catch (_: Exception) {
+              Toast.makeText(context, "ভিডিও শেয়ার করার অ্যাপ পাওয়া যায়নি", Toast.LENGTH_SHORT).show()
+            }
+          } else {
+            Toast.makeText(context, "শেয়ার করার আগে রিলস ভিডিও এক্সপোর্ট ও সেভ করুন", Toast.LENGTH_LONG).show()
           }
-          context.startActivity(Intent.createChooser(shareIntent, "Share Isolated Layer Drawing"))
         },
         onDismiss = {
           isPlaybackDialogOpen = false
@@ -1444,6 +1795,40 @@ fun SketchbookAppScreen() {
             Text("বাতিল", color = Color(0xFF64748B))
           }
         }
+      )
+    }
+
+    // Local Offline Draft Gallery Modal
+    if (isDraftGalleryOpen) {
+      DraftGalleryDialog(
+        drafts = savedDrafts,
+        currentDraftId = currentDraftId,
+        lastAutoSaveLabel = lastAutoSaveLabel,
+        onSaveNow = { saveCurrentDraft(true) },
+        onNewCanvas = { startFreshCanvas() },
+        onOpenDraft = { draft -> loadDraftIntoStudio(draft.id) },
+        onRenameDraft = { draft, newTitle ->
+          coroutineScope.launch {
+            draftRepository.renameDraft(draft.id, newTitle)
+            if (draft.id == currentDraftId) currentDraftTitle = newTitle.trim().ifBlank { "Sketch Draft" }
+          }
+        },
+        onDuplicateDraft = { draft ->
+          coroutineScope.launch {
+            saveCurrentDraft(false)
+            draftRepository.duplicateDraft(draft.id)
+            Toast.makeText(context, "ড্রাফট কপি হয়েছে / Duplicated", Toast.LENGTH_SHORT).show()
+          }
+        },
+        onDeleteDraft = { draft ->
+          coroutineScope.launch {
+            draftRepository.deleteDraft(draft.id)
+            if (draft.id == currentDraftId) {
+              startFreshCanvas()
+            }
+          }
+        },
+        onDismiss = { isDraftGalleryOpen = false }
       )
     }
   }

@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Create
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Layers
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,7 +65,9 @@ fun SketchbookTopBar(
   onColorWheelClick: () -> Unit,
   onSavePhotoClick: () -> Unit,
   onLayersClick: () -> Unit,
-  onFitClick: () -> Unit
+  onFitClick: () -> Unit,
+  onDraftsClick: () -> Unit = {},
+  isAutoSaved: Boolean = false
 ) {
   val scrollState = rememberScrollState()
 
@@ -81,13 +85,53 @@ fun SketchbookTopBar(
     verticalAlignment = Alignment.CenterVertically
   ) {
     // 1. Menu (৩ লাইনের মেনু - সতর্কতামূলক মোডাল সহ)
-    IconButton(onClick = onMenuClick, modifier = Modifier.size(38.dp)) {
+    IconButton(onClick = onMenuClick) {
       Icon(Icons.Default.Menu, contentDescription = "Menu", tint = Color(0xFF1E293B))
+    }
+
+    // 1b. Drafts Gallery Button (ড্রাফট গ্যালারি + অটো-সেভ ডট)
+    Box(
+      modifier = Modifier
+        .minimumInteractiveComponentSize()
+        .height(36.dp)
+        .clip(RoundedCornerShape(8.dp))
+        .background(Color(0xFFF0FDF4))
+        .border(1.2.dp, Color(0xFF86EFAC), RoundedCornerShape(8.dp))
+        .clickable(onClick = onDraftsClick)
+        .padding(horizontal = 8.dp),
+      contentAlignment = Alignment.Center
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+      ) {
+        Icon(
+          Icons.Default.FolderOpen,
+          contentDescription = "Drafts Gallery",
+          tint = Color(0xFF15803D),
+          modifier = Modifier.size(16.dp)
+        )
+        Text(
+          text = "ড্রাফট",
+          fontSize = 11.sp,
+          fontWeight = FontWeight.Bold,
+          color = Color(0xFF15803D)
+        )
+        if (isAutoSaved) {
+          Box(
+            modifier = Modifier
+              .size(6.dp)
+              .clip(CircleShape)
+              .background(Color(0xFF16A34A))
+          )
+        }
+      }
     }
 
     // 2. PROMINENT LAYER BUTTON (মোবাইলে স্ক্রিনের শুরুতেই স্পষ্ট খুঁজে পাওয়ার জন্য হাইলাইটেড বাটন)
     Box(
       modifier = Modifier
+        .minimumInteractiveComponentSize()
         .height(36.dp)
         .clip(RoundedCornerShape(8.dp))
         .background(if (isLayerPanelOpen) Color(0xFF007ACC) else Color(0xFFEFF6FF))
@@ -141,7 +185,8 @@ fun SketchbookTopBar(
     @OptIn(ExperimentalFoundationApi::class)
     Box(
       modifier = Modifier
-        .size(36.dp)
+        .minimumInteractiveComponentSize()
+        .size(40.dp)
         .clip(CircleShape)
         .combinedClickable(
           enabled = canUndo,
@@ -162,7 +207,8 @@ fun SketchbookTopBar(
     @OptIn(ExperimentalFoundationApi::class)
     Box(
       modifier = Modifier
-        .size(36.dp)
+        .minimumInteractiveComponentSize()
+        .size(40.dp)
         .clip(CircleShape)
         .combinedClickable(
           enabled = canRedo,
@@ -179,10 +225,9 @@ fun SketchbookTopBar(
       )
     }
 
-    // 4.1 Dedicated History / Multi-Undo Button (আগের একাধিক স্ট্রোক একসাথে মুছার মেনু)
+    // 4.1 Dedicated History / Multi-Undo Button
     IconButton(
       onClick = onUndoLongClick,
-      modifier = Modifier.size(36.dp),
       enabled = canUndo
     ) {
       Icon(
@@ -194,24 +239,25 @@ fun SketchbookTopBar(
     }
 
     // 4. Quick Save to Gallery (গ্যালারিতে সেভ)
-    IconButton(onClick = onSavePhotoClick, modifier = Modifier.size(36.dp)) {
+    IconButton(onClick = onSavePhotoClick) {
       Icon(Icons.Default.SaveAlt, contentDescription = "Save Photo", tint = Color(0xFFEA580C))
     }
 
     // 5. Tools Grid (৩x৩ টুলস গ্রিড: ক্যানভাস সেটআপ, ব্যাকগ্রাউন্ড ছবি, টেক্সট, শেপ ইত্যাদি)
-    IconButton(onClick = onToolsClick, modifier = Modifier.size(36.dp)) {
+    IconButton(onClick = onToolsClick) {
       Icon(Icons.Default.GridView, contentDescription = "Tools", tint = Color(0xFF475569))
     }
 
     // 6. Brush & Pen Library (পেন্সিল ও কলম লাইব্রেরি)
-    IconButton(onClick = onBrushLibraryClick, modifier = Modifier.size(36.dp)) {
+    IconButton(onClick = onBrushLibraryClick) {
       Icon(Icons.Default.Create, contentDescription = "Brush Library", tint = Color(0xFF0284C7))
     }
 
     // 7. Color Wheel (রেইনবো সার্কেল রিং)
     Box(
       modifier = Modifier
-        .size(28.dp)
+        .minimumInteractiveComponentSize()
+        .size(32.dp)
         .clip(CircleShape)
         .background(
           Brush.sweepGradient(
@@ -231,7 +277,7 @@ fun SketchbookTopBar(
     ) {
       Box(
         modifier = Modifier
-          .size(13.dp)
+          .size(14.dp)
           .clip(CircleShape)
           .background(currentColor)
           .border(1.5.dp, Color.White, CircleShape)
@@ -239,7 +285,7 @@ fun SketchbookTopBar(
     }
 
     // 8. Fit Canvas to Screen (ক্যানভাস ফিট)
-    IconButton(onClick = onFitClick, modifier = Modifier.size(36.dp)) {
+    IconButton(onClick = onFitClick) {
       Icon(Icons.Default.CropFree, contentDescription = "Fit Canvas", tint = Color(0xFF475569))
     }
   }

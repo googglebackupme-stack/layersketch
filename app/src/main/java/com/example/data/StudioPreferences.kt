@@ -1,0 +1,175 @@
+package com.example.data
+
+import android.content.Context
+import com.example.model.ExportCameraMode
+import com.example.model.ExportSpeed
+import com.example.model.FinalHoldMotionStyle
+import com.example.model.OutroCardConfig
+import com.example.model.OverlayFontStyle
+import com.example.model.PenStyle
+import com.example.model.ReelHookConfig
+import com.example.model.StudioAudioConfig
+import com.example.model.StudioDeskStyle
+import com.example.model.TargetDurationPreset
+import com.example.model.WatermarkConfig
+import com.example.model.WatermarkPosition
+
+/**
+ * Persists Reels Studio preferences (watermark, artist signature, handle, audio mix,
+ * camera mode, pen/desk style, and live canvas sound toggle) locally via SharedPreferences.
+ */
+data class SavedStudioSettings(
+  val durationPreset: TargetDurationPreset = TargetDurationPreset.REEL_30S,
+  val selectedSpeed: ExportSpeed = ExportSpeed.SPEED_1X,
+  val selectedCameraMode: ExportCameraMode = ExportCameraMode.CINEMATIC_SMART,
+  val finalHoldMotion: FinalHoldMotionStyle = FinalHoldMotionStyle.CINEMATIC_ZOOM_IN,
+  val enableSpeedRamp: Boolean = true,
+  val enableLightSweepReveal: Boolean = true,
+  val saveCoverThumbnail: Boolean = true,
+  val showSafeZoneGuide: Boolean = false,
+  val hookConfig: ReelHookConfig = ReelHookConfig(),
+  val outroConfig: OutroCardConfig = OutroCardConfig(),
+  val audioConfig: StudioAudioConfig = StudioAudioConfig(),
+  val isPenAnimationEnabled: Boolean = true,
+  val selectedPenStyle: PenStyle = PenStyle.DIGITAL_STYLUS,
+  val penScale: Float = 1.0f,
+  val penAngle: Float = 318f,
+  val selectedDeskStyle: StudioDeskStyle = StudioDeskStyle.WARM_WOOD,
+  val isStudioLightingEnabled: Boolean = true,
+  val isWetInkSheenEnabled: Boolean = true,
+  val watermarkConfig: WatermarkConfig = WatermarkConfig()
+)
+
+object StudioPreferences {
+  private const val PREFS_NAME = "mahfuj_reels_studio_prefs"
+
+  private fun prefs(context: Context) =
+    context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+  fun loadLiveCanvasSoundEnabled(context: Context): Boolean {
+    return prefs(context).getBoolean("live_canvas_sound", true)
+  }
+
+  fun saveLiveCanvasSoundEnabled(context: Context, enabled: Boolean) {
+    prefs(context).edit().putBoolean("live_canvas_sound", enabled).apply()
+  }
+
+  fun loadLastDraftId(context: Context): String? {
+    return prefs(context).getString("last_draft_id", null)
+  }
+
+  fun saveLastDraftId(context: Context, draftId: String) {
+    prefs(context).edit().putString("last_draft_id", draftId).apply()
+  }
+
+  fun loadRecentColors(context: Context): List<Int> {
+    val raw = prefs(context).getString("recent_colors_csv", null) ?: return emptyList()
+    return raw.split(",").mapNotNull { it.trim().toIntOrNull() }.take(10)
+  }
+
+  fun saveRecentColors(context: Context, colorsArgb: List<Int>) {
+    val csv = colorsArgb.distinct().take(10).joinToString(",")
+    prefs(context).edit().putString("recent_colors_csv", csv).apply()
+  }
+
+  fun loadStudioSettings(context: Context): SavedStudioSettings {
+    val p = prefs(context)
+    val defaultHook = ReelHookConfig()
+    val defaultOutro = OutroCardConfig()
+    val defaultAudio = StudioAudioConfig()
+    val defaultWm = WatermarkConfig()
+
+    return SavedStudioSettings(
+      durationPreset = enumOrDefault(p.getString("duration_preset", null), TargetDurationPreset.REEL_30S),
+      selectedSpeed = enumOrDefault(p.getString("export_speed", null), ExportSpeed.SPEED_1X),
+      selectedCameraMode = enumOrDefault(p.getString("camera_mode", null), ExportCameraMode.CINEMATIC_SMART),
+      finalHoldMotion = enumOrDefault(p.getString("final_hold_motion", null), FinalHoldMotionStyle.CINEMATIC_ZOOM_IN),
+      enableSpeedRamp = p.getBoolean("speed_ramp", true),
+      enableLightSweepReveal = p.getBoolean("light_sweep", true),
+      saveCoverThumbnail = p.getBoolean("save_cover_thumb", true),
+      showSafeZoneGuide = p.getBoolean("safe_zone_guide", false),
+      hookConfig = ReelHookConfig(
+        enableFinalFlashHook = p.getBoolean("hook_flash", defaultHook.enableFinalFlashHook),
+        enableTitleOverlay = p.getBoolean("hook_title_enabled", defaultHook.enableTitleOverlay),
+        titleText = p.getString("hook_title_text", defaultHook.titleText) ?: defaultHook.titleText,
+        titleFont = enumOrDefault(p.getString("hook_title_font", null), defaultHook.titleFont)
+      ),
+      outroConfig = OutroCardConfig(
+        enabled = p.getBoolean("outro_enabled", defaultOutro.enabled),
+        artistName = p.getString("outro_artist_name", defaultOutro.artistName) ?: defaultOutro.artistName,
+        socialHandle = p.getString("outro_handle", defaultOutro.socialHandle) ?: defaultOutro.socialHandle,
+        ctaText = p.getString("outro_cta", defaultOutro.ctaText) ?: defaultOutro.ctaText,
+        signatureFont = enumOrDefault(p.getString("outro_font", null), defaultOutro.signatureFont)
+      ),
+      audioConfig = StudioAudioConfig(
+        enableToolSpecificAsmr = p.getBoolean("audio_asmr_enabled", defaultAudio.enableToolSpecificAsmr),
+        asmrVolume = p.getFloat("audio_asmr_vol", defaultAudio.asmrVolume),
+        customMusicUriString = p.getString("audio_music_uri", null),
+        customMusicName = p.getString("audio_music_name", null),
+        musicVolume = p.getFloat("audio_music_vol", defaultAudio.musicVolume),
+        enableMusicFadeOut = p.getBoolean("audio_music_fade", defaultAudio.enableMusicFadeOut)
+      ),
+      isPenAnimationEnabled = p.getBoolean("pen_anim_enabled", true),
+      selectedPenStyle = enumOrDefault(p.getString("pen_style", null), PenStyle.DIGITAL_STYLUS),
+      penScale = p.getFloat("pen_scale", 1.0f),
+      penAngle = p.getFloat("pen_angle", 318f),
+      selectedDeskStyle = enumOrDefault(p.getString("desk_style", null), StudioDeskStyle.WARM_WOOD),
+      isStudioLightingEnabled = p.getBoolean("studio_lighting", true),
+      isWetInkSheenEnabled = p.getBoolean("wet_ink_sheen", true),
+      watermarkConfig = WatermarkConfig(
+        enabled = p.getBoolean("wm_enabled", defaultWm.enabled),
+        text = p.getString("wm_text", defaultWm.text) ?: defaultWm.text,
+        position = enumOrDefault(p.getString("wm_position", null), defaultWm.position),
+        opacity = p.getFloat("wm_opacity", defaultWm.opacity)
+      )
+    )
+  }
+
+  fun saveStudioSettings(context: Context, s: SavedStudioSettings) {
+    prefs(context).edit().apply {
+      putString("duration_preset", s.durationPreset.name)
+      putString("export_speed", s.selectedSpeed.name)
+      putString("camera_mode", s.selectedCameraMode.name)
+      putString("final_hold_motion", s.finalHoldMotion.name)
+      putBoolean("speed_ramp", s.enableSpeedRamp)
+      putBoolean("light_sweep", s.enableLightSweepReveal)
+      putBoolean("save_cover_thumb", s.saveCoverThumbnail)
+      putBoolean("safe_zone_guide", s.showSafeZoneGuide)
+      putBoolean("hook_flash", s.hookConfig.enableFinalFlashHook)
+      putBoolean("hook_title_enabled", s.hookConfig.enableTitleOverlay)
+      putString("hook_title_text", s.hookConfig.titleText)
+      putString("hook_title_font", s.hookConfig.titleFont.name)
+      putBoolean("outro_enabled", s.outroConfig.enabled)
+      putString("outro_artist_name", s.outroConfig.artistName)
+      putString("outro_handle", s.outroConfig.socialHandle)
+      putString("outro_cta", s.outroConfig.ctaText)
+      putString("outro_font", s.outroConfig.signatureFont.name)
+      putBoolean("audio_asmr_enabled", s.audioConfig.enableToolSpecificAsmr)
+      putFloat("audio_asmr_vol", s.audioConfig.asmrVolume)
+      putString("audio_music_uri", s.audioConfig.customMusicUriString)
+      putString("audio_music_name", s.audioConfig.customMusicName)
+      putFloat("audio_music_vol", s.audioConfig.musicVolume)
+      putBoolean("audio_music_fade", s.audioConfig.enableMusicFadeOut)
+      putBoolean("pen_anim_enabled", s.isPenAnimationEnabled)
+      putString("pen_style", s.selectedPenStyle.name)
+      putFloat("pen_scale", s.penScale)
+      putFloat("pen_angle", s.penAngle)
+      putString("desk_style", s.selectedDeskStyle.name)
+      putBoolean("studio_lighting", s.isStudioLightingEnabled)
+      putBoolean("wet_ink_sheen", s.isWetInkSheenEnabled)
+      putBoolean("wm_enabled", s.watermarkConfig.enabled)
+      putString("wm_text", s.watermarkConfig.text)
+      putString("wm_position", s.watermarkConfig.position.name)
+      putFloat("wm_opacity", s.watermarkConfig.opacity)
+    }.apply()
+  }
+
+  private inline fun <reified T : Enum<T>> enumOrDefault(raw: String?, default: T): T {
+    if (raw.isNullOrBlank()) return default
+    return try {
+      enumValueOf<T>(raw)
+    } catch (_: Exception) {
+      default
+    }
+  }
+}

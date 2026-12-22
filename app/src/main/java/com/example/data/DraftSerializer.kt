@@ -1,0 +1,460 @@
+package com.example.data
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
+import com.example.model.CanvasSize
+import com.example.model.Layer
+import com.example.model.LayerType
+import com.example.model.PaperTextureType
+import com.example.model.PencilStroke
+import com.example.model.ShapeType
+import com.example.model.StrokePoint
+import com.example.model.TracingFontStyle
+import com.example.ui.GalleryExporter
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+
+/**
+ * Snapshot of an entire drawing project that can be saved to disk and restored losslessly.
+ */
+data class DraftSnapshot(
+  val draftId: String,
+  val title: String,
+  val canvasSize: CanvasSize,
+  val canvasBackgroundColor: Color,
+  val paperTexture: PaperTextureType,
+  val layers: List<Layer>,
+  val activeLayerId: String,
+  val recTargetLayerId: String,
+  val recordedStrokes: List<PencilStroke>
+)
+
+/**
+ * Fast, reflection-free JSON serializer & thumbnail generator for drawing drafts.
+ */
+object DraftSerializer {
+
+  fun encodeToJson(snapshot: DraftSnapshot, assetsDir: File): String {
+    val root = JSONObject()
+    root.put("draftId", snapshot.draftId)
+    root.put("title", snapshot.title)
+    root.put("canvasName", snapshot.canvasSize.name)
+    root.put("canvasWidth", snapshot.canvasSize.width.toDouble())
+    root.put("canvasHeight", snapshot.canvasSize.height.toDouble())
+    root.put("canvasDescription", snapshot.canvasSize.description)
+    root.put("canvasBgColor", snapshot.canvasBackgroundColor.toArgb())
+    root.put("paperTexture", snapshot.paperTexture.name)
+    root.put("activeLayerId", snapshot.activeLayerId)
+    root.put("recTargetLayerId", snapshot.recTargetLayerId)
+
+    val layersArr = JSONArray()
+    for (layer in snapshot.layers) {
+      val obj = JSONObject()
+      obj.put("id", layer.id)
+      obj.put("name", layer.name)
+      obj.put("type", layer.type.name)
+      obj.put("visible", layer.visible)
+      obj.put("locked", layer.locked)
+      obj.put("opacity", layer.opacity.toDouble())
+      obj.put("isRecTarget", layer.isRecTarget)
+      obj.put("isAlphaLocked", layer.isAlphaLocked)
+      obj.put("isClippingMask", layer.isClippingMask)
+      obj.put("blendMode", layer.blendMode.name)
+
+      // Persist image layer bitmap locally so reopening draft always restores it
+      if (layer.type == LayerType.IMAGE && layer.imageBitmap != null) {
+        val imgFile = File(assetsDir, "${snapshot.draftId}_layer_${layer.id}.png")
+        try {
+          if (!imgFile.exists()) {
+            FileOutputStream(imgFile).use { out ->
+              layer.imageBitmap!!.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 90, out)
+            }
+          }
+          obj.put("localImagePath", imgFile.absolutePath)
+        } catch (_: Exception) {}
+      }
+      obj.put("imageOriginalWidth", layer.imageOriginalWidth.toDouble())
+      obj.put("imageOriginalHeight", layer.imageOriginalHeight.toDouble())
+      obj.put("imageOffsetX", layer.imageOffsetX.toDouble())
+      obj.put("imageOffsetY", layer.imageOffsetY.toDouble())
+      obj.put("imageScale", layer.imageScale.toDouble())
+      obj.put("imageRotation", layer.imageRotation.toDouble())
+
+      // Text / Tracing guide
+      obj.put("text", layer.text)
+      obj.put("textColor", layer.textColor.toArgb())
+      obj.put("textSize", layer.textSize.toDouble())
+      obj.put("textFontStyle", layer.textFontStyle.name)
+      obj.put("isTracingGuide", layer.isTracingGuide)
+      obj.put("textLineSpacing", layer.textLineSpacing.toDouble())
+      obj.put("textAlignCenter", layer.textAlignCenter)
+      obj.put("textOffsetX", layer.textOffsetX.toDouble())
+      obj.put("textOffsetY", layer.textOffsetY.toDouble())
+
+      // Shape
+      obj.put("shapeType", layer.shapeType.name)
+      obj.put("shapeFill", layer.shapeFill.toArgb())
+      obj.put("shapeStroke", layer.shapeStroke.toArgb())
+
+      // Background
+      obj.put("backgroundColor", layer.backgroundColor.toArgb())
+      obj.put("paperTexture", layer.paperTexture.name)
+      if (layer.type == LayerType.BACKGROUND && layer.backgroundImageBitmap != null) {
+        val bgFile = File(assetsDir, "${snapshot.draftId}_bg.png")
+        try {
+          if (!bgFile.exists()) {
+            FileOutputStream(bgFile).use { out ->
+              layer.backgroundImageBitmap!!.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 88, out)
+            }
+          }
+          obj.put("localBgImagePath", bgFile.absolutePath)
+        } catch (_: Exception) {}
+      }
+      layer.backgroundImageUri?.let { obj.put("backgroundImageUri", it) }
+
+      // Transform
+      obj.put("offsetX", layer.offsetX.toDouble())
+      obj.put("offsetY", layer.offsetY.toDouble())
+      obj.put("width", layer.width.toDouble())
+      obj.put("height", layer.height.toDouble())
+      obj.put("scale", layer.scale.toDouble())
+      obj.put("rotation", layer.rotation.toDouble())
+
+      // Strokes
+      val strokesArr = JSONArray()
+      for (stroke in layer.strokes) {
+        strokesArr.put(encodeStroke(stroke))
+      }
+      obj.put("strokes", strokesArr)
+      layersArr.put(obj)
+    }
+    root.put("layers", layersArr)
+
+    val recArr = JSONArray()
+    for (stroke in snapshot.recordedStrokes) {
+      recArr.put(encodeStroke(stroke))
+    }
+    root.put("recordedStrokes", recArr)
+    return root.toString()
+  }
+
+  private fun encodeStroke(stroke: PencilStroke): JSONObject {
+    val sObj = JSONObject()
+    sObj.put("id", stroke.id)
+    sObj.put("color", stroke.color.toArgb())
+    sObj.put("width", stroke.width.toDouble())
+    sObj.put("opacity", stroke.opacity.toDouble())
+    sObj.put("pencilGrade", stroke.pencilGrade)
+    sObj.put("isEraser", stroke.isEraser)
+    sObj.put("startTimeMs", stroke.startTimeMs)
+
+    // Compact flat numeric array [x, y, pressure, ts, ...] keeps JSON small and blazingly fast
+    val ptsArr = JSONArray()
+    for (pt in stroke.points) {
+      ptsArr.put(pt.offset.x.toDouble())
+      ptsArr.put(pt.offset.y.toDouble())
+      ptsArr.put(pt.pressure.toDouble())
+      ptsArr.put(pt.timestampMs)
+    }
+    sObj.put("pts", ptsArr)
+    return sObj
+  }
+
+  fun decodeFromJson(json: String): DraftSnapshot {
+    val root = JSONObject(json)
+    val draftId = root.getString("draftId")
+    val title = root.optString("title", "Untitled Sketch")
+    val canvasSize = CanvasSize(
+      name = root.optString("canvasName", "মোবাইল / রিল (Story)"),
+      width = root.optDouble("canvasWidth", 1080.0).toFloat(),
+      height = root.optDouble("canvasHeight", 1920.0).toFloat(),
+      description = root.optString("canvasDescription", "")
+    )
+    val canvasBgColor = Color(root.optInt("canvasBgColor", android.graphics.Color.WHITE))
+    val paperTexture = try {
+      PaperTextureType.valueOf(root.optString("paperTexture", PaperTextureType.COLD_PRESS.name))
+    } catch (_: Exception) {
+      PaperTextureType.COLD_PRESS
+    }
+
+    val layersArr = root.optJSONArray("layers") ?: JSONArray()
+    val layers = ArrayList<Layer>(layersArr.length())
+    for (i in 0 until layersArr.length()) {
+      val obj = layersArr.getJSONObject(i)
+      val type = try {
+        LayerType.valueOf(obj.optString("type", LayerType.DRAWING.name))
+      } catch (_: Exception) {
+        LayerType.DRAWING
+      }
+      val fontStyle = try {
+        TracingFontStyle.valueOf(obj.optString("textFontStyle", TracingFontStyle.HIND_SILIGURI.name))
+      } catch (_: Exception) {
+        TracingFontStyle.HIND_SILIGURI
+      }
+      val shapeType = try {
+        ShapeType.valueOf(obj.optString("shapeType", ShapeType.RECTANGLE.name))
+      } catch (_: Exception) {
+        ShapeType.RECTANGLE
+      }
+      val layerPaperTex = try {
+        PaperTextureType.valueOf(obj.optString("paperTexture", paperTexture.name))
+      } catch (_: Exception) {
+        paperTexture
+      }
+
+      val layer = Layer(
+        id = obj.getString("id"),
+        name = obj.optString("name", "Layer"),
+        type = type,
+        visible = obj.optBoolean("visible", true),
+        locked = obj.optBoolean("locked", false),
+        opacity = obj.optDouble("opacity", 1.0).toFloat(),
+        isRecTarget = obj.optBoolean("isRecTarget", false),
+        imageOriginalWidth = obj.optDouble("imageOriginalWidth", 0.0).toFloat(),
+        imageOriginalHeight = obj.optDouble("imageOriginalHeight", 0.0).toFloat(),
+        imageOffsetX = obj.optDouble("imageOffsetX", 0.0).toFloat(),
+        imageOffsetY = obj.optDouble("imageOffsetY", 0.0).toFloat(),
+        imageScale = obj.optDouble("imageScale", 1.0).toFloat(),
+        imageRotation = obj.optDouble("imageRotation", 0.0).toFloat(),
+        text = obj.optString("text", ""),
+        textColor = Color(obj.optInt("textColor", 0xFF0F172A.toInt())),
+        textSize = obj.optDouble("textSize", 108.0).toFloat(),
+        textFontStyle = fontStyle,
+        isTracingGuide = obj.optBoolean("isTracingGuide", true),
+        textLineSpacing = obj.optDouble("textLineSpacing", 1.42).toFloat(),
+        textAlignCenter = obj.optBoolean("textAlignCenter", true),
+        textOffsetX = obj.optDouble("textOffsetX", 0.0).toFloat(),
+        textOffsetY = obj.optDouble("textOffsetY", 0.0).toFloat(),
+        shapeType = shapeType,
+        shapeFill = Color(obj.optInt("shapeFill", 0xFF3B82F6.toInt())),
+        shapeStroke = Color(obj.optInt("shapeStroke", 0xFF1E293B.toInt())),
+        backgroundColor = Color(obj.optInt("backgroundColor", android.graphics.Color.WHITE)),
+        backgroundImageUri = if (obj.has("backgroundImageUri")) obj.optString("backgroundImageUri") else null,
+        paperTexture = layerPaperTex,
+        offsetX = obj.optDouble("offsetX", 0.0).toFloat(),
+        offsetY = obj.optDouble("offsetY", 0.0).toFloat(),
+        width = obj.optDouble("width", canvasSize.width.toDouble()).toFloat(),
+        height = obj.optDouble("height", canvasSize.height.toDouble()).toFloat(),
+        scale = obj.optDouble("scale", 1.0).toFloat(),
+        rotation = obj.optDouble("rotation", 0.0).toFloat(),
+        isAlphaLocked = obj.optBoolean("isAlphaLocked", false),
+        isClippingMask = obj.optBoolean("isClippingMask", false),
+        blendMode = try {
+          com.example.model.LayerBlendMode.valueOf(
+            obj.optString("blendMode", com.example.model.LayerBlendMode.NORMAL.name)
+          )
+        } catch (_: Exception) {
+          com.example.model.LayerBlendMode.NORMAL
+        }
+      )
+
+      val localImgPath = obj.optString("localImagePath", "")
+      if (localImgPath.isNotBlank()) {
+        val f = File(localImgPath)
+        if (f.exists()) {
+          BitmapFactory.decodeFile(f.absolutePath)?.let { layer.imageBitmap = it.asImageBitmap() }
+        }
+      }
+
+      val localBgPath = obj.optString("localBgImagePath", "")
+      if (localBgPath.isNotBlank()) {
+        val f = File(localBgPath)
+        if (f.exists()) {
+          BitmapFactory.decodeFile(f.absolutePath)?.let { layer.backgroundImageBitmap = it.asImageBitmap() }
+        }
+      }
+
+      val strokesArr = obj.optJSONArray("strokes") ?: JSONArray()
+      for (s in 0 until strokesArr.length()) {
+        layer.strokes.add(decodeStroke(strokesArr.getJSONObject(s)))
+      }
+      layers.add(layer)
+    }
+
+    val recArr = root.optJSONArray("recordedStrokes") ?: JSONArray()
+    val recorded = ArrayList<PencilStroke>(recArr.length())
+    for (i in 0 until recArr.length()) {
+      recorded.add(decodeStroke(recArr.getJSONObject(i)))
+    }
+
+    return DraftSnapshot(
+      draftId = draftId,
+      title = title,
+      canvasSize = canvasSize,
+      canvasBackgroundColor = canvasBgColor,
+      paperTexture = paperTexture,
+      layers = layers,
+      activeLayerId = root.optString("activeLayerId", layers.firstOrNull()?.id ?: ""),
+      recTargetLayerId = root.optString("recTargetLayerId", layers.firstOrNull()?.id ?: ""),
+      recordedStrokes = recorded
+    )
+  }
+
+  private fun decodeStroke(sObj: JSONObject): PencilStroke {
+    val ptsArr = sObj.optJSONArray("pts") ?: JSONArray()
+    val points = ArrayList<StrokePoint>(ptsArr.length() / 4)
+    var idx = 0
+    while (idx + 3 < ptsArr.length()) {
+      val x = ptsArr.optDouble(idx, 0.0).toFloat()
+      val y = ptsArr.optDouble(idx + 1, 0.0).toFloat()
+      val pressure = ptsArr.optDouble(idx + 2, 0.5).toFloat()
+      val ts = ptsArr.optLong(idx + 3, 0L)
+      points.add(StrokePoint(Offset(x, y), pressure, ts))
+      idx += 4
+    }
+    return PencilStroke(
+      id = sObj.optString("id", java.util.UUID.randomUUID().toString()),
+      points = points,
+      color = Color(sObj.optInt("color", android.graphics.Color.BLACK)),
+      width = sObj.optDouble("width", 4.0).toFloat(),
+      opacity = sObj.optDouble("opacity", 1.0).toFloat(),
+      pencilGrade = sObj.optString("pencilGrade", "2B"),
+      isEraser = sObj.optBoolean("isEraser", false),
+      startTimeMs = sObj.optLong("startTimeMs", 0L)
+    )
+  }
+
+  /**
+   * Generates a crisp lightweight composite Bitmap (used for Draft Gallery thumbnails
+   * and instant O(1) Eyedropper color sampling).
+   */
+  fun renderCompositeBitmap(
+    layers: List<Layer>,
+    paperWidth: Float,
+    paperHeight: Float,
+    canvasBackgroundColor: Color,
+    paperTexture: PaperTextureType,
+    maxDimension: Int = 360
+  ): Bitmap {
+    val aspect = (paperWidth / paperHeight.coerceAtLeast(1f)).coerceIn(0.35f, 2.8f)
+    val outW: Int
+    val outH: Int
+    if (aspect >= 1f) {
+      outW = maxDimension
+      outH = (maxDimension / aspect).toInt().coerceAtLeast(1)
+    } else {
+      outH = maxDimension
+      outW = (maxDimension * aspect).toInt().coerceAtLeast(1)
+    }
+    val scale = outW.toFloat() / paperWidth.coerceAtLeast(1f)
+    val bitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+
+    val bgLayer = layers.find { it.type == LayerType.BACKGROUND }
+    val paperColor = (bgLayer?.backgroundColor ?: canvasBackgroundColor).toArgb()
+    canvas.drawColor(paperColor)
+
+    // Subtle scaled paper texture
+    canvas.save()
+    canvas.scale(scale, scale)
+    GalleryExporter.renderPaperTextureToCanvas(
+      canvas = canvas,
+      paperWidth = paperWidth.toInt(),
+      paperHeight = paperHeight.toInt(),
+      textureType = bgLayer?.paperTexture ?: paperTexture
+    )
+    canvas.restore()
+
+    bgLayer?.backgroundImageBitmap?.let { bgBmp ->
+      val androidBg = bgBmp.asAndroidBitmap()
+      canvas.drawBitmap(
+        androidBg,
+        null,
+        android.graphics.RectF(0f, 0f, outW.toFloat(), outH.toFloat()),
+        Paint(Paint.FILTER_BITMAP_FLAG)
+      )
+    }
+
+    // Draw layers bottom-to-top (excluding tracing guide text)
+    for (layer in layers.asReversed()) {
+      if (!layer.visible || layer.type == LayerType.BACKGROUND) continue
+      when (layer.type) {
+        LayerType.DRAWING -> {
+          if (layer.strokes.isNotEmpty()) {
+            GalleryExporter.renderStrokesToCanvas(
+              canvas = canvas,
+              strokes = layer.strokes,
+              scale = scale,
+              count = layer.strokes.size,
+              layerAlpha = layer.opacity
+            )
+          }
+        }
+        LayerType.IMAGE -> {
+          layer.imageBitmap?.let { img ->
+            val androidImg = img.asAndroidBitmap()
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+              alpha = (layer.opacity * 255).toInt().coerceIn(0, 255)
+            }
+            val origW = layer.imageOriginalWidth.takeIf { it > 0f } ?: androidImg.width.toFloat()
+            val origH = layer.imageOriginalHeight.takeIf { it > 0f } ?: androidImg.height.toFloat()
+            val baseFit = minOf(paperWidth / origW, paperHeight / origH)
+            val drawW = origW * baseFit * layer.imageScale * scale
+            val drawH = origH * baseFit * layer.imageScale * scale
+            val cx = (paperWidth / 2f + layer.imageOffsetX) * scale
+            val cy = (paperHeight / 2f + layer.imageOffsetY) * scale
+            canvas.save()
+            canvas.translate(cx, cy)
+            canvas.rotate(layer.imageRotation)
+            canvas.drawBitmap(
+              androidImg,
+              null,
+              android.graphics.RectF(-drawW / 2f, -drawH / 2f, drawW / 2f, drawH / 2f),
+              paint
+            )
+            canvas.restore()
+          }
+        }
+        LayerType.SHAPE -> {
+          val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = layer.shapeFill.toArgb()
+            alpha = (layer.opacity * 255).toInt().coerceIn(0, 255)
+            style = Paint.Style.FILL
+          }
+          val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = layer.shapeStroke.toArgb()
+            alpha = (layer.opacity * 255).toInt().coerceIn(0, 255)
+            style = Paint.Style.STROKE
+            strokeWidth = (4f * scale).coerceAtLeast(1f)
+          }
+          val left = layer.offsetX * scale
+          val top = layer.offsetY * scale
+          val right = (layer.offsetX + layer.width) * scale
+          val bottom = (layer.offsetY + layer.height) * scale
+          when (layer.shapeType) {
+            ShapeType.CIRCLE -> {
+              val r = minOf(right - left, bottom - top) / 2f
+              canvas.drawCircle((left + right) / 2f, (top + bottom) / 2f, r, paint)
+              canvas.drawCircle((left + right) / 2f, (top + bottom) / 2f, r, strokePaint)
+            }
+            ShapeType.LINE -> canvas.drawLine(left, top, right, bottom, strokePaint)
+            ShapeType.ROUNDED_RECT -> {
+              val rect = android.graphics.RectF(left, top, right, bottom)
+              canvas.drawRoundRect(rect, 18f * scale, 18f * scale, paint)
+              canvas.drawRoundRect(rect, 18f * scale, 18f * scale, strokePaint)
+            }
+            else -> {
+              canvas.drawRect(left, top, right, bottom, paint)
+              canvas.drawRect(left, top, right, bottom, strokePaint)
+            }
+          }
+        }
+        LayerType.TEXT -> {
+          // Tracing guides are excluded from thumbnails unless explicitly non-guide
+        }
+        LayerType.BACKGROUND -> {}
+      }
+    }
+    return bitmap
+  }
+}

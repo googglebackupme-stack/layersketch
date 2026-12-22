@@ -28,6 +28,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -42,13 +43,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.model.PaperTextureType
 import com.example.model.PencilGrade
 import com.example.model.PencilPalette
+import com.example.model.PencilStroke
+import com.example.model.StrokePoint
+import kotlin.math.PI
+import kotlin.math.sin
 
 @Composable
 fun BrushLibraryDialog(
@@ -57,6 +65,7 @@ fun BrushLibraryDialog(
   brushOpacity: Float,
   brushColor: Color,
   isEraser: Boolean,
+  paperTexture: PaperTextureType = PaperTextureType.COLD_PRESS,
   onSelectPencil: (PencilGrade) -> Unit,
   onUpdateSize: (Float) -> Unit,
   onUpdateOpacity: (Float) -> Unit,
@@ -118,22 +127,55 @@ fun BrushLibraryDialog(
           .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center
       ) {
-        Canvas(modifier = Modifier.fillMaxWidth().height(40.dp)) {
-          val path = Path()
+        Canvas(modifier = Modifier.fillMaxWidth().height(44.dp)) {
           val w = size.width
           val h = size.height
-          path.moveTo(20f, h * 0.7f)
-          path.cubicTo(w * 0.35f, h * 0.1f, w * 0.65f, h * 0.9f, w - 20f, h * 0.3f)
-
-          drawPath(
-            path = path,
-            color = if (isEraser) Color(0xFF94A3B8) else brushColor,
-            alpha = brushOpacity,
-            style = Stroke(
-              width = brushSize.coerceIn(1f, 30f),
-              cap = StrokeCap.Round
+          if (isEraser) {
+            val path = Path()
+            path.moveTo(20f, h * 0.7f)
+            path.cubicTo(w * 0.35f, h * 0.1f, w * 0.65f, h * 0.9f, w - 20f, h * 0.3f)
+            drawPath(
+              path = path,
+              color = Color(0xFF94A3B8),
+              alpha = brushOpacity,
+              style = Stroke(
+                width = brushSize.coerceIn(1f, 30f),
+                cap = StrokeCap.Round
+              )
             )
-          )
+          } else {
+            val p0 = Offset(18f, h * 0.72f)
+            val p1 = Offset(w * 0.35f, h * 0.08f)
+            val p2 = Offset(w * 0.65f, h * 0.92f)
+            val p3 = Offset(w - 18f, h * 0.28f)
+            val steps = 28
+            val pts = List(steps + 1) { i ->
+              val t = i.toFloat() / steps.toFloat()
+              val mt = 1f - t
+              val x = mt * mt * mt * p0.x + 3f * mt * mt * t * p1.x + 3f * mt * t * t * p2.x + t * t * t * p3.x
+              val y = mt * mt * mt * p0.y + 3f * mt * mt * t * p1.y + 3f * mt * t * t * p2.y + t * t * t * p3.y
+              val pressure = (0.18f + 0.80f * sin(t * PI).toFloat()).coerceIn(0.12f, 0.98f)
+              StrokePoint(offset = Offset(x, y), pressure = pressure, timestampMs = i * 16L)
+            }
+            val previewStroke = PencilStroke(
+              id = "preview_stroke",
+              points = pts,
+              color = brushColor,
+              width = brushSize.coerceIn(1.2f, 28f),
+              opacity = brushOpacity.coerceIn(0.08f, 1f),
+              pencilGrade = activePencil.code,
+              isEraser = false
+            )
+            drawIntoCanvas { c ->
+              RealisticPencilEngine.drawStroke(
+                canvas = c.nativeCanvas,
+                stroke = previewStroke,
+                scale = 1f,
+                layerAlpha = 1f,
+                paperTexture = paperTexture
+              )
+            }
+          }
         }
       }
 
@@ -153,8 +195,8 @@ fun BrushLibraryDialog(
             color = Color(0xFF1E293B)
           )
           Text(
-            text = if (isEraser) "Traditional Tools" else "Fine Art Pencils (${activePencil.hardness})",
-            fontSize = 12.sp,
+            text = if (isEraser) "Traditional Tools" else "${activePencil.hardness} • Auto-Paper Match",
+            fontSize = 11.5.sp,
             color = Color(0xFF64748B)
           )
         }
@@ -420,6 +462,133 @@ fun BrushLibraryDialog(
               }
             }
           }
+
+          // --- SPECIALTY PENCILS SECTION (Mechanical, Shading Sticks, Colored/Sanguine/Conté) ---
+          item {
+            Text(
+              text = "Mechanical & Hatching (মেকানিক্যাল ও ফাইন)",
+              fontSize = 13.sp,
+              fontWeight = FontWeight.Bold,
+              color = Color(0xFF0284C7),
+              modifier = Modifier.padding(bottom = 8.dp)
+            )
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+              SpecialtyPencilCard(
+                modifier = Modifier.weight(1f),
+                pencil = PencilPalette.MECH_03,
+                label = "Mech 0.3mm (০.৩)",
+                paperTexture = paperTexture,
+                isSelected = !isEraser && activePencil.code == "M0.3",
+                badgeColor = Color(0xFF0284C7),
+                onClick = { onSelectPencil(PencilPalette.MECH_03) }
+              )
+              SpecialtyPencilCard(
+                modifier = Modifier.weight(1f),
+                pencil = PencilPalette.MECH_05,
+                label = "Mech 0.5mm (০.৫)",
+                paperTexture = paperTexture,
+                isSelected = !isEraser && activePencil.code == "M0.5",
+                badgeColor = Color(0xFF0369A1),
+                onClick = { onSelectPencil(PencilPalette.MECH_05) }
+              )
+              SpecialtyPencilCard(
+                modifier = Modifier.weight(1f),
+                pencil = PencilPalette.HATCHING,
+                label = "Hatching (হ্যাচিং)",
+                paperTexture = paperTexture,
+                isSelected = !isEraser && activePencil.code == "HATCHING",
+                badgeColor = Color(0xFF475569),
+                onClick = { onSelectPencil(PencilPalette.HATCHING) }
+              )
+            }
+          }
+
+          item {
+            Text(
+              text = "Shading & Graphite Sticks (শেডিং ও স্টিক)",
+              fontSize = 13.sp,
+              fontWeight = FontWeight.Bold,
+              color = Color(0xFF334155),
+              modifier = Modifier.padding(bottom = 8.dp)
+            )
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+              SpecialtyPencilCard(
+                modifier = Modifier.weight(1f),
+                pencil = PencilPalette.GRAPHITE_STICK,
+                label = "Graphite (স্টিক)",
+                paperTexture = paperTexture,
+                isSelected = !isEraser && activePencil.code == "GSTK",
+                badgeColor = Color(0xFF1E293B),
+                onClick = { onSelectPencil(PencilPalette.GRAPHITE_STICK) }
+              )
+              SpecialtyPencilCard(
+                modifier = Modifier.weight(1f),
+                pencil = PencilPalette.FLAT_SHADING,
+                label = "Flat Shade (চ্যাপ্টা)",
+                paperTexture = paperTexture,
+                isSelected = !isEraser && activePencil.code == "FLAT",
+                badgeColor = Color(0xFF334155),
+                onClick = { onSelectPencil(PencilPalette.FLAT_SHADING) }
+              )
+              SpecialtyPencilCard(
+                modifier = Modifier.weight(1f),
+                pencil = PencilPalette.CHARCOAL_STICK,
+                label = "Charcoal (কয়লা)",
+                paperTexture = paperTexture,
+                isSelected = !isEraser && activePencil.code == "CSTK",
+                badgeColor = Color(0xFF0F172A),
+                onClick = { onSelectPencil(PencilPalette.CHARCOAL_STICK) }
+              )
+            }
+          }
+
+          item {
+            Text(
+              text = "Colored & Classic Dry Media (কালার্ড ও স্যাঙ্গুইন)",
+              fontSize = 13.sp,
+              fontWeight = FontWeight.Bold,
+              color = Color(0xFF9A3412),
+              modifier = Modifier.padding(bottom = 8.dp)
+            )
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+              SpecialtyPencilCard(
+                modifier = Modifier.weight(1f),
+                pencil = PencilPalette.COLORED_PENCIL,
+                label = "Colored (কালার্ড)",
+                paperTexture = paperTexture,
+                isSelected = !isEraser && activePencil.code == "COLP",
+                badgeColor = Color(0xFF1D4ED8),
+                onClick = { onSelectPencil(PencilPalette.COLORED_PENCIL) }
+              )
+              SpecialtyPencilCard(
+                modifier = Modifier.weight(1f),
+                pencil = PencilPalette.SANGUINE,
+                label = "Sanguine (স্যাঙ্গুইন)",
+                paperTexture = paperTexture,
+                isSelected = !isEraser && activePencil.code == "SANG",
+                badgeColor = Color(0xFF9A3412),
+                onClick = { onSelectPencil(PencilPalette.SANGUINE) }
+              )
+              SpecialtyPencilCard(
+                modifier = Modifier.weight(1f),
+                pencil = PencilPalette.CONTE,
+                label = "Conté (কন্টে)",
+                paperTexture = paperTexture,
+                isSelected = !isEraser && activePencil.code == "CONT",
+                badgeColor = Color(0xFF451A03),
+                onClick = { onSelectPencil(PencilPalette.CONTE) }
+              )
+            }
+          }
         }
       } else {
         // --- SETTINGS TAB (Size & Opacity Sliders) ---
@@ -467,6 +636,41 @@ fun BrushLibraryDialog(
               )
             )
           }
+          // Active Pencil Physics Profile Summary
+          if (!isEraser) {
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xFFF8FAFC))
+                .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(10.dp))
+                .padding(12.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+              Text(
+                text = "Pencil Physics (পেন্সিল ফিজিক্স)",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF0F172A)
+              )
+              PhysicsInfoRow(
+                label = "Taper (শুরু/শেষের তীক্ষ্ণতা)",
+                value = "${(activePencil.taperStart * 100).toInt()}% / ${(activePencil.taperEnd * 100).toInt()}%"
+              )
+              PhysicsInfoRow(
+                label = "Paper Tooth (কাগজের খাঁজ)",
+                value = "${(activePencil.toothSensitivity * 100).toInt()}%"
+              )
+              PhysicsInfoRow(
+                label = "Build-up (শেডিং বিল্ড-আপ)",
+                value = "${(activePencil.buildupRate * 100).toInt()}%"
+              )
+              PhysicsInfoRow(
+                label = "Auto Paper Texture",
+                value = paperTexture.title
+              )
+            }
+          }
         }
       }
 
@@ -489,6 +693,7 @@ fun BrushLibraryDialog(
         // Color Ring Button
         Box(
           modifier = Modifier
+            .minimumInteractiveComponentSize()
             .size(42.dp)
             .clip(CircleShape)
             .background(
@@ -505,6 +710,7 @@ fun BrushLibraryDialog(
         // Close X Button
         Box(
           modifier = Modifier
+            .minimumInteractiveComponentSize()
             .size(44.dp)
             .clip(CircleShape)
             .background(Color(0xFF1E293B))
@@ -517,6 +723,7 @@ fun BrushLibraryDialog(
         // Active Tool Pin / Done
         Box(
           modifier = Modifier
+            .minimumInteractiveComponentSize()
             .size(42.dp)
             .clip(CircleShape)
             .background(Color(0xFF007ACC))
@@ -627,5 +834,99 @@ fun PencilIconView(
         color = Color.White
       )
     }
+  }
+}
+
+@Composable
+private fun SpecialtyPencilCard(
+  modifier: Modifier = Modifier,
+  pencil: PencilGrade,
+  label: String,
+  paperTexture: PaperTextureType,
+  isSelected: Boolean,
+  badgeColor: Color,
+  onClick: () -> Unit
+) {
+  Column(
+    modifier = modifier
+      .minimumInteractiveComponentSize()
+      .clip(RoundedCornerShape(8.dp))
+      .background(if (isSelected) Color(0xFFE0F2FE) else Color(0xFFF8FAFC))
+      .border(
+        width = if (isSelected) 2.dp else 1.dp,
+        color = if (isSelected) Color(0xFF007ACC) else Color(0xFFCBD5E1),
+        shape = RoundedCornerShape(8.dp)
+      )
+      .clickable(onClick = onClick)
+      .padding(horizontal = 6.dp, vertical = 8.dp),
+    horizontalAlignment = Alignment.CenterHorizontally
+  ) {
+    Canvas(
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(30.dp)
+        .clip(RoundedCornerShape(4.dp))
+        .background(Color(0xFFFFFDF9))
+    ) {
+      val w = size.width
+      val h = size.height
+      val steps = 18
+      val pts = List(steps + 1) { i ->
+        val t = i.toFloat() / steps.toFloat()
+        val x = w * (0.10f + t * 0.80f)
+        val y = h * (0.64f - 0.28f * sin(t * PI).toFloat() - t * 0.14f)
+        val pressure = (0.20f + 0.78f * sin(t * PI).toFloat()).coerceIn(0.14f, 0.96f)
+        StrokePoint(offset = Offset(x, y), pressure = pressure, timestampMs = i * 16L)
+      }
+      val sampleStroke = PencilStroke(
+        id = "swatch_${pencil.code}",
+        points = pts,
+        color = pencil.graphiteColor,
+        width = pencil.baseWidth.coerceIn(1.8f, 11.0f),
+        opacity = pencil.baseOpacity.coerceIn(0.45f, 1.0f),
+        pencilGrade = pencil.code,
+        isEraser = false
+      )
+      drawIntoCanvas { c ->
+        RealisticPencilEngine.drawStroke(
+          canvas = c.nativeCanvas,
+          stroke = sampleStroke,
+          scale = 1f,
+          layerAlpha = 1f,
+          paperTexture = paperTexture
+        )
+      }
+    }
+    Text(
+      text = pencil.code,
+      fontSize = 11.sp,
+      fontWeight = FontWeight.ExtraBold,
+      color = badgeColor,
+      modifier = Modifier.padding(top = 5.dp)
+    )
+    Text(
+      text = label,
+      fontSize = 9.sp,
+      color = Color(0xFF475569),
+      maxLines = 1
+    )
+  }
+}
+
+@Composable
+private fun PhysicsInfoRow(label: String, value: String) {
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically
+  ) {
+    Text(text = label, fontSize = 11.sp, color = Color(0xFF64748B))
+    Text(
+      text = value,
+      fontSize = 11.sp,
+      fontWeight = FontWeight.SemiBold,
+      color = Color(0xFF0284C7),
+      maxLines = 1
+    )
   }
 }

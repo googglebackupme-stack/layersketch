@@ -3,6 +3,7 @@ package com.example.model
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import java.util.UUID
@@ -13,6 +14,19 @@ enum class LayerType {
   BACKGROUND,
   TEXT,
   SHAPE
+}
+
+enum class LayerBlendMode(
+  val label: String,
+  val shortLabel: String,
+  val composeBlendMode: BlendMode
+) {
+  NORMAL("Normal", "Norm", BlendMode.SrcOver),
+  MULTIPLY("Multiply", "Mult", BlendMode.Multiply),
+  SCREEN("Screen", "Scrn", BlendMode.Screen),
+  OVERLAY("Overlay", "Ovr", BlendMode.Overlay),
+  DARKEN("Darken", "Dark", BlendMode.Darken),
+  LIGHTEN("Lighten", "Lght", BlendMode.Lighten)
 }
 
 enum class ShapeType {
@@ -78,8 +92,30 @@ object PaperColorPresets {
   )
 }
 
+enum class DryMediaKind {
+  GRAPHITE,
+  MECHANICAL,
+  CHARCOAL,
+  WAX_COLOR,
+  CHALK_SANGUINE,
+  CONTE,
+  INK,
+  WASH,
+  MARKER,
+  AIRBRUSH,
+  BLEND,
+  GLOW,
+  ERASER
+}
+
 enum class DrawingToolType {
   PENCIL,
+  MECH_PENCIL,
+  GRAPHITE_STICK,
+  COLORED_PENCIL,
+  SANGUINE,
+  CHARCOAL_STICK,
+  CONTE,
   TECH_PEN,
   HAIR_PEN,
   BRUSH_PEN,
@@ -108,7 +144,15 @@ data class PencilGrade(
   val shadowAlphaMultiplier: Float = 0.22f,
   val coreAlpha: Float = 0.95f,
   val isEraser: Boolean = false,
-  val toolType: DrawingToolType = DrawingToolType.PENCIL
+  val toolType: DrawingToolType = DrawingToolType.PENCIL,
+  // Realistic pencil physics properties (defaults ensure backward compatibility)
+  val taperStart: Float = 0.14f,
+  val taperEnd: Float = 0.22f,
+  val toothSensitivity: Float = 0.65f,
+  val buildupRate: Float = 0.72f,
+  val flatAspectRatio: Float = 1.0f,
+  val velocitySensitivity: Float = 0.65f,
+  val dryMediaKind: DryMediaKind = DryMediaKind.GRAPHITE
 )
 
 object PencilPalette {
@@ -123,7 +167,13 @@ object PencilPalette {
     shadowWidthMultiplier = 1.0f,
     shadowAlphaMultiplier = 0f,
     isEraser = true,
-    toolType = DrawingToolType.ERASER
+    toolType = DrawingToolType.ERASER,
+    taperStart = 0f,
+    taperEnd = 0f,
+    toothSensitivity = 0f,
+    buildupRate = 1.0f,
+    velocitySensitivity = 0f,
+    dryMediaKind = DryMediaKind.ERASER
   )
 
   val KNEADED_ERASER = PencilGrade(
@@ -137,10 +187,188 @@ object PencilPalette {
     shadowWidthMultiplier = 1.0f,
     shadowAlphaMultiplier = 0f,
     isEraser = true,
-    toolType = DrawingToolType.ERASER
+    toolType = DrawingToolType.ERASER,
+    taperStart = 0.12f,
+    taperEnd = 0.16f,
+    toothSensitivity = 0.45f,
+    buildupRate = 0.65f,
+    velocitySensitivity = 0.3f,
+    dryMediaKind = DryMediaKind.ERASER
   )
 
-  // 1. Technical Inking Pen (০.৩ মিমি ফাইন কলম) - Perfect for eyes, lips, and fine portrait contours
+  // Mechanical Pencils (0.3mm & 0.5mm)
+  val MECH_03 = PencilGrade(
+    code = "M0.3",
+    name = "Mechanical 0.3mm (মেকানিক্যাল ০.৩)",
+    hardness = "0.3mm Precision Lead",
+    baseWidth = 1.5f,
+    baseOpacity = 0.88f,
+    graphiteColor = Color(0xFF1F2733),
+    grain = 0.18f,
+    shadowWidthMultiplier = 1.22f,
+    shadowAlphaMultiplier = 0.14f,
+    coreAlpha = 0.96f,
+    toolType = DrawingToolType.MECH_PENCIL,
+    taperStart = 0.10f,
+    taperEnd = 0.28f,
+    toothSensitivity = 0.42f,
+    buildupRate = 0.76f,
+    flatAspectRatio = 1.0f,
+    velocitySensitivity = 0.55f,
+    dryMediaKind = DryMediaKind.MECHANICAL
+  )
+
+  val MECH_05 = PencilGrade(
+    code = "M0.5",
+    name = "Mechanical 0.5mm (মেকানিক্যাল ০.৫)",
+    hardness = "0.5mm Drafting Lead",
+    baseWidth = 2.4f,
+    baseOpacity = 0.90f,
+    graphiteColor = Color(0xFF1A222D),
+    grain = 0.24f,
+    shadowWidthMultiplier = 1.28f,
+    shadowAlphaMultiplier = 0.18f,
+    coreAlpha = 0.97f,
+    toolType = DrawingToolType.MECH_PENCIL,
+    taperStart = 0.12f,
+    taperEnd = 0.25f,
+    toothSensitivity = 0.50f,
+    buildupRate = 0.74f,
+    flatAspectRatio = 1.0f,
+    velocitySensitivity = 0.58f,
+    dryMediaKind = DryMediaKind.MECHANICAL
+  )
+
+  // Flat Shading & Graphite Stick
+  val GRAPHITE_STICK = PencilGrade(
+    code = "GSTK",
+    name = "Graphite Stick (গ্রাফাইট স্টিক)",
+    hardness = "Broad Soft 6B Bar",
+    baseWidth = 15.0f,
+    baseOpacity = 0.46f,
+    graphiteColor = Color(0xFF141922),
+    grain = 0.82f,
+    shadowWidthMultiplier = 1.48f,
+    shadowAlphaMultiplier = 0.28f,
+    coreAlpha = 0.72f,
+    toolType = DrawingToolType.GRAPHITE_STICK,
+    taperStart = 0.18f,
+    taperEnd = 0.24f,
+    toothSensitivity = 0.94f,
+    buildupRate = 0.48f,
+    flatAspectRatio = 2.6f,
+    velocitySensitivity = 0.75f,
+    dryMediaKind = DryMediaKind.GRAPHITE
+  )
+
+  val FLAT_SHADING = PencilGrade(
+    code = "FLAT",
+    name = "Flat Shading (চ্যাপ্টা শেডিং পেন্সিল)",
+    hardness = "Chisel Side-Tilt Lead",
+    baseWidth = 11.0f,
+    baseOpacity = 0.50f,
+    graphiteColor = Color(0xFF1D2430),
+    grain = 0.68f,
+    shadowWidthMultiplier = 1.38f,
+    shadowAlphaMultiplier = 0.24f,
+    coreAlpha = 0.76f,
+    toolType = DrawingToolType.GRAPHITE_STICK,
+    taperStart = 0.16f,
+    taperEnd = 0.22f,
+    toothSensitivity = 0.86f,
+    buildupRate = 0.52f,
+    flatAspectRatio = 2.2f,
+    velocitySensitivity = 0.70f,
+    dryMediaKind = DryMediaKind.GRAPHITE
+  )
+
+  // Colored Pencil & Sanguine Crayon
+  val COLORED_PENCIL = PencilGrade(
+    code = "COLP",
+    name = "Colored Pencil (কালার্ড পেন্সিল)",
+    hardness = "Soft Wax Pigment",
+    baseWidth = 5.6f,
+    baseOpacity = 0.78f,
+    graphiteColor = Color(0xFF1D4ED8),
+    grain = 0.52f,
+    shadowWidthMultiplier = 1.32f,
+    shadowAlphaMultiplier = 0.22f,
+    coreAlpha = 0.82f,
+    toolType = DrawingToolType.COLORED_PENCIL,
+    taperStart = 0.16f,
+    taperEnd = 0.24f,
+    toothSensitivity = 0.80f,
+    buildupRate = 0.58f,
+    flatAspectRatio = 1.2f,
+    velocitySensitivity = 0.62f,
+    dryMediaKind = DryMediaKind.WAX_COLOR
+  )
+
+  val SANGUINE = PencilGrade(
+    code = "SANG",
+    name = "Sanguine Crayon (স্যাঙ্গুইন ক্রেয়ন)",
+    hardness = "Terracotta Chalk",
+    baseWidth = 7.8f,
+    baseOpacity = 0.72f,
+    graphiteColor = Color(0xFF9A3412),
+    grain = 0.80f,
+    shadowWidthMultiplier = 1.45f,
+    shadowAlphaMultiplier = 0.26f,
+    coreAlpha = 0.80f,
+    toolType = DrawingToolType.SANGUINE,
+    taperStart = 0.18f,
+    taperEnd = 0.26f,
+    toothSensitivity = 0.92f,
+    buildupRate = 0.54f,
+    flatAspectRatio = 1.65f,
+    velocitySensitivity = 0.68f,
+    dryMediaKind = DryMediaKind.CHALK_SANGUINE
+  )
+
+  // Charcoal Stick & Conté Pencil
+  val CHARCOAL_STICK = PencilGrade(
+    code = "CSTK",
+    name = "Charcoal Stick (চারকোল স্টিক)",
+    hardness = "Willow Compressed Block",
+    baseWidth = 14.5f,
+    baseOpacity = 0.76f,
+    graphiteColor = Color(0xFF0A0C10),
+    grain = 0.94f,
+    shadowWidthMultiplier = 1.55f,
+    shadowAlphaMultiplier = 0.34f,
+    coreAlpha = 0.88f,
+    toolType = DrawingToolType.CHARCOAL_STICK,
+    taperStart = 0.18f,
+    taperEnd = 0.24f,
+    toothSensitivity = 0.98f,
+    buildupRate = 0.60f,
+    flatAspectRatio = 2.4f,
+    velocitySensitivity = 0.76f,
+    dryMediaKind = DryMediaKind.CHARCOAL
+  )
+
+  val CONTE = PencilGrade(
+    code = "CONT",
+    name = "Conté Pencil (কন্টে পেন্সিল)",
+    hardness = "Creamy Atelier Crayon",
+    baseWidth = 6.4f,
+    baseOpacity = 0.86f,
+    graphiteColor = Color(0xFF1F1612),
+    grain = 0.70f,
+    shadowWidthMultiplier = 1.38f,
+    shadowAlphaMultiplier = 0.28f,
+    coreAlpha = 0.92f,
+    toolType = DrawingToolType.CONTE,
+    taperStart = 0.15f,
+    taperEnd = 0.24f,
+    toothSensitivity = 0.84f,
+    buildupRate = 0.64f,
+    flatAspectRatio = 1.35f,
+    velocitySensitivity = 0.66f,
+    dryMediaKind = DryMediaKind.CONTE
+  )
+
+  // 1. Technical Inking Pen (০.৩ মিমি ফাইন কলম)
   val TECH_PEN = PencilGrade(
     code = "TECH_PEN",
     name = "Technical Pen (০.৩ মিমি ফাইন কলম)",
@@ -152,10 +380,16 @@ object PencilPalette {
     shadowWidthMultiplier = 1.0f,
     shadowAlphaMultiplier = 0f,
     coreAlpha = 1.0f,
-    toolType = DrawingToolType.TECH_PEN
+    toolType = DrawingToolType.TECH_PEN,
+    taperStart = 0.03f,
+    taperEnd = 0.05f,
+    toothSensitivity = 0f,
+    buildupRate = 1.0f,
+    velocitySensitivity = 0.12f,
+    dryMediaKind = DryMediaKind.INK
   )
 
-  // 2. Hair & Fine Lash Pen (০.১৫ মিমি হেয়ার ও ল্যাশ পেন) - For single hair strands and lashes in portrait
+  // 2. Hair & Fine Lash Pen (০.১৫ মিমি হেয়ার ও ল্যাশ পেন)
   val HAIR_PEN = PencilGrade(
     code = "HAIR_PEN",
     name = "Hair & Lash Pen (হেয়ার ও ল্যাশ পেন ০.১৫ মিমি)",
@@ -167,10 +401,16 @@ object PencilPalette {
     shadowWidthMultiplier = 1.05f,
     shadowAlphaMultiplier = 0.08f,
     coreAlpha = 1.0f,
-    toolType = DrawingToolType.HAIR_PEN
+    toolType = DrawingToolType.HAIR_PEN,
+    taperStart = 0.14f,
+    taperEnd = 0.34f,
+    toothSensitivity = 0.06f,
+    buildupRate = 1.0f,
+    velocitySensitivity = 0.45f,
+    dryMediaKind = DryMediaKind.INK
   )
 
-  // 3. Calligraphy / Hair Brush Pen (ব্রাশ পেন) - Dynamic tapered flowing lines for hair locks
+  // 3. Calligraphy / Hair Brush Pen (ব্রাশ পেন)
   val BRUSH_PEN = PencilGrade(
     code = "BRUSH_PEN",
     name = "Hair Brush Pen (ব্রাশ পেন)",
@@ -182,25 +422,38 @@ object PencilPalette {
     shadowWidthMultiplier = 1.15f,
     shadowAlphaMultiplier = 0.15f,
     coreAlpha = 0.98f,
-    toolType = DrawingToolType.BRUSH_PEN
+    toolType = DrawingToolType.BRUSH_PEN,
+    taperStart = 0.22f,
+    taperEnd = 0.36f,
+    toothSensitivity = 0.08f,
+    buildupRate = 0.96f,
+    velocitySensitivity = 0.72f,
+    dryMediaKind = DryMediaKind.INK
   )
 
-  // 4. Charcoal Pencil (চারকোল পেন্সিল) - Deep velvety dark carbon with rich tooth for hair shading
+  // 4. Charcoal Pencil (চারকোল পেন্সিল)
   val CHARCOAL = PencilGrade(
     code = "CHARCOAL",
     name = "Charcoal Pencil (চারকোল পেন্সিল)",
     hardness = "Matte Carbon Black",
     baseWidth = 6.2f,
-    baseOpacity = 0.98f,
+    baseOpacity = 0.92f,
     graphiteColor = Color(0xFF05070A),
-    grain = 0.55f,
-    shadowWidthMultiplier = 1.45f,
+    grain = 0.84f,
+    shadowWidthMultiplier = 1.48f,
     shadowAlphaMultiplier = 0.32f,
-    coreAlpha = 1.0f,
-    toolType = DrawingToolType.CHARCOAL
+    coreAlpha = 0.96f,
+    toolType = DrawingToolType.CHARCOAL,
+    taperStart = 0.16f,
+    taperEnd = 0.24f,
+    toothSensitivity = 0.92f,
+    buildupRate = 0.66f,
+    flatAspectRatio = 1.35f,
+    velocitySensitivity = 0.70f,
+    dryMediaKind = DryMediaKind.CHARCOAL
   )
 
-  // 5. Blending Stump (ব্লেন্ডিং স্টাম্প / শ্যাডো) - Soft graphite blending for face and neck shadows
+  // 5. Blending Stump (ব্লেন্ডিং স্টাম্প / শ্যাডো)
   val BLENDER = PencilGrade(
     code = "BLENDER",
     name = "Blending Stump (ব্লেন্ডিং স্টাম্প)",
@@ -208,14 +461,20 @@ object PencilPalette {
     baseWidth = 14.0f,
     baseOpacity = 0.35f,
     graphiteColor = Color(0xFF475569),
-    grain = 0.12f,
+    grain = 0.22f,
     shadowWidthMultiplier = 1.6f,
     shadowAlphaMultiplier = 0.45f,
     coreAlpha = 0.5f,
-    toolType = DrawingToolType.BLENDER
+    toolType = DrawingToolType.BLENDER,
+    taperStart = 0.18f,
+    taperEnd = 0.22f,
+    toothSensitivity = 0.36f,
+    buildupRate = 0.35f,
+    velocitySensitivity = 0.40f,
+    dryMediaKind = DryMediaKind.BLEND
   )
 
-  // 6. Watercolor Wash Brush (ওয়াটারকালার সফট ব্রাশ) - For skin blush, warm tones, and soft washes
+  // 6. Watercolor Wash Brush (ওয়াটারকালার সফট ব্রাশ)
   val WATERCOLOR = PencilGrade(
     code = "WATERCOLOR",
     name = "Watercolor Brush (ওয়াটারকালার ব্রাশ)",
@@ -227,10 +486,13 @@ object PencilPalette {
     shadowWidthMultiplier = 1.6f,
     shadowAlphaMultiplier = 0.30f,
     coreAlpha = 0.55f,
-    toolType = DrawingToolType.WATERCOLOR
+    toolType = DrawingToolType.WATERCOLOR,
+    toothSensitivity = 0.35f,
+    buildupRate = 0.38f,
+    dryMediaKind = DryMediaKind.WASH
   )
 
-  // 7. White Gel Highlight Pen (হোয়াইট জেল পেন) - Catchlights in eyes, lip sheen, and hair shine
+  // 7. White Gel Highlight Pen (হোয়াইট জেল পেন)
   val HIGHLIGHT_PEN = PencilGrade(
     code = "HIGHLIGHT_PEN",
     name = "White Gel Pen (চোখ ও ঠোঁটের হাইলাইট পেন)",
@@ -242,10 +504,15 @@ object PencilPalette {
     shadowWidthMultiplier = 1.35f,
     shadowAlphaMultiplier = 0.45f,
     coreAlpha = 1.0f,
-    toolType = DrawingToolType.HIGHLIGHT_PEN
+    toolType = DrawingToolType.HIGHLIGHT_PEN,
+    taperStart = 0.08f,
+    taperEnd = 0.14f,
+    toothSensitivity = 0f,
+    buildupRate = 1.0f,
+    dryMediaKind = DryMediaKind.INK
   )
 
-  // 8. Soft Airbrush (সফট এয়ারব্রাশ) - Ultra-smooth skin tone gradient & portrait contouring
+  // 8. Soft Airbrush (সফট এয়ারব্রাশ)
   val AIRBRUSH = PencilGrade(
     code = "AIRBRUSH",
     name = "Soft Airbrush (স্কিন এয়ারব্রাশ)",
@@ -257,10 +524,13 @@ object PencilPalette {
     shadowWidthMultiplier = 1.8f,
     shadowAlphaMultiplier = 0.25f,
     coreAlpha = 0.45f,
-    toolType = DrawingToolType.AIRBRUSH
+    toolType = DrawingToolType.AIRBRUSH,
+    toothSensitivity = 0.08f,
+    buildupRate = 0.25f,
+    dryMediaKind = DryMediaKind.AIRBRUSH
   )
 
-  // 9. Manga Dip Pen / G-Pen (জি-পেন / ডিপ কলম) - Expressive pressure lineart
+  // 9. Manga Dip Pen / G-Pen (জি-পেন / ডিপ কলম)
   val DIP_PEN = PencilGrade(
     code = "DIP_PEN",
     name = "G-Pen / Dip Pen (জি-পেন / ডিপ কলম)",
@@ -272,7 +542,13 @@ object PencilPalette {
     shadowWidthMultiplier = 1.1f,
     shadowAlphaMultiplier = 0.10f,
     coreAlpha = 1.0f,
-    toolType = DrawingToolType.DIP_PEN
+    toolType = DrawingToolType.DIP_PEN,
+    taperStart = 0.18f,
+    taperEnd = 0.34f,
+    toothSensitivity = 0f,
+    buildupRate = 1.0f,
+    velocitySensitivity = 0.78f,
+    dryMediaKind = DryMediaKind.INK
   )
 
   // 10. Cross-Hatching Shading Pencil (হ্যাচিং শেডিং পেন্সিল)
@@ -280,14 +556,21 @@ object PencilPalette {
     code = "HATCHING",
     name = "Hatching Pencil (হ্যাচিং শেডিং পেন্সিল)",
     hardness = "Academic Cross-Hatch",
-    baseWidth = 2.2f,
-    baseOpacity = 0.70f,
+    baseWidth = 5.4f,
+    baseOpacity = 0.76f,
     graphiteColor = Color(0xFF1E293B),
-    grain = 0.25f,
+    grain = 0.48f,
     shadowWidthMultiplier = 1.25f,
     shadowAlphaMultiplier = 0.16f,
-    coreAlpha = 0.95f,
-    toolType = DrawingToolType.HATCHING
+    coreAlpha = 0.90f,
+    toolType = DrawingToolType.HATCHING,
+    taperStart = 0.18f,
+    taperEnd = 0.28f,
+    toothSensitivity = 0.78f,
+    buildupRate = 0.62f,
+    flatAspectRatio = 1.8f,
+    velocitySensitivity = 0.65f,
+    dryMediaKind = DryMediaKind.GRAPHITE
   )
 
   val PEN = PencilGrade(
@@ -301,7 +584,13 @@ object PencilPalette {
     shadowWidthMultiplier = 1.15f,
     shadowAlphaMultiplier = 0.12f,
     coreAlpha = 1.0f,
-    toolType = DrawingToolType.PEN
+    toolType = DrawingToolType.PEN,
+    taperStart = 0.08f,
+    taperEnd = 0.18f,
+    toothSensitivity = 0f,
+    buildupRate = 1.0f,
+    velocitySensitivity = 0.32f,
+    dryMediaKind = DryMediaKind.INK
   )
 
   val MARKER = PencilGrade(
@@ -315,10 +604,13 @@ object PencilPalette {
     shadowWidthMultiplier = 1.2f,
     shadowAlphaMultiplier = 0.18f,
     coreAlpha = 0.85f,
-    toolType = DrawingToolType.MARKER
+    toolType = DrawingToolType.MARKER,
+    toothSensitivity = 0.10f,
+    buildupRate = 0.68f,
+    dryMediaKind = DryMediaKind.MARKER
   )
 
-  // 11. Neon Glow Pen (নিয়ন গ্লো পেন) - Vibrant glowing neon light strokes with vivid luminescence
+  // 11. Neon Glow Pen (নিয়ন গ্লো পেন)
   val NEON_GLOW = PencilGrade(
     code = "NEON_GLOW",
     name = "Neon Glow Pen (নিয়ন গ্লো পেন)",
@@ -330,45 +622,85 @@ object PencilPalette {
     shadowWidthMultiplier = 2.4f,
     shadowAlphaMultiplier = 0.45f,
     coreAlpha = 1.0f,
-    toolType = DrawingToolType.NEON_GLOW
+    toolType = DrawingToolType.NEON_GLOW,
+    taperStart = 0.08f,
+    taperEnd = 0.16f,
+    toothSensitivity = 0f,
+    buildupRate = 1.0f,
+    dryMediaKind = DryMediaKind.GLOW
   )
 
-  // Razor-sharp authentic graphite pencils: with soft graphite shadow, dense core & real grain matching Image 2
+  // Calibrated realistic graphite grades: hard H-series stays fine & pale, soft B-series catches rich paper tooth
   val PENCILS = listOf(
-    PencilGrade("4H", "4H Pencil", "Extra Fine Hard", 1.4f, 0.32f, Color(0xFF6E7682), 0.05f, 1.22f, 0.12f, 0.85f),
-    PencilGrade("3H", "3H Pencil", "Very Hard & Sharp", 1.7f, 0.38f, Color(0xFF606875), 0.08f, 1.25f, 0.14f, 0.88f),
-    PencilGrade("2H", "2H Pencil", "Technical Hard", 2.0f, 0.45f, Color(0xFF525A68), 0.12f, 1.28f, 0.16f, 0.90f),
-    PencilGrade("H",  "H Pencil",  "Medium Hard", 2.4f, 0.52f, Color(0xFF454E5B), 0.16f, 1.30f, 0.18f, 0.92f),
-    PencilGrade("F",  "F Pencil",  "Fine Point", 2.8f, 0.60f, Color(0xFF3B4452), 0.20f, 1.32f, 0.20f, 0.94f),
-    PencilGrade("HB", "HB Pencil", "Classic Drafting", 3.2f, 0.70f, Color(0xFF2E3643), 0.25f, 1.35f, 0.22f, 0.95f),
-    PencilGrade("B",  "B Pencil",  "Soft Sketching", 3.6f, 0.77f, Color(0xFF242C38), 0.32f, 1.40f, 0.25f, 0.96f),
-    PencilGrade("2B", "2B Pencil", "Artist Standard", 4.0f, 0.83f, Color(0xFF1B222C), 0.40f, 1.44f, 0.28f, 0.97f),
-    PencilGrade("3B", "3B Pencil", "Rich Soft", 4.6f, 0.88f, Color(0xFF151C25), 0.48f, 1.48f, 0.30f, 0.98f),
-    PencilGrade("4B", "4B Pencil", "Deep Graphite", 5.2f, 0.92f, Color(0xFF10151E), 0.56f, 1.52f, 0.32f, 0.99f),
-    PencilGrade("5B", "5B Pencil", "Intense Dark", 5.8f, 0.94f, Color(0xFF0C1017), 0.64f, 1.56f, 0.34f, 1.00f),
-    PencilGrade("6B", "6B Pencil", "Velvety Dark", 6.4f, 0.96f, Color(0xFF080B10), 0.72f, 1.60f, 0.36f, 1.00f),
-    PencilGrade("7B", "7B Pencil", "Heavy Soft", 7.0f, 0.98f, Color(0xFF05070B), 0.80f, 1.64f, 0.38f, 1.00f),
-    PencilGrade("8B", "8B Pencil", "Ebony Graphite", 7.6f, 0.99f, Color(0xFF030406), 0.88f, 1.68f, 0.40f, 1.00f),
-    PencilGrade("9B", "9B Pencil", "Maximum Black", 8.2f, 1.00f, Color(0xFF010203), 0.96f, 1.72f, 0.42f, 1.00f)
+    PencilGrade("4H", "4H Pencil", "Extra Fine Hard", 1.5f, 0.36f, Color(0xFF6B7380), 0.18f, 1.18f, 0.10f, 0.72f, taperStart = 0.14f, taperEnd = 0.28f, toothSensitivity = 0.52f, buildupRate = 0.42f, velocitySensitivity = 0.58f),
+    PencilGrade("3H", "3H Pencil", "Very Hard & Sharp", 1.8f, 0.42f, Color(0xFF5D6673), 0.22f, 1.20f, 0.12f, 0.75f, taperStart = 0.14f, taperEnd = 0.27f, toothSensitivity = 0.56f, buildupRate = 0.46f, velocitySensitivity = 0.60f),
+    PencilGrade("2H", "2H Pencil", "Technical Hard", 2.1f, 0.48f, Color(0xFF505966), 0.26f, 1.22f, 0.14f, 0.78f, taperStart = 0.14f, taperEnd = 0.26f, toothSensitivity = 0.60f, buildupRate = 0.50f, velocitySensitivity = 0.62f),
+    PencilGrade("H",  "H Pencil",  "Medium Hard", 2.5f, 0.54f, Color(0xFF434C5A), 0.31f, 1.25f, 0.16f, 0.80f, taperStart = 0.15f, taperEnd = 0.26f, toothSensitivity = 0.64f, buildupRate = 0.54f, velocitySensitivity = 0.64f),
+    PencilGrade("F",  "F Pencil",  "Fine Point", 2.8f, 0.60f, Color(0xFF394250), 0.36f, 1.28f, 0.18f, 0.82f, taperStart = 0.15f, taperEnd = 0.26f, toothSensitivity = 0.67f, buildupRate = 0.58f, velocitySensitivity = 0.65f),
+    PencilGrade("HB", "HB Pencil", "Classic Drafting", 3.3f, 0.68f, Color(0xFF2D3542), 0.42f, 1.32f, 0.20f, 0.84f, taperStart = 0.15f, taperEnd = 0.25f, toothSensitivity = 0.72f, buildupRate = 0.62f, velocitySensitivity = 0.66f),
+    PencilGrade("B",  "B Pencil",  "Soft Sketching", 3.7f, 0.74f, Color(0xFF242B37), 0.48f, 1.36f, 0.22f, 0.86f, taperStart = 0.16f, taperEnd = 0.25f, toothSensitivity = 0.76f, buildupRate = 0.66f, velocitySensitivity = 0.68f),
+    PencilGrade("2B", "2B Pencil", "Artist Standard", 4.2f, 0.80f, Color(0xFF1B222C), 0.55f, 1.40f, 0.25f, 0.88f, taperStart = 0.16f, taperEnd = 0.24f, toothSensitivity = 0.80f, buildupRate = 0.70f, velocitySensitivity = 0.70f),
+    PencilGrade("3B", "3B Pencil", "Rich Soft", 4.8f, 0.84f, Color(0xFF151C25), 0.62f, 1.44f, 0.27f, 0.90f, taperStart = 0.16f, taperEnd = 0.24f, toothSensitivity = 0.84f, buildupRate = 0.72f, velocitySensitivity = 0.71f),
+    PencilGrade("4B", "4B Pencil", "Deep Graphite", 5.4f, 0.88f, Color(0xFF10151E), 0.69f, 1.48f, 0.29f, 0.92f, taperStart = 0.17f, taperEnd = 0.24f, toothSensitivity = 0.87f, buildupRate = 0.74f, velocitySensitivity = 0.72f),
+    PencilGrade("5B", "5B Pencil", "Intense Dark", 6.0f, 0.90f, Color(0xFF0C1017), 0.76f, 1.52f, 0.31f, 0.94f, taperStart = 0.17f, taperEnd = 0.23f, toothSensitivity = 0.90f, buildupRate = 0.76f, velocitySensitivity = 0.73f),
+    PencilGrade("6B", "6B Pencil", "Velvety Dark", 6.6f, 0.92f, Color(0xFF080B10), 0.82f, 1.56f, 0.33f, 0.95f, taperStart = 0.18f, taperEnd = 0.23f, toothSensitivity = 0.92f, buildupRate = 0.78f, velocitySensitivity = 0.74f),
+    PencilGrade("7B", "7B Pencil", "Heavy Soft", 7.3f, 0.94f, Color(0xFF05070B), 0.87f, 1.60f, 0.35f, 0.97f, taperStart = 0.18f, taperEnd = 0.22f, toothSensitivity = 0.94f, buildupRate = 0.80f, velocitySensitivity = 0.75f),
+    PencilGrade("8B", "8B Pencil", "Ebony Graphite", 8.0f, 0.96f, Color(0xFF030406), 0.92f, 1.64f, 0.37f, 0.98f, taperStart = 0.19f, taperEnd = 0.22f, toothSensitivity = 0.96f, buildupRate = 0.82f, velocitySensitivity = 0.76f),
+    PencilGrade("9B", "9B Pencil", "Maximum Black", 8.8f, 0.98f, Color(0xFF010203), 0.96f, 1.68f, 0.39f, 1.00f, taperStart = 0.20f, taperEnd = 0.22f, toothSensitivity = 0.98f, buildupRate = 0.84f, velocitySensitivity = 0.78f)
   )
+
+  val SPECIAL_PENCILS = listOf(
+    MECH_03,
+    MECH_05,
+    GRAPHITE_STICK,
+    FLAT_SHADING,
+    COLORED_PENCIL,
+    SANGUINE,
+    CHARCOAL_STICK,
+    CONTE
+  )
+
+  val ALL_QUICK_PENCILS = PENCILS + SPECIAL_PENCILS
+
+  fun isPencilTool(toolType: DrawingToolType): Boolean = when (toolType) {
+    DrawingToolType.PENCIL,
+    DrawingToolType.MECH_PENCIL,
+    DrawingToolType.GRAPHITE_STICK,
+    DrawingToolType.COLORED_PENCIL,
+    DrawingToolType.SANGUINE,
+    DrawingToolType.CHARCOAL_STICK,
+    DrawingToolType.CONTE,
+    DrawingToolType.HATCHING -> true
+    else -> false
+  }
 
   fun getGrade(code: String): PencilGrade {
-    if (code == "ERASER") return ERASER
-    if (code == "KNEADED") return KNEADED_ERASER
-    if (code == "TECH_PEN") return TECH_PEN
-    if (code == "HAIR_PEN") return HAIR_PEN
-    if (code == "BRUSH_PEN") return BRUSH_PEN
-    if (code == "CHARCOAL") return CHARCOAL
-    if (code == "BLENDER") return BLENDER
-    if (code == "WATERCOLOR") return WATERCOLOR
-    if (code == "HIGHLIGHT_PEN") return HIGHLIGHT_PEN
-    if (code == "AIRBRUSH") return AIRBRUSH
-    if (code == "DIP_PEN") return DIP_PEN
-    if (code == "HATCHING") return HATCHING
-    if (code == "PEN") return PEN
-    if (code == "MARKER") return MARKER
-    if (code == "NEON_GLOW") return NEON_GLOW
-    return PENCILS.find { it.code == code } ?: PENCILS[7] // default 2B
+    return when (code) {
+      "ERASER" -> ERASER
+      "KNEADED" -> KNEADED_ERASER
+      "M0.3" -> MECH_03
+      "M0.5" -> MECH_05
+      "GSTK" -> GRAPHITE_STICK
+      "FLAT" -> FLAT_SHADING
+      "COLP" -> COLORED_PENCIL
+      "SANG" -> SANGUINE
+      "CSTK" -> CHARCOAL_STICK
+      "CONT" -> CONTE
+      "TECH_PEN" -> TECH_PEN
+      "HAIR_PEN" -> HAIR_PEN
+      "BRUSH_PEN" -> BRUSH_PEN
+      "CHARCOAL" -> CHARCOAL
+      "BLENDER" -> BLENDER
+      "WATERCOLOR" -> WATERCOLOR
+      "HIGHLIGHT_PEN" -> HIGHLIGHT_PEN
+      "AIRBRUSH" -> AIRBRUSH
+      "DIP_PEN" -> DIP_PEN
+      "HATCHING" -> HATCHING
+      "PEN" -> PEN
+      "MARKER" -> MARKER
+      "NEON_GLOW" -> NEON_GLOW
+      else -> PENCILS.find { it.code == code } ?: PENCILS[7] // default 2B
+    }
   }
 }
 
@@ -454,9 +786,10 @@ data class Layer(
   var rotation: Float = 0f,
   val keyframes: MutableList<Keyframe> = mutableListOf(),
 
-  // Alpha Lock & Clipping Mask (শুধুমাত্র রেখার ভেতরে রঙ ও শেডিং সীমাবদ্ধ রাখা)
+  // Alpha Lock, Clipping Mask & Blend Mode
   var isAlphaLocked: Boolean = false,
-  var isClippingMask: Boolean = false
+  var isClippingMask: Boolean = false,
+  var blendMode: LayerBlendMode = LayerBlendMode.NORMAL
 )
 
 enum class TracingFontStyle(
