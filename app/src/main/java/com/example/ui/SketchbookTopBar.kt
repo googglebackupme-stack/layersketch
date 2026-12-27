@@ -24,6 +24,8 @@ import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Create
+import androidx.compose.material.icons.filled.Flip
+import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.History
@@ -67,7 +69,11 @@ fun SketchbookTopBar(
   onLayersClick: () -> Unit,
   onFitClick: () -> Unit,
   onDraftsClick: () -> Unit = {},
-  isAutoSaved: Boolean = false
+  isAutoSaved: Boolean = false,
+  isCanvasFlipped: Boolean = false,
+  onToggleFlipCanvas: () -> Unit = {},
+  isSelectionActive: Boolean = false,
+  onSelectClick: () -> Unit = {}
 ) {
   val scrollState = rememberScrollState()
 
@@ -287,6 +293,34 @@ fun SketchbookTopBar(
     // 8. Fit Canvas to Screen (ক্যানভাস ফিট)
     IconButton(onClick = onFitClick) {
       Icon(Icons.Default.CropFree, contentDescription = "Fit Canvas", tint = Color(0xFF475569))
+    }
+
+    // 9. One-Tap Horizontal Flip Canvas (প্রপোরশন চেক করার জন্য হরাইজন্টাল ফ্লিপ)
+    IconButton(
+      onClick = onToggleFlipCanvas,
+      modifier = Modifier
+        .clip(CircleShape)
+        .background(if (isCanvasFlipped) Color(0xFFE0F2FE) else Color.Transparent)
+    ) {
+      Icon(
+        Icons.Default.Flip,
+        contentDescription = "Flip Canvas Horizontally",
+        tint = if (isCanvasFlipped) Color(0xFF007ACC) else Color(0xFF475569)
+      )
+    }
+
+    // 10. Lasso & Rectangle Selection / Transform Tool
+    IconButton(
+      onClick = onSelectClick,
+      modifier = Modifier
+        .clip(CircleShape)
+        .background(if (isSelectionActive) Color(0xFF0284C7) else Color.Transparent)
+    ) {
+      Icon(
+        Icons.Default.Gesture,
+        contentDescription = "Select and Transform",
+        tint = if (isSelectionActive) Color.White else Color(0xFF475569)
+      )
     }
   }
 }

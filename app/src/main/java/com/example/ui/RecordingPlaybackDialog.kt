@@ -45,6 +45,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -69,8 +70,10 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -97,11 +100,14 @@ import com.example.model.PipCorner
 import com.example.model.ReelExportPackage
 import com.example.model.ReelHookConfig
 import com.example.model.ReelTimingCalculator
+import com.example.model.ReelsExportPreset
 import com.example.model.ReferencePipConfig
 import com.example.model.StudioAudioConfig
 import com.example.model.StudioDeskStyle
 import com.example.model.StudioExportEffects
 import com.example.model.TargetDurationPreset
+import com.example.model.VideoColorGrade
+import com.example.model.VideoResolution
 import com.example.model.WatermarkConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -164,20 +170,35 @@ fun RecordingPlaybackDialog(
   // 4. Pen/Hand, Desk Realism & Watermark
   var isPenAnimationEnabled by remember { mutableStateOf(savedSettings.isPenAnimationEnabled) }
   var selectedPenStyle by remember { mutableStateOf(savedSettings.selectedPenStyle) }
+  var autoMatchBrushTool by remember { mutableStateOf(savedSettings.autoMatchBrushTool) }
   var penScale by remember { mutableFloatStateOf(savedSettings.penScale) }
   var penAngle by remember { mutableFloatStateOf(savedSettings.penAngle) }
   var selectedDeskStyle by remember { mutableStateOf(savedSettings.selectedDeskStyle) }
   var isStudioLightingEnabled by remember { mutableStateOf(savedSettings.isStudioLightingEnabled) }
   var isWetInkSheenEnabled by remember { mutableStateOf(savedSettings.isWetInkSheenEnabled) }
+  var enableDynamicHandShadow by remember { mutableStateOf(savedSettings.enableDynamicHandShadow) }
+  var enablePaperParallax by remember { mutableStateOf(savedSettings.enablePaperParallax) }
+  var enableAnimatedDeskProps by remember { mutableStateOf(savedSettings.enableAnimatedDeskProps) }
+  var videoResolution by remember { mutableStateOf(savedSettings.videoResolution) }
+  var videoColorGrade by remember { mutableStateOf(savedSettings.videoColorGrade) }
+  var selectedReelsPreset by remember { mutableStateOf<ReelsExportPreset?>(null) }
   var watermarkConfig by remember { mutableStateOf(savedSettings.watermarkConfig) }
+
+  // Warm-cache photorealistic studio desk, brush rack, porcelain palette & water pot photos once
+  LaunchedEffect(Unit) {
+    StudioSceneRenderer.ensureDeskAssetsLoaded(context)
+    StudioDeskPropsRenderer.ensureAssetsLoaded(context)
+  }
 
   // Automatically save Reels Studio preferences whenever changed
   LaunchedEffect(
     durationPreset, selectedSpeed, selectedCameraMode, finalHoldMotion,
     enableSpeedRamp, enableLightSweepReveal, saveCoverThumbnail, showSafeZoneGuide,
     hookConfig, outroConfig, audioConfig,
-    isPenAnimationEnabled, selectedPenStyle, penScale, penAngle,
-    selectedDeskStyle, isStudioLightingEnabled, isWetInkSheenEnabled, watermarkConfig
+    isPenAnimationEnabled, selectedPenStyle, autoMatchBrushTool, penScale, penAngle,
+    selectedDeskStyle, isStudioLightingEnabled, isWetInkSheenEnabled,
+    enableDynamicHandShadow, enablePaperParallax, enableAnimatedDeskProps, videoResolution, videoColorGrade,
+    watermarkConfig
   ) {
     com.example.data.StudioPreferences.saveStudioSettings(
       context,
@@ -195,11 +216,17 @@ fun RecordingPlaybackDialog(
         audioConfig = audioConfig,
         isPenAnimationEnabled = isPenAnimationEnabled,
         selectedPenStyle = selectedPenStyle,
+        autoMatchBrushTool = autoMatchBrushTool,
         penScale = penScale,
         penAngle = penAngle,
         selectedDeskStyle = selectedDeskStyle,
         isStudioLightingEnabled = isStudioLightingEnabled,
         isWetInkSheenEnabled = isWetInkSheenEnabled,
+        enableDynamicHandShadow = enableDynamicHandShadow,
+        enablePaperParallax = enablePaperParallax,
+        enableAnimatedDeskProps = enableAnimatedDeskProps,
+        videoResolution = videoResolution,
+        videoColorGrade = videoColorGrade,
         watermarkConfig = watermarkConfig
       )
     )
@@ -244,8 +271,19 @@ fun RecordingPlaybackDialog(
   }
 
   // Idle-pause-free timeline & smooth bidirectional camera track
-  val timeline = remember(recordedStrokes, canvasSize.width, canvasSize.height) {
-    ExportCameraEngine.prepareTimeline(recordedStrokes, canvasSize.width, canvasSize.height)
+  val timeline = remember(
+    recordedStrokes, canvasSize.width, canvasSize.height,
+    enableAnimatedDeskProps, selectedPenStyle, autoMatchBrushTool, durationPreset
+  ) {
+    ExportCameraEngine.prepareTimeline(
+      rawStrokes = recordedStrokes,
+      paperWidth = canvasSize.width,
+      paperHeight = canvasSize.height,
+      enableDeskProps = enableAnimatedDeskProps,
+      defaultPenStyle = selectedPenStyle,
+      autoMatchBrushTool = autoMatchBrushTool,
+      durationPreset = durationPreset
+    )
   }
   val cameraTrack = remember(timeline, selectedCameraMode) {
     ExportCameraEngine.buildCameraTrack(timeline, selectedCameraMode)
@@ -426,16 +464,22 @@ fun RecordingPlaybackDialog(
             deskStyle = selectedDeskStyle
           )
           val paperScale = placement.paperToFrameScale
+          val gradePaint = StudioSceneRenderer.androidColorGradePaint(videoColorGrade)
+          drawIntoCanvas { drawCanvas ->
+            val nativeCanvas = drawCanvas.nativeCanvas
+            val saveCount = if (gradePaint != null) {
+              nativeCanvas.saveLayer(0f, 0f, size.width, size.height, gradePaint)
+            } else -1
+            try {
+              drawRect(
+                color = when (selectedDeskStyle) {
+                  StudioDeskStyle.WARM_WOOD -> Color(0xFF4F3521)
+                  StudioDeskStyle.DARK_STUDIO -> Color(0xFF141820)
+                  StudioDeskStyle.NONE -> canvasColor
+                }
+              )
 
-          drawRect(
-            color = when (selectedDeskStyle) {
-              StudioDeskStyle.WARM_WOOD -> Color(0xFF4F3521)
-              StudioDeskStyle.DARK_STUDIO -> Color(0xFF141820)
-              StudioDeskStyle.NONE -> canvasColor
-            }
-          )
-
-          when {
+              when {
             inHookPhase -> {
               val (artAlpha, hookZoom, flashAlpha) = ReelsOverlayRenderer.hookFlashState(hookFrac)
               translate(
@@ -474,17 +518,56 @@ fun RecordingPlaybackDialog(
             inDrawPhase -> {
               val sample = timeline.sampleAt(drawProgress)
               val cam = ExportCameraEngine.sampleCamera(cameraTrack, drawProgress, false, canvasSize.width, canvasSize.height)
-              val camPivotX = placement.left + cam.centerX * paperScale
-              val camPivotY = placement.top + cam.centerY * paperScale
+              val propState = sample.deskProp
+              val zoomOutF = if (enableAnimatedDeskProps) propState.zoomOutFactor else 0f
+              val effectiveZoom = DeskPropsEngine.computeZoomWithProps(cam.zoom, zoomOutF, zoomOutScale = 0.60f)
+              val (px, py) = StudioSceneRenderer.computePaperParallax(
+                camCenterX = cam.centerX,
+                camCenterY = cam.centerY,
+                paperW = canvasSize.width,
+                paperH = canvasSize.height,
+                enabled = enablePaperParallax && zoomOutF < 0.15f
+              )
+              val parPlacement = placement.copy(
+                left = placement.left + px * paperScale,
+                top = placement.top + py * paperScale
+              )
+              val targetPaperCx = cam.centerX + (canvasSize.width / 2f - cam.centerX) * zoomOutF
+              val targetPaperCy = cam.centerY + (canvasSize.height / 2f - cam.centerY) * zoomOutF
+              val camPivotX = parPlacement.left + targetPaperCx * paperScale
+              val camPivotY = parPlacement.top + targetPaperCy * paperScale
+              val useCamTransform = kotlin.math.abs(effectiveZoom - 1.0f) > 0.001f
+
+              // Full-bleed seamless desk surface BEFORE camera transform so zoom-out has zero seams
+              if (zoomOutF > 0.01f) {
+                StudioSceneRenderer.drawFullBleedDeskSurfaceToDrawScope(this, size.width, size.height, selectedDeskStyle)
+              }
 
               translate(
-                left = if (cam.zoom > 1.001f) (size.width / 2f - camPivotX * cam.zoom) else 0f,
-                top = if (cam.zoom > 1.001f) (size.height / 2f - camPivotY * cam.zoom) else 0f
+                left = if (useCamTransform) (size.width / 2f - camPivotX * effectiveZoom) else 0f,
+                top = if (useCamTransform) (size.height / 2f - camPivotY * effectiveZoom) else 0f
               ) {
-                scale(cam.zoom, pivot = Offset.Zero) {
-                  StudioSceneRenderer.drawDeskAndPaperShadowToDrawScope(this, size.width, size.height, placement, selectedDeskStyle)
-                  translate(left = placement.left, top = placement.top) {
-                    clipRect(0f, 0f, placement.width, placement.height) {
+                scale(effectiveZoom, pivot = Offset.Zero) {
+                  if (zoomOutF > 0.01f) {
+                    StudioSceneRenderer.drawPaperShadowOnlyToDrawScope(this, size.width, size.height, parPlacement, selectedDeskStyle)
+                  } else {
+                    StudioSceneRenderer.drawDeskAndPaperShadowToDrawScope(this, size.width, size.height, parPlacement, selectedDeskStyle)
+                  }
+                  if (enableAnimatedDeskProps && zoomOutF > 0.02f) {
+                    timeline.deskPropInventory?.let { inv ->
+                      StudioDeskPropsRenderer.drawPropsToDrawScope(
+                        drawScope = this,
+                        inventory = inv,
+                        placement = parPlacement,
+                        deskStyle = selectedDeskStyle,
+                        propState = propState,
+                        alpha = (zoomOutF * 1.15f).coerceIn(0f, 1f),
+                        context = context
+                      )
+                    }
+                  }
+                  translate(left = parPlacement.left, top = parPlacement.top) {
+                    clipRect(0f, 0f, parPlacement.width, parPlacement.height) {
                       scale(paperScale, pivot = Offset.Zero) {
                         drawRect(color = canvasColor, size = Size(canvasSize.width, canvasSize.height))
                         canvasBgImage?.let { bg ->
@@ -502,17 +585,40 @@ fun RecordingPlaybackDialog(
                       }
                     }
                   }
-                  StudioSceneRenderer.drawPaperBorderToDrawScope(this, placement, selectedDeskStyle)
+                  StudioSceneRenderer.drawPaperBorderToDrawScope(this, parPlacement, selectedDeskStyle)
                   if (isPenAnimationEnabled && !timeline.isEmpty) {
                     sample.penTip?.let { tip ->
-                      val adjustedPenScale = (paperScale * 1.4f * penScale) / cam.zoom.coerceIn(1.0f, 1.35f)
+                      val adjustedPenScale = (paperScale * 1.4f * penScale) / effectiveZoom.coerceIn(0.85f, 1.35f)
+                      val liftScale = 1f + propState.penLiftFactor * 0.14f
+                      val tipX = parPlacement.left + tip.x * paperScale
+                      val tipY = parPlacement.top + tip.y * paperScale
+                      if (enableDynamicHandShadow) {
+                        StudioSceneRenderer.drawDynamicHandShadowToDrawScope(
+                          drawScope = this,
+                          tipX = tipX + propState.penLiftFactor * 12f * paperScale,
+                          tipY = tipY + propState.penLiftFactor * 16f * paperScale,
+                          scale = adjustedPenScale * liftScale,
+                          isTouching = sample.isPenTouching && !propState.isTransitioning,
+                          speedNorm = sample.penSpeedNorm
+                        )
+                      }
+                      propState.dipTintColorArgb?.let { dipArgb ->
+                        if (propState.isTransitioning) {
+                          StudioDeskPropsRenderer.drawDipTipTintToDrawScope(this, tipX, tipY, dipArgb, adjustedPenScale * 14f)
+                        }
+                      }
+                      val activeGradeCode = (sample.activePartialStroke ?: sample.completedStrokes.lastOrNull())?.pencilGrade
+                      val fallbackStyle = if (autoMatchBrushTool && activeGradeCode != null) {
+                        PenStyle.fromDrawingTool(com.example.model.PencilPalette.getGrade(activeGradeCode).toolType)
+                      } else selectedPenStyle
+                      val effectivePenStyle = propState.displayPenStyle ?: fallbackStyle
                       PenStylusRenderer.drawPenToDrawScope(
                         drawScope = this,
-                        tipX = placement.left + tip.x * paperScale,
-                        tipY = placement.top + tip.y * paperScale,
-                        scale = adjustedPenScale,
+                        tipX = tipX,
+                        tipY = tipY,
+                        scale = adjustedPenScale * liftScale,
                         angleDegrees = penAngle,
-                        penStyle = selectedPenStyle,
+                        penStyle = effectivePenStyle,
                         isTouching = sample.isPenTouching,
                         speedNorm = sample.penSpeedNorm,
                         tiltOffsetDeg = sample.penTiltDeltaDeg
@@ -521,6 +627,7 @@ fun RecordingPlaybackDialog(
                   }
                 }
               }
+              StudioSceneRenderer.drawZoomOutDepthFocusToDrawScope(this, size.width, size.height, zoomOutF)
               if (isStudioLightingEnabled) {
                 StudioSceneRenderer.drawStudioLightingAndVignetteToDrawScope(this, size.width, size.height)
               }
@@ -565,6 +672,10 @@ fun RecordingPlaybackDialog(
               if (isStudioLightingEnabled) {
                 StudioSceneRenderer.drawStudioLightingAndVignetteToDrawScope(this, size.width, size.height)
               }
+            }
+              }
+            } finally {
+              if (saveCount != -1) nativeCanvas.restoreToCount(saveCount)
             }
           }
         }
@@ -832,7 +943,92 @@ fun RecordingPlaybackDialog(
         )
       }
 
-      Spacer(modifier = Modifier.height(4.dp))
+      // Quick Chapter Jump Pills (Hook / Draw / Reveal)
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        val jumpItems = buildList {
+          if (hookSec > 0f) add(Triple("হুক", 0f, inHookPhase))
+          add(Triple("ড্রয়িং", hookSec, inDrawPhase))
+          add(Triple("রিভিল", holdStartSec, !inHookPhase && !inDrawPhase))
+        }
+        jumpItems.forEach { (label, targetSec, active) ->
+          Box(
+            modifier = Modifier
+              .minimumInteractiveComponentSize()
+              .clip(RoundedCornerShape(10.dp))
+              .background(if (active) Color(0xFF0284C7) else Color(0xFFF1F5F9))
+              .border(
+                width = 1.dp,
+                color = if (active) Color(0xFF0284C7) else Color(0xFFE2E8F0),
+                shape = RoundedCornerShape(10.dp)
+              )
+              .clickable {
+                isPlaying = false
+                elapsedSeconds = targetSec.coerceIn(0f, totalSec)
+              }
+              .padding(horizontal = 12.dp, vertical = 5.dp),
+            contentAlignment = Alignment.Center
+          ) {
+            Text(
+              text = label,
+              fontSize = 9.5.sp,
+              fontWeight = FontWeight.Bold,
+              color = if (active) Color.White else Color(0xFF334155)
+            )
+          }
+        }
+      }
+
+      // One-Tap Reels Production Presets
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(top = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+      ) {
+        ReelsExportPreset.values().forEach { preset ->
+          val active = selectedReelsPreset == preset
+          Box(
+            modifier = Modifier
+              .weight(1f)
+              .minimumInteractiveComponentSize()
+              .clip(RoundedCornerShape(10.dp))
+              .background(if (active) Color(0xFF7C3AED) else Color(0xFFF8FAFC))
+              .border(
+                width = 1.dp,
+                color = if (active) Color(0xFF7C3AED) else Color(0xFFCBD5E1),
+                shape = RoundedCornerShape(10.dp)
+              )
+              .clickable {
+                selectedReelsPreset = preset
+                durationPreset = preset.durationPreset
+                selectedCameraMode = preset.cameraMode
+                videoColorGrade = preset.colorGrade
+                enableSpeedRamp = preset.enableSpeedRamp
+                enableLightSweepReveal = preset.enableLightSweep
+                hookConfig = hookConfig.copy(enableFinalFlashHook = preset.enableFlashHook)
+                audioConfig = audioConfig.copy(asmrVolume = preset.asmrVolume)
+                AsmrSketchAudioGenerator.setVolume(preset.asmrVolume)
+              }
+              .padding(horizontal = 4.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
+          ) {
+            Text(
+              text = "${preset.icon} ${preset.label}",
+              fontSize = 8.5.sp,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              color = if (active) Color.White else Color(0xFF1E293B)
+            )
+          }
+        }
+      }
+
+      Spacer(modifier = Modifier.height(6.dp))
 
       // 4 Compact Studio Tabs
       val tabs = listOf("সময় ও জুম", "হুক ও কার্ড", "অডিও", "কলম ও লুক")
@@ -929,10 +1125,22 @@ fun RecordingPlaybackDialog(
           onStudioLightingChange = { isStudioLightingEnabled = it },
           isWetInkSheenEnabled = isWetInkSheenEnabled,
           onWetInkSheenChange = { isWetInkSheenEnabled = it },
+          enableDynamicHandShadow = enableDynamicHandShadow,
+          onDynamicHandShadowChange = { enableDynamicHandShadow = it },
+          enablePaperParallax = enablePaperParallax,
+          onPaperParallaxChange = { enablePaperParallax = it },
+          enableAnimatedDeskProps = enableAnimatedDeskProps,
+          onAnimatedDeskPropsChange = { enableAnimatedDeskProps = it },
+          videoResolution = videoResolution,
+          onVideoResolutionChange = { videoResolution = it },
+          videoColorGrade = videoColorGrade,
+          onVideoColorGradeChange = { videoColorGrade = it },
           isPenAnimationEnabled = isPenAnimationEnabled,
           onPenEnabledChange = { isPenAnimationEnabled = it },
           selectedPenStyle = selectedPenStyle,
           onPenStyleChange = { selectedPenStyle = it },
+          autoMatchBrushTool = autoMatchBrushTool,
+          onAutoMatchBrushToolChange = { autoMatchBrushTool = it },
           penScale = penScale,
           onPenScaleChange = { penScale = it },
           penAngle = penAngle,
@@ -987,6 +1195,7 @@ fun RecordingPlaybackDialog(
                 penScale = penScale,
                 penAngle = penAngle,
                 penStyle = selectedPenStyle,
+                autoMatchBrushTool = autoMatchBrushTool,
                 speedMultiplier = selectedSpeed.multiplier,
                 includeAsmrAudio = audioConfig.enableToolSpecificAsmr,
                 watermarkConfig = watermarkConfig,
@@ -994,7 +1203,11 @@ fun RecordingPlaybackDialog(
                 studioEffects = StudioExportEffects(
                   deskStyle = selectedDeskStyle,
                   enableStudioLighting = isStudioLightingEnabled,
-                  enableWetInkSheen = isWetInkSheenEnabled
+                  enableWetInkSheen = isWetInkSheenEnabled,
+                  enableDynamicHandShadow = enableDynamicHandShadow,
+                  enablePaperParallax = enablePaperParallax,
+                  enableAnimatedDeskProps = enableAnimatedDeskProps,
+                  colorGrade = videoColorGrade
                 ),
                 reelConfig = ReelExportPackage(
                   durationPreset = durationPreset,
@@ -1006,7 +1219,8 @@ fun RecordingPlaybackDialog(
                   enableSpeedRamp = enableSpeedRamp,
                   enableLightSweepReveal = enableLightSweepReveal,
                   saveCoverThumbnail = saveCoverThumbnail,
-                  showSafeZoneGuide = showSafeZoneGuide
+                  showSafeZoneGuide = showSafeZoneGuide,
+                  resolution = videoResolution
                 ),
                 onProgress = { status, frac ->
                   exportStatusText = status

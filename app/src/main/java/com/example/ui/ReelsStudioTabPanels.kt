@@ -58,6 +58,8 @@ import com.example.model.ReferencePipConfig
 import com.example.model.StudioAudioConfig
 import com.example.model.StudioDeskStyle
 import com.example.model.TargetDurationPreset
+import com.example.model.VideoColorGrade
+import com.example.model.VideoResolution
 import com.example.model.WatermarkConfig
 import com.example.model.WatermarkPosition
 import kotlin.math.abs
@@ -585,10 +587,22 @@ internal fun PenAndLookTab(
   onStudioLightingChange: (Boolean) -> Unit,
   isWetInkSheenEnabled: Boolean,
   onWetInkSheenChange: (Boolean) -> Unit,
+  enableDynamicHandShadow: Boolean,
+  onDynamicHandShadowChange: (Boolean) -> Unit,
+  enablePaperParallax: Boolean,
+  onPaperParallaxChange: (Boolean) -> Unit,
+  enableAnimatedDeskProps: Boolean,
+  onAnimatedDeskPropsChange: (Boolean) -> Unit,
+  videoResolution: VideoResolution,
+  onVideoResolutionChange: (VideoResolution) -> Unit,
+  videoColorGrade: VideoColorGrade,
+  onVideoColorGradeChange: (VideoColorGrade) -> Unit,
   isPenAnimationEnabled: Boolean,
   onPenEnabledChange: (Boolean) -> Unit,
   selectedPenStyle: PenStyle,
   onPenStyleChange: (PenStyle) -> Unit,
+  autoMatchBrushTool: Boolean,
+  onAutoMatchBrushToolChange: (Boolean) -> Unit,
   penScale: Float,
   onPenScaleChange: (Float) -> Unit,
   penAngle: Float,
@@ -597,6 +611,63 @@ internal fun PenAndLookTab(
   onWatermarkChange: (WatermarkConfig) -> Unit
 ) {
   Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // 0. Video Resolution & Color Grading Filter
+    StudioSectionCard(
+      bgColor = Color(0xFFF0F9FF),
+      borderColor = Color(0xFFBAE6FD),
+      title = "🎬 এক্সপোর্ট কোয়ালিটি ও কালার গ্রেডিং",
+      badge = videoResolution.shortLabel,
+      titleColor = Color(0xFF0C4A6E),
+      badgeColor = Color(0xFF0284C7)
+    ) {
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        VideoResolution.values().forEach { res ->
+          val active = videoResolution == res
+          StudioChip(
+            modifier = Modifier.weight(1f),
+            selected = active,
+            activeColor = Color(0xFF0284C7),
+            borderColor = Color(0xFF7DD3FC),
+            onClick = { onVideoResolutionChange(res) }
+          ) {
+            Text(
+              text = res.label,
+              fontSize = 9.5.sp,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              color = if (active) Color.White else Color(0xFF0C4A6E)
+            )
+          }
+        }
+      }
+      Spacer(modifier = Modifier.height(6.dp))
+      Text(
+        text = "কালার ফিল্টার (প্রিভিউ ও MP4 একই)",
+        fontSize = 9.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = Color(0xFF334155)
+      )
+      LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        items(VideoColorGrade.values().toList()) { grade ->
+          val active = videoColorGrade == grade
+          StudioChip(
+            selected = active,
+            activeColor = Color(0xFF7C3AED),
+            borderColor = Color(0xFFCBD5E1),
+            horizontalPad = 10,
+            onClick = { onVideoColorGradeChange(grade) }
+          ) {
+            Text(
+              text = "${grade.icon} ${grade.label}",
+              fontSize = 9.sp,
+              fontWeight = FontWeight.Bold,
+              color = if (active) Color.White else Color(0xFF1E293B)
+            )
+          }
+        }
+      }
+    }
+
     // 1. Studio Desk & Lighting
     StudioSectionCard(
       bgColor = Color(0xFFFFFBEB),
@@ -657,6 +728,44 @@ internal fun PenAndLookTab(
           )
         }
       }
+      Spacer(modifier = Modifier.height(4.dp))
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        StudioChip(
+          modifier = Modifier.weight(1f),
+          selected = enableDynamicHandShadow,
+          activeColor = Color(0xFF7C3AED),
+          borderColor = Color(0xFFE2E8F0),
+          onClick = { onDynamicHandShadowChange(!enableDynamicHandShadow) }
+        ) {
+          Text(
+            text = if (enableDynamicHandShadow) "🌑 হাতের ছায়া চালু" else "🌑 ছায়া বন্ধ",
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (enableDynamicHandShadow) Color.White else Color(0xFF475569)
+          )
+        }
+        StudioChip(
+          modifier = Modifier.weight(1f),
+          selected = enablePaperParallax,
+          activeColor = Color(0xFF0284C7),
+          borderColor = Color(0xFFE2E8F0),
+          onClick = { onPaperParallaxChange(!enablePaperParallax) }
+        ) {
+          Text(
+            text = if (enablePaperParallax) "📄 প্যারালাক্স চালু" else "📄 প্যারালাক্স বন্ধ",
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (enablePaperParallax) Color.White else Color(0xFF475569)
+          )
+        }
+      }
+      Spacer(modifier = Modifier.height(4.dp))
+      SwitchRow(
+        label = "🎨 বদলের সময় ব্রাশ ট্রে ও কালার প্যালেট (অটো-জুম)",
+        checked = enableAnimatedDeskProps,
+        trackColor = Color(0xFF0284C7),
+        onCheckedChange = onAnimatedDeskPropsChange
+      )
     }
 
     // 2. Pen / Hand Style
@@ -664,7 +773,7 @@ internal fun PenAndLookTab(
       bgColor = Color(0xFFF8FAFC),
       borderColor = if (isPenAnimationEnabled) Color(0xFF93C5FD) else Color(0xFFE2E8F0),
       title = "🎨 কলম ও হাতের স্টাইল",
-      badge = "৫ স্টাইল",
+      badge = "১২ স্টাইল",
       titleColor = Color(0xFF1E293B),
       badgeColor = Color(0xFF0284C7)
     ) {
@@ -675,6 +784,12 @@ internal fun PenAndLookTab(
         onCheckedChange = onPenEnabledChange
       )
       if (isPenAnimationEnabled) {
+        SwitchRow(
+          label = "অটো-ম্যাচ (স্ট্রোকের ব্রাশ অনুযায়ী পরিবর্তন)",
+          checked = autoMatchBrushTool,
+          trackColor = Color(0xFF7C3AED),
+          onCheckedChange = onAutoMatchBrushToolChange
+        )
         LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
           items(PenStyle.values().toList()) { style ->
             val active = selectedPenStyle == style

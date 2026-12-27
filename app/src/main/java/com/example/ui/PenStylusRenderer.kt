@@ -33,7 +33,8 @@ object PenStylusRenderer {
     penStyle: PenStyle = PenStyle.DIGITAL_STYLUS,
     isTouching: Boolean = true,
     speedNorm: Float = 0.0f,
-    tiltOffsetDeg: Float = 0.0f
+    tiltOffsetDeg: Float = 0.0f,
+    suppressFx: Boolean = false
   ) {
     val s = scale.coerceIn(0.4f, 3.5f)
     val dynamicAngle = angleDegrees + tiltOffsetDeg.coerceIn(-7f, 7f)
@@ -44,7 +45,7 @@ object PenStylusRenderer {
     val vy = ux
 
     // 1. Dynamic Contact Shadow on Paper Canvas (tight & crisp when drawing, softer & wider when lifted/fast)
-    if (penStyle != PenStyle.ARTIST_HAND) {
+    if (penStyle != PenStyle.ARTIST_HAND && !suppressFx) {
       val lift = if (isTouching) (speedNorm.coerceIn(0f, 1f) * 0.45f) else (0.75f + speedNorm.coerceIn(0f, 1f) * 0.4f)
       val shadowAlpha = (48f - lift * 22f).toInt().coerceIn(18, 52)
       val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -73,12 +74,32 @@ object PenStylusRenderer {
       canvas.restore()
     }
 
+    if (!suppressFx) {
+      ExtraBrushStylusRenderer.drawBrushTipFxToCanvas(
+        canvas = canvas,
+        tipX = tipX,
+        tipY = tipY,
+        s = s,
+        penStyle = penStyle,
+        isTouching = isTouching,
+        speedNorm = speedNorm,
+        phaseSeed = (tipX * 0.013f + tipY * 0.017f)
+      )
+    }
+
     when (penStyle) {
       PenStyle.DIGITAL_STYLUS -> drawDigitalStylusToCanvas(canvas, tipX, tipY, s, ux, uy, vx, vy)
       PenStyle.GRAPHITE_PENCIL -> drawGraphitePencilToCanvas(canvas, tipX, tipY, s, ux, uy, vx, vy)
       PenStyle.FOUNTAIN_PEN -> drawFountainPenToCanvas(canvas, tipX, tipY, s, ux, uy, vx, vy)
       PenStyle.ART_MARKER -> drawArtMarkerToCanvas(canvas, tipX, tipY, s, ux, uy, vx, vy)
       PenStyle.ARTIST_HAND -> drawArtistHandToCanvas(canvas, tipX, tipY, s, dynamicAngle)
+      PenStyle.CALLIGRAPHY_BRUSH -> ExtraBrushStylusRenderer.drawCalligraphyBrushToCanvas(canvas, tipX, tipY, s, ux, uy, vx, vy)
+      PenStyle.BAMBOO_QALAM -> ExtraBrushStylusRenderer.drawBambooQalamToCanvas(canvas, tipX, tipY, s, ux, uy, vx, vy)
+      PenStyle.CHARCOAL_STICK -> ExtraBrushStylusRenderer.drawCharcoalStickToCanvas(canvas, tipX, tipY, s, ux, uy, vx, vy)
+      PenStyle.MECHANICAL_PENCIL -> ExtraBrushStylusRenderer.drawMechanicalPencilToCanvas(canvas, tipX, tipY, s, ux, uy, vx, vy)
+      PenStyle.BLENDING_STUMP -> ExtraBrushStylusRenderer.drawBlendingStumpToCanvas(canvas, tipX, tipY, s, ux, uy, vx, vy)
+      PenStyle.DIP_GPEN -> ExtraBrushStylusRenderer.drawDipGPenToCanvas(canvas, tipX, tipY, s, ux, uy, vx, vy)
+      PenStyle.SANGUINE_CRAYON -> ExtraBrushStylusRenderer.drawSanguineCrayonToCanvas(canvas, tipX, tipY, s, ux, uy, vx, vy)
     }
   }
 
@@ -94,7 +115,8 @@ object PenStylusRenderer {
     penStyle: PenStyle = PenStyle.DIGITAL_STYLUS,
     isTouching: Boolean = true,
     speedNorm: Float = 0.0f,
-    tiltOffsetDeg: Float = 0.0f
+    tiltOffsetDeg: Float = 0.0f,
+    suppressFx: Boolean = false
   ) {
     val s = scale.coerceIn(0.4f, 3.5f)
     val dynamicAngle = angleDegrees + tiltOffsetDeg.coerceIn(-7f, 7f)
@@ -105,7 +127,7 @@ object PenStylusRenderer {
     val vy = ux
 
     // 1. Dynamic Contact Shadow on Paper Canvas
-    if (penStyle != PenStyle.ARTIST_HAND) {
+    if (penStyle != PenStyle.ARTIST_HAND && !suppressFx) {
       val lift = if (isTouching) (speedNorm.coerceIn(0f, 1f) * 0.45f) else (0.75f + speedNorm.coerceIn(0f, 1f) * 0.4f)
       val shadowAlpha = (0.20f - lift * 0.09f).coerceIn(0.08f, 0.22f)
       drawScope.rotate(degrees = dynamicAngle, pivot = Offset(tipX, tipY)) {
@@ -124,12 +146,32 @@ object PenStylusRenderer {
       }
     }
 
+    if (!suppressFx) {
+      ExtraBrushStylusRenderer.drawBrushTipFxToDrawScope(
+        ds = drawScope,
+        tipX = tipX,
+        tipY = tipY,
+        s = s,
+        penStyle = penStyle,
+        isTouching = isTouching,
+        speedNorm = speedNorm,
+        phaseSeed = (tipX * 0.013f + tipY * 0.017f)
+      )
+    }
+
     when (penStyle) {
       PenStyle.DIGITAL_STYLUS -> drawDigitalStylusToDrawScope(drawScope, tipX, tipY, s, ux, uy, vx, vy)
       PenStyle.GRAPHITE_PENCIL -> drawGraphitePencilToDrawScope(drawScope, tipX, tipY, s, ux, uy, vx, vy)
       PenStyle.FOUNTAIN_PEN -> drawFountainPenToDrawScope(drawScope, tipX, tipY, s, ux, uy, vx, vy)
       PenStyle.ART_MARKER -> drawArtMarkerToDrawScope(drawScope, tipX, tipY, s, ux, uy, vx, vy)
       PenStyle.ARTIST_HAND -> drawArtistHandToDrawScope(drawScope, tipX, tipY, s, dynamicAngle)
+      PenStyle.CALLIGRAPHY_BRUSH -> ExtraBrushStylusRenderer.drawCalligraphyBrushToDrawScope(drawScope, tipX, tipY, s, ux, uy, vx, vy)
+      PenStyle.BAMBOO_QALAM -> ExtraBrushStylusRenderer.drawBambooQalamToDrawScope(drawScope, tipX, tipY, s, ux, uy, vx, vy)
+      PenStyle.CHARCOAL_STICK -> ExtraBrushStylusRenderer.drawCharcoalStickToDrawScope(drawScope, tipX, tipY, s, ux, uy, vx, vy)
+      PenStyle.MECHANICAL_PENCIL -> ExtraBrushStylusRenderer.drawMechanicalPencilToDrawScope(drawScope, tipX, tipY, s, ux, uy, vx, vy)
+      PenStyle.BLENDING_STUMP -> ExtraBrushStylusRenderer.drawBlendingStumpToDrawScope(drawScope, tipX, tipY, s, ux, uy, vx, vy)
+      PenStyle.DIP_GPEN -> ExtraBrushStylusRenderer.drawDipGPenToDrawScope(drawScope, tipX, tipY, s, ux, uy, vx, vy)
+      PenStyle.SANGUINE_CRAYON -> ExtraBrushStylusRenderer.drawSanguineCrayonToDrawScope(drawScope, tipX, tipY, s, ux, uy, vx, vy)
     }
   }
 

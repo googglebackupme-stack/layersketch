@@ -23,6 +23,8 @@ import androidx.compose.material.icons.filled.ChangeHistory
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Colorize
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Flip
+import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Layers
@@ -71,7 +73,10 @@ fun ToolsMenuDialog(
   onGridClick: () -> Unit = {},
   onPaperTextureClick: () -> Unit = {},
   onDraftsClick: () -> Unit = {},
-  onEyedropperClick: () -> Unit = {}
+  onEyedropperClick: () -> Unit = {},
+  isCanvasFlipped: Boolean = false,
+  onToggleFlipCanvas: () -> Unit = {},
+  onSelectTransformClick: () -> Unit = {}
 ) {
   Dialog(
     onDismissRequest = onDismiss,
@@ -219,6 +224,28 @@ fun ToolsMenuDialog(
               onClearClick()
               onDismiss()
             }
+          }
+          Spacer(modifier = Modifier.height(6.dp))
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MenuActionTile(
+              title = if (isCanvasFlipped) "Flip: ON\nফ্লিপ বন্ধ" else "Flip View\nমিরর ফ্লিপ",
+              icon = Icons.Default.Flip,
+              accent = if (isCanvasFlipped) Color(0xFF007ACC) else Color(0xFF475569),
+              modifier = Modifier.weight(1f)
+            ) {
+              onToggleFlipCanvas()
+              onDismiss()
+            }
+            MenuActionTile(
+              title = "Select\nসিলেকশন/মুভ",
+              icon = Icons.Default.Gesture,
+              accent = Color(0xFF0284C7),
+              modifier = Modifier.weight(1f)
+            ) {
+              onSelectTransformClick()
+              onDismiss()
+            }
+            Spacer(modifier = Modifier.weight(1f))
           }
         }
 

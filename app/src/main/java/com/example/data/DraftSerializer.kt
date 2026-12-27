@@ -100,6 +100,8 @@ object DraftSerializer {
       obj.put("textAlignCenter", layer.textAlignCenter)
       obj.put("textOffsetX", layer.textOffsetX.toDouble())
       obj.put("textOffsetY", layer.textOffsetY.toDouble())
+      obj.put("isOutlineMode", layer.isOutlineMode)
+      obj.put("showBaselineGuide", layer.showBaselineGuide)
 
       // Shape
       obj.put("shapeType", layer.shapeType.name)
@@ -157,6 +159,10 @@ object DraftSerializer {
     sObj.put("pencilGrade", stroke.pencilGrade)
     sObj.put("isEraser", stroke.isEraser)
     sObj.put("startTimeMs", stroke.startTimeMs)
+    stroke.taperStartOverride?.let { sObj.put("taperStartOvr", it.toDouble()) }
+    stroke.taperEndOverride?.let { sObj.put("taperEndOvr", it.toDouble()) }
+    stroke.toothOverride?.let { sObj.put("toothOvr", it.toDouble()) }
+    stroke.buildupOverride?.let { sObj.put("buildupOvr", it.toDouble()) }
 
     // Compact flat numeric array [x, y, pressure, ts, ...] keeps JSON small and blazingly fast
     val ptsArr = JSONArray()
@@ -235,6 +241,8 @@ object DraftSerializer {
         textAlignCenter = obj.optBoolean("textAlignCenter", true),
         textOffsetX = obj.optDouble("textOffsetX", 0.0).toFloat(),
         textOffsetY = obj.optDouble("textOffsetY", 0.0).toFloat(),
+        isOutlineMode = obj.optBoolean("isOutlineMode", false),
+        showBaselineGuide = obj.optBoolean("showBaselineGuide", false),
         shapeType = shapeType,
         shapeFill = Color(obj.optInt("shapeFill", 0xFF3B82F6.toInt())),
         shapeStroke = Color(obj.optInt("shapeStroke", 0xFF1E293B.toInt())),
@@ -320,7 +328,11 @@ object DraftSerializer {
       opacity = sObj.optDouble("opacity", 1.0).toFloat(),
       pencilGrade = sObj.optString("pencilGrade", "2B"),
       isEraser = sObj.optBoolean("isEraser", false),
-      startTimeMs = sObj.optLong("startTimeMs", 0L)
+      startTimeMs = sObj.optLong("startTimeMs", 0L),
+      taperStartOverride = if (sObj.has("taperStartOvr")) sObj.optDouble("taperStartOvr").toFloat() else null,
+      taperEndOverride = if (sObj.has("taperEndOvr")) sObj.optDouble("taperEndOvr").toFloat() else null,
+      toothOverride = if (sObj.has("toothOvr")) sObj.optDouble("toothOvr").toFloat() else null,
+      buildupOverride = if (sObj.has("buildupOvr")) sObj.optDouble("buildupOvr").toFloat() else null
     )
   }
 

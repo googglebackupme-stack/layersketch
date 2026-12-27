@@ -38,7 +38,64 @@ enum class PenStyle(
     title = "শিল্পী হাত ও কলম",
     icon = "✍️",
     description = "বাস্তব মানুষের হাত দিয়ে আর্ট করার ভাইরাল ভিজ্যুয়াল"
-  )
+  ),
+  CALLIGRAPHY_BRUSH(
+    id = "calligraphy_brush",
+    title = "ক্যালিগ্রাফি ব্রাশ",
+    icon = "🖌️",
+    description = "নমনীয় ওয়েট ব্রিসলযুক্ত কালো/সোনালী ক্যালিগ্রাফি ব্রাশ পেন"
+  ),
+  BAMBOO_QALAM(
+    id = "bamboo_qalam",
+    title = "বাঁশের কলম (Qalam)",
+    icon = "🎋",
+    description = "ঐতিহ্যবাহী চিজেল-কাট বাঁশের ক্যালিগ্রাফি কলম"
+  ),
+  CHARCOAL_STICK(
+    id = "charcoal_stick",
+    title = "চারকোল স্টিক",
+    icon = "🪨",
+    description = "ম্যাট কালো খসখসে চারকোল ও কয়লা স্কেচিং স্টিক"
+  ),
+  MECHANICAL_PENCIL(
+    id = "mechanical_pencil",
+    title = "মেকানিক্যাল পেন্সিল",
+    icon = "📐",
+    description = "সূক্ষ্ম ০.৩/০.৫ মিমি ড্রাফটিং লিড পেন্সিল ও ধাতব গ্রিপ"
+  ),
+  BLENDING_STUMP(
+    id = "blending_stump",
+    title = "ব্লেন্ডিং স্টাম্প",
+    icon = "🌫️",
+    description = "পেপার টর্টিলন ও স্মাজ ব্লেন্ডিং স্টিক (নরম শেডিং)"
+  ),
+  DIP_GPEN(
+    id = "dip_gpen",
+    title = "জি-পেন (G-Pen Nib)",
+    icon = "🪶",
+    description = "মাঙ্গা ও ইঙ্ক স্কেচিংয়ের জন্য ক্লাসিক ডিপ জি-পেন নিব"
+  ),
+  SANGUINE_CRAYON(
+    id = "sanguine_crayon",
+    title = "স্যাঙ্গুইন ক্রেয়ন",
+    icon = "🧱",
+    description = "রেনেসাঁস পোর্ট্রেটের উষ্ণ টেরাকোটা ও লালচে চক স্টিক"
+  );
+
+  companion object {
+    fun fromDrawingTool(toolType: DrawingToolType): PenStyle = when (toolType) {
+      DrawingToolType.BRUSH_PEN, DrawingToolType.WATERCOLOR, DrawingToolType.FLAT_BRISTLE, DrawingToolType.DRY_FAN_BRUSH -> CALLIGRAPHY_BRUSH
+      DrawingToolType.DIP_PEN, DrawingToolType.METALLIC_GOLD_PEN -> DIP_GPEN
+      DrawingToolType.CHARCOAL, DrawingToolType.CHARCOAL_STICK, DrawingToolType.CONTE, DrawingToolType.SOFT_CHALK -> CHARCOAL_STICK
+      DrawingToolType.MECH_PENCIL, DrawingToolType.TECH_PEN, DrawingToolType.HAIR_PEN -> MECHANICAL_PENCIL
+      DrawingToolType.BLENDER, DrawingToolType.AIRBRUSH, DrawingToolType.PALETTE_KNIFE -> BLENDING_STUMP
+      DrawingToolType.SANGUINE, DrawingToolType.OIL_PASTEL -> SANGUINE_CRAYON
+      DrawingToolType.MARKER, DrawingToolType.HIGHLIGHT_PEN, DrawingToolType.NEON_GLOW -> ART_MARKER
+      DrawingToolType.PEN -> FOUNTAIN_PEN
+      DrawingToolType.PENCIL, DrawingToolType.HATCHING, DrawingToolType.GRAPHITE_STICK, DrawingToolType.COLORED_PENCIL -> GRAPHITE_PENCIL
+      DrawingToolType.ERASER -> DIGITAL_STYLUS
+    }
+  }
 }
 
 /**
@@ -142,12 +199,131 @@ enum class StudioDeskStyle(
 }
 
 /**
+ * Export video resolution options with balanced macroblock-aligned bitrate targets.
+ */
+enum class VideoResolution(
+  val id: String,
+  val label: String,
+  val shortLabel: String,
+  val maxDimensionPx: Float,
+  val bitrateBps: Int
+) {
+  HD_720P("720p", "HD 720p (দ্রুত)", "720p", 1280f, 3_200_000),
+  FULL_HD_1080P("1080p", "Full HD 1080p", "1080p", 1920f, 6_000_000)
+}
+
+/**
+ * Native 4x5 ColorMatrix studio grading presets applied identically in live preview and MP4 export.
+ */
+enum class VideoColorGrade(
+  val id: String,
+  val label: String,
+  val icon: String,
+  val matrixValues: FloatArray?
+) {
+  ORIGINAL("original", "অরিজিনাল", "🎨", null),
+  WARM_LAMP(
+    "warm_lamp", "ওয়ার্ম ল্যাম্প", "🪔",
+    floatArrayOf(
+      1.06f, 0.02f, 0.00f, 0f, 8f,
+      0.01f, 1.01f, 0.00f, 0f, 2f,
+      0.00f, 0.00f, 0.90f, 0f, -6f,
+      0f, 0f, 0f, 1f, 0f
+    )
+  ),
+  COOL_DAYLIGHT(
+    "cool_daylight", "ডেলাইট", "🌤️",
+    floatArrayOf(
+      0.95f, 0.00f, 0.00f, 0f, -4f,
+      0.00f, 1.01f, 0.01f, 0f, 2f,
+      0.00f, 0.02f, 1.08f, 0f, 8f,
+      0f, 0f, 0f, 1f, 0f
+    )
+  ),
+  VINTAGE_SEPIA(
+    "vintage_sepia", "ভিন্টেজ", "📜",
+    floatArrayOf(
+      0.86f, 0.24f, 0.08f, 0f, 10f,
+      0.16f, 0.78f, 0.08f, 0f, 2f,
+      0.10f, 0.14f, 0.56f, 0f, -10f,
+      0f, 0f, 0f, 1f, 0f
+    )
+  ),
+  CRISP_BW(
+    "crisp_bw", "সাদা-কালো", "🖤",
+    floatArrayOf(
+      0.33f, 0.59f, 0.11f, 0f, -6f,
+      0.33f, 0.59f, 0.11f, 0f, -6f,
+      0.33f, 0.59f, 0.11f, 0f, -6f,
+      0f, 0f, 0f, 1f, 0f
+    )
+  )
+}
+
+/**
+ * One-tap Reels/Shorts production presets applying timing, camera, audio, and look settings atomically.
+ */
+enum class ReelsExportPreset(
+  val id: String,
+  val label: String,
+  val icon: String,
+  val durationPreset: TargetDurationPreset,
+  val cameraMode: ExportCameraMode,
+  val colorGrade: VideoColorGrade,
+  val enableSpeedRamp: Boolean,
+  val enableLightSweep: Boolean,
+  val enableFlashHook: Boolean,
+  val asmrVolume: Float
+) {
+  VIRAL_ASMR_30S(
+    id = "viral_asmr_30s",
+    label = "ASMR ৩০s",
+    icon = "🎧",
+    durationPreset = TargetDurationPreset.REEL_30S,
+    cameraMode = ExportCameraMode.CINEMATIC_SMART,
+    colorGrade = VideoColorGrade.WARM_LAMP,
+    enableSpeedRamp = true,
+    enableLightSweep = true,
+    enableFlashHook = true,
+    asmrVolume = 0.95f
+  ),
+  CALM_TUTORIAL_60S(
+    id = "calm_tutorial_60s",
+    label = "টিউটোরিয়াল ৬০s",
+    icon = "📚",
+    durationPreset = TargetDurationPreset.REEL_60S,
+    cameraMode = ExportCameraMode.PEN_FOLLOW,
+    colorGrade = VideoColorGrade.COOL_DAYLIGHT,
+    enableSpeedRamp = false,
+    enableLightSweep = true,
+    enableFlashHook = false,
+    asmrVolume = 0.72f
+  ),
+  FAST_TIMELAPSE_15S(
+    id = "fast_timelapse_15s",
+    label = "টাইমল্যাপস ১৫s",
+    icon = "⚡",
+    durationPreset = TargetDurationPreset.REEL_15S,
+    cameraMode = ExportCameraMode.FIXED,
+    colorGrade = VideoColorGrade.ORIGINAL,
+    enableSpeedRamp = true,
+    enableLightSweep = true,
+    enableFlashHook = true,
+    asmrVolume = 0.50f
+  )
+}
+
+/**
  * Combined visual realism settings for preview & MP4 export.
  */
 data class StudioExportEffects(
   val deskStyle: StudioDeskStyle = StudioDeskStyle.WARM_WOOD,
   val enableStudioLighting: Boolean = true,
-  val enableWetInkSheen: Boolean = true
+  val enableWetInkSheen: Boolean = true,
+  val enableDynamicHandShadow: Boolean = true,
+  val enablePaperParallax: Boolean = true,
+  val enableAnimatedDeskProps: Boolean = true,
+  val colorGrade: VideoColorGrade = VideoColorGrade.ORIGINAL
 )
 
 /**
@@ -262,7 +438,8 @@ data class ReelExportPackage(
   val enableSpeedRamp: Boolean = true,
   val enableLightSweepReveal: Boolean = true,
   val saveCoverThumbnail: Boolean = true,
-  val showSafeZoneGuide: Boolean = false
+  val showSafeZoneGuide: Boolean = false,
+  val resolution: VideoResolution = VideoResolution.FULL_HD_1080P
 )
 
 /**

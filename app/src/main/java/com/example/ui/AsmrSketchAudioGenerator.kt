@@ -54,7 +54,8 @@ object AsmrSketchAudioGenerator {
     val speedNorm: Float,
     val pressure: Float,
     val toolType: DrawingToolType,
-    val isStrokeStart: Boolean
+    val isStrokeStart: Boolean,
+    val deskCue: DeskAudioCue = DeskAudioCue.NONE
   )
 
   /**
@@ -546,6 +547,9 @@ object AsmrSketchAudioGenerator {
     PaperTextureType.ROUGH_CHARCOAL -> PaperAcousticMod(0.76, 1.08, 1.18, 1.48f, 1.25)
     PaperTextureType.VINTAGE_KRAFT -> PaperAcousticMod(0.88, 1.04, 1.08, 1.22f, 1.10)
     PaperTextureType.CANVAS_GRAIN -> PaperAcousticMod(0.82, 1.06, 1.04, 1.32f, 1.15)
+    PaperTextureType.TONED_TAN, PaperTextureType.TONED_GRAY -> PaperAcousticMod(0.92, 1.02, 1.06, 1.16f, 1.05)
+    PaperTextureType.DECKLE_COTTON -> PaperAcousticMod(0.80, 1.07, 1.12, 1.40f, 1.20)
+    PaperTextureType.DOT_GRID, PaperTextureType.ISOMETRIC_GRID -> PaperAcousticMod(1.14, 0.92, 0.82, 0.64f, 0.72)
   }
 
   /**
@@ -580,6 +584,14 @@ object AsmrSketchAudioGenerator {
     var env = 0f
     var lastFrameIdx = -1
     var tapSamplesLeft = 0
+    var trayCueSamplesLeft = 0
+    var activeTrayCue = DeskAudioCue.NONE
+    var waterCueSamplesLeft = 0
+    var dipCueSamplesLeft = 0
+    var trayCueLen = (sampleRate * 0.055f).toInt().coerceAtLeast(1)
+    val waterCueLen = (sampleRate * 0.190f).toInt().coerceAtLeast(1)
+    val dipCueLen = (sampleRate * 0.080f).toInt().coerceAtLeast(1)
+    var lastDeskCue = DeskAudioCue.NONE
     var grainPulse = 0
 
     for (i in startSample until endSample) {
@@ -591,6 +603,23 @@ object AsmrSketchAudioGenerator {
         if (fr.isStrokeStart && fr.isTouching) {
           tapSamplesLeft = tapTotalSamples
         }
+        if (fr.deskCue != DeskAudioCue.NONE && fr.deskCue != lastDeskCue) {
+          when (fr.deskCue) {
+            DeskAudioCue.TRAY_WOOD, DeskAudioCue.TRAY_METAL, DeskAudioCue.TRAY_CHALK, DeskAudioCue.TRAY_BRISTLE -> {
+              activeTrayCue = fr.deskCue
+              trayCueLen = when (fr.deskCue) {
+                DeskAudioCue.TRAY_METAL -> (sampleRate * 0.036f).toInt().coerceAtLeast(1)
+                DeskAudioCue.TRAY_BRISTLE -> (sampleRate * 0.068f).toInt().coerceAtLeast(1)
+                else -> (sampleRate * 0.056f).toInt().coerceAtLeast(1)
+              }
+              trayCueSamplesLeft = trayCueLen
+            }
+            DeskAudioCue.WATER_SWISH -> waterCueSamplesLeft = waterCueLen
+            DeskAudioCue.PAINT_DIP -> dipCueSamplesLeft = dipCueLen
+            DeskAudioCue.NONE -> {}
+          }
+        }
+        lastDeskCue = fr.deskCue
         lastFrameIdx = frameIdx
       }
 
@@ -616,24 +645,106 @@ object AsmrSketchAudioGenerator {
       f1 += curCut * (raw - f1 + curRes * (f1 - f2))
       f2 += curCut * (f1 - f2)
 
-      // Subtle paper fiber tooth micro-pulses scaled by paper roughness
+      // Subtle paper fiber tooth micro-pulses scaled by paper roughness & brush character
       grainPulse = (grainPulse + 1) % 37
-      val tooth = (1f - toothAmt) + toothAmt * random.nextFloat() *
-        (if (paperTexture == PaperTextureType.CANVAS_GRAIN && grainPulse < 5) 1.28f else 1.0f)
+      val isCharcoalLike = fr.toolType == DrawingToolType.CHARCOAL ||
+        fr.toolType == DrawingToolType.CHARCOAL_STICK ||
+        fr.toolType == DrawingToolType.SANGUINE ||
+        fr.toolType == DrawingToolType.CONTE
+      val isNibLike = fr.toolType == DrawingToolType.DIP_PEN ||
+        fr.toolType == DrawingToolType.TECH_PEN ||
+        fr.toolType == DrawingToolType.HAIR_PEN
+      val isBrushLike = fr.toolType == DrawingToolType.BRUSH_PEN ||
+        fr.toolType == DrawingToolType.WATERCOLOR ||
+        fr.toolType == DrawingToolType.BLENDER
 
-      // Soft paper-tap transient when nib lands at stroke start
+      val gritBurst = when {
+        isCharcoalLike && (grainPulse == 3 || grainPulse == 19) -> 1.38f + random.nextFloat() * 0.25f
+        isNibLike && grainPulse % 9 == 0 -> 1.18f
+        isBrushLike -> 0.92f + 0.14f * kotlin.math.sin(i * 0.008f)
+        paperTexture == PaperTextureType.CANVAS_GRAIN && grainPulse < 5 -> 1.28f
+        else -> 1.0f
+      }
+      val tooth = (1f - toothAmt) + toothAmt * random.nextFloat() * gritBurst
+
+      // Soft paper-tap transient when nib lands at stroke start (crisper for G-pen/Qalam/mechanical, softer for brush/stump)
       var tap = 0.0
       if (tapSamplesLeft > 0) {
         val norm = tapSamplesLeft.toFloat() / tapTotalSamples.toFloat()
-        tap = (random.nextDouble() * 2.0 - 1.0) * 0.40 * norm * norm * paper.tapMult
+        val tapStrength = when {
+          isNibLike -> 0.56
+          isBrushLike -> 0.18
+          isCharcoalLike -> 0.34
+          else -> 0.40
+        }
+        tap = (random.nextDouble() * 2.0 - 1.0) * tapStrength * norm * norm * paper.tapMult
         tapSamplesLeft--
+      }
+
+      // Delicate harmonic reed/nib shimmer on sharp dry/wet strokes
+      val scratchHarmonic = if (isNibLike && fr.isTouching) {
+        (f1 - f2) * 0.22 * (0.4f + fr.speedNorm * 0.6f)
+      } else 0.0
+
+      // Material-specific studio desk ASMR cues (wood, metal, chalk, bristle, water jar swish, paint dip)
+      var propCueSample = 0.0
+      if (trayCueSamplesLeft > 0) {
+        val elapsed = trayCueLen - trayCueSamplesLeft
+        val u = elapsed.toDouble() / trayCueLen.toDouble()
+        val noise = random.nextDouble() * 2.0 - 1.0
+        propCueSample += when (activeTrayCue) {
+          DeskAudioCue.TRAY_WOOD -> {
+            val envCue = kotlin.math.exp(-u * 6.5)
+            val knock = kotlin.math.sin(2.0 * Math.PI * 460.0 * elapsed / sampleRate) * 0.58 +
+              kotlin.math.sin(2.0 * Math.PI * 910.0 * elapsed / sampleRate) * 0.24 +
+              noise * 0.18 * (1.0 - u).coerceAtLeast(0.0)
+            knock * envCue * 0.36
+          }
+          DeskAudioCue.TRAY_METAL -> {
+            val envCue = kotlin.math.exp(-u * 10.5)
+            val clink = kotlin.math.sin(2.0 * Math.PI * 1920.0 * elapsed / sampleRate) * 0.45 +
+              kotlin.math.sin(2.0 * Math.PI * 3140.0 * elapsed / sampleRate) * 0.30 +
+              noise * 0.22 * kotlin.math.exp(-u * 14.0)
+            clink * envCue * 0.28
+          }
+          DeskAudioCue.TRAY_CHALK -> {
+            val envCue = kotlin.math.exp(-u * 5.8)
+            val thud = kotlin.math.sin(2.0 * Math.PI * 240.0 * elapsed / sampleRate) * 0.38 +
+              noise * 0.48 * kotlin.math.exp(-u * 7.0)
+            thud * envCue * 0.32
+          }
+          DeskAudioCue.TRAY_BRISTLE -> {
+            val envCue = kotlin.math.sin(u * Math.PI) * kotlin.math.exp(-u * 2.2)
+            noise * envCue * 0.18
+          }
+          else -> 0.0
+        }
+        trayCueSamplesLeft--
+      }
+      if (waterCueSamplesLeft > 0) {
+        val elapsed = waterCueLen - waterCueSamplesLeft
+        val u = elapsed.toDouble() / waterCueLen.toDouble()
+        val envSwish = kotlin.math.sin(u * Math.PI) * (0.7 + 0.3 * kotlin.math.sin(u * Math.PI * 3.0))
+        val glassRim = kotlin.math.sin(2.0 * Math.PI * 2380.0 * elapsed / sampleRate) * kotlin.math.exp(-u * 18.0) * 0.22
+        val swishNoise = (random.nextDouble() * 2.0 - 1.0) * envSwish * 0.19
+        val rippleTone = kotlin.math.sin(2.0 * Math.PI * (420.0 + u * 220.0) * elapsed / sampleRate) * envSwish * 0.08
+        propCueSample += (glassRim + swishNoise + rippleTone)
+        waterCueSamplesLeft--
+      }
+      if (dipCueSamplesLeft > 0) {
+        val elapsed = dipCueLen - dipCueSamplesLeft
+        val u = elapsed.toDouble() / dipCueLen.toDouble()
+        val envCue = kotlin.math.sin(u * Math.PI) * kotlin.math.exp(-u * 3.2)
+        val freq = 350.0 + u * 310.0
+        propCueSample += kotlin.math.sin(2.0 * Math.PI * freq * elapsed / sampleRate) * envCue * 0.26
+        dipCueSamplesLeft--
       }
 
       val tailFade = if (i > endSample - endFadeSamples) {
         ((endSample - i).toFloat() / endFadeSamples).coerceIn(0f, 1f)
       } else 1f
 
-      val sample = ((f2 * env * tooth + tap) * tailFade).coerceIn(-0.98, 0.98)
+      val sample = (((f2 + scratchHarmonic) * env * tooth + tap + propCueSample) * tailFade).coerceIn(-0.98, 0.98)
       out[i] = (sample * 32767.0).toInt().toShort()
     }
 
@@ -641,25 +752,34 @@ object AsmrSketchAudioGenerator {
   }
 
   private fun toolAcousticParams(tool: DrawingToolType): ToolAcoustic = when (tool) {
-    DrawingToolType.CHARCOAL -> ToolAcoustic(1180.0, 0.72, 0.88, 0.36f, 0.08f)
-    DrawingToolType.CHARCOAL_STICK -> ToolAcoustic(1020.0, 0.68, 0.92, 0.42f, 0.10f)
-    DrawingToolType.GRAPHITE_STICK -> ToolAcoustic(1750.0, 0.76, 0.76, 0.28f, 0.08f)
-    DrawingToolType.CONTE -> ToolAcoustic(1380.0, 0.74, 0.82, 0.30f, 0.07f)
-    DrawingToolType.SANGUINE -> ToolAcoustic(1520.0, 0.76, 0.84, 0.34f, 0.07f)
-    DrawingToolType.COLORED_PENCIL -> ToolAcoustic(1950.0, 0.78, 0.68, 0.20f, 0.06f)
-    DrawingToolType.MECH_PENCIL -> ToolAcoustic(3100.0, 0.85, 0.68, 0.22f, 0.04f)
-    DrawingToolType.TECH_PEN, DrawingToolType.HAIR_PEN, DrawingToolType.DIP_PEN ->
-      ToolAcoustic(3600.0, 0.86, 0.62, 0.18f, 0.03f)
+    DrawingToolType.CHARCOAL -> ToolAcoustic(1120.0, 0.72, 0.90, 0.40f, 0.08f)
+    DrawingToolType.CHARCOAL_STICK -> ToolAcoustic(940.0, 0.68, 0.96, 0.48f, 0.11f)
+    DrawingToolType.GRAPHITE_STICK -> ToolAcoustic(1680.0, 0.76, 0.80, 0.32f, 0.08f)
+    DrawingToolType.CONTE -> ToolAcoustic(1320.0, 0.74, 0.84, 0.34f, 0.07f)
+    DrawingToolType.SANGUINE -> ToolAcoustic(1480.0, 0.77, 0.88, 0.38f, 0.08f)
+    DrawingToolType.COLORED_PENCIL -> ToolAcoustic(1980.0, 0.78, 0.70, 0.22f, 0.06f)
+    DrawingToolType.MECH_PENCIL -> ToolAcoustic(3250.0, 0.88, 0.70, 0.26f, 0.04f)
+    DrawingToolType.DIP_PEN -> ToolAcoustic(3850.0, 0.89, 0.68, 0.24f, 0.03f)
+    DrawingToolType.TECH_PEN, DrawingToolType.HAIR_PEN ->
+      ToolAcoustic(3520.0, 0.85, 0.62, 0.19f, 0.03f)
     DrawingToolType.BRUSH_PEN, DrawingToolType.WATERCOLOR ->
-      ToolAcoustic(880.0, 0.60, 0.65, 0.12f, 0.10f)
-    DrawingToolType.MARKER -> ToolAcoustic(1650.0, 0.88, 0.72, 0.16f, 0.06f)
+      ToolAcoustic(780.0, 0.56, 0.68, 0.10f, 0.12f)
+    DrawingToolType.MARKER -> ToolAcoustic(1620.0, 0.88, 0.74, 0.17f, 0.06f)
     DrawingToolType.BLENDER, DrawingToolType.AIRBRUSH ->
-      ToolAcoustic(680.0, 0.55, 0.55, 0.10f, 0.09f)
-    DrawingToolType.ERASER -> ToolAcoustic(760.0, 0.76, 0.78, 0.30f, 0.07f)
-    DrawingToolType.NEON_GLOW, DrawingToolType.HIGHLIGHT_PEN, DrawingToolType.PEN ->
-      ToolAcoustic(2950.0, 0.80, 0.58, 0.14f, 0.04f)
+      ToolAcoustic(620.0, 0.52, 0.60, 0.08f, 0.11f)
+    DrawingToolType.ERASER -> ToolAcoustic(740.0, 0.75, 0.80, 0.32f, 0.08f)
+    DrawingToolType.NEON_GLOW, DrawingToolType.HIGHLIGHT_PEN, DrawingToolType.PEN, DrawingToolType.METALLIC_GOLD_PEN ->
+      ToolAcoustic(2900.0, 0.82, 0.60, 0.15f, 0.04f)
+    DrawingToolType.FLAT_BRISTLE, DrawingToolType.DRY_FAN_BRUSH ->
+      ToolAcoustic(980.0, 0.64, 0.78, 0.28f, 0.10f)
+    DrawingToolType.PALETTE_KNIFE ->
+      ToolAcoustic(1680.0, 0.84, 0.74, 0.30f, 0.08f)
+    DrawingToolType.OIL_PASTEL ->
+      ToolAcoustic(1180.0, 0.76, 0.90, 0.42f, 0.09f)
+    DrawingToolType.SOFT_CHALK ->
+      ToolAcoustic(1080.0, 0.70, 0.92, 0.46f, 0.10f)
     DrawingToolType.PENCIL, DrawingToolType.HATCHING ->
-      ToolAcoustic(2400.0, 0.82, 0.74, 0.25f, 0.05f)
+      ToolAcoustic(2400.0, 0.82, 0.76, 0.27f, 0.05f)
   }
 
   // =====================================================================

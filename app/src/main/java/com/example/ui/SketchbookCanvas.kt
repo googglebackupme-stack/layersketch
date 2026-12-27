@@ -179,24 +179,27 @@ fun screenToCanvas(
   zoomScale: Float,
   rotation: Float,
   paperWidth: Float,
-  paperHeight: Float
+  paperHeight: Float,
+  isFlipped: Boolean = false
 ): Offset {
   val pRot = (screenPos - panOffset) / zoomScale
 
-  if (rotation == 0f) {
-    return pRot
+  val unrotated = if (rotation == 0f) {
+    pRot
+  } else {
+    val cx = paperWidth / 2f
+    val cy = paperHeight / 2f
+    val dx = pRot.x - cx
+    val dy = pRot.y - cy
+    val rad = -Math.toRadians(rotation.toDouble())
+    val cosR = cos(rad).toFloat()
+    val sinR = sin(rad).toFloat()
+    Offset(
+      dx * cosR - dy * sinR + cx,
+      dx * sinR + dy * cosR + cy
+    )
   }
-
-  val cx = paperWidth / 2f
-  val cy = paperHeight / 2f
-  val dx = pRot.x - cx
-  val dy = pRot.y - cy
-  val rad = -Math.toRadians(rotation.toDouble())
-  val cosR = cos(rad).toFloat()
-  val sinR = sin(rad).toFloat()
-  val rx = dx * cosR - dy * sinR + cx
-  val ry = dx * sinR + dy * cosR + cy
-  return Offset(rx, ry)
+  return if (isFlipped) Offset(paperWidth - unrotated.x, unrotated.y) else unrotated
 }
 
 /**
@@ -243,7 +246,8 @@ fun drawSingleLayerIsolated(
   fontFamilyMap: Map<TracingFontStyle, FontFamily> = emptyMap(),
   isDarkBackground: Boolean = false,
   cachedBitmap: ImageBitmap? = null,
-  paperTexture: PaperTextureType = PaperTextureType.COLD_PRESS
+  paperTexture: PaperTextureType = PaperTextureType.COLD_PRESS,
+  selectionSession: SelectionSessionState? = null
 ) {
   val anim = calculateLayerAnimatedTransform(layer, timeSeconds)
 
@@ -255,7 +259,15 @@ fun drawSingleLayerIsolated(
 
         when (layer.type) {
           LayerType.DRAWING -> {
-            if (cachedBitmap != null && !layer.isAlphaLocked) {
+            val activeSel = selectionSession?.takeIf { it.hasSelection }
+            if (activeSel != null) {
+              for (stroke in layer.strokes) {
+                val drawS = if (stroke.id in activeSel.selectedStrokeIds) {
+                  SelectionTransformEngine.transformStroke(stroke, activeSel)
+                } else stroke
+                drawSharpPencilStroke(drawScope, drawS, layerAlpha, blendMode = layerBlend, paperTexture = paperTexture)
+              }
+            } else if (cachedBitmap != null && !layer.isAlphaLocked) {
               drawScope.drawImage(
                 image = cachedBitmap,
                 dstOffset = IntOffset.Zero,
@@ -461,64 +473,107 @@ fun drawTextLayer(
   val layoutWidth = (paperWidth - horizontalPadding * 2f).toInt().coerceAtLeast(120)
   val fontSizePx = layer.textSize.coerceIn(28f, 240f)
   val spacingMult = layer.textLineSpacing.coerceIn(1.0f, 2.5f)
+  val isRtl = layer.textFontStyle.isRtl
 
-  if (textMeasurer != null) {
-    val fontFamily = fontFamilyMap[layer.textFontStyle] ?: FontFamily.Default
-    val textAlign = if (layer.textAlignCenter) TextAlign.Center else TextAlign.Start
-    // Convert px size cleanly to sp relative to DrawScope density so text matches exact canvas coordinates
-    val fontSizeSp = (fontSizePx / drawScope.density / drawScope.fontScale).sp
-    val lineHeightSp = ((fontSizePx * spacingMult) / drawScope.density / drawScope.fontScale).sp
-    val result = textMeasurer.measure(
-      text = layer.text,
-      style = TextStyle(
-        color = resolvedColor.copy(alpha = effectiveAlpha),
-        fontFamily = fontFamily,
-        fontSize = fontSizeSp,
-        lineHeight = lineHeightSp,
-        textAlign = textAlign
-      ),
-      constraints = Constraints(
-        minWidth = layoutWidth,
-        maxWidth = layoutWidth
-      )
-    )
+  val guideLinePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+    style = android.graphics.Paint.Style.STROKE
+    strokeWidth = 2f
+    color = if (isDarkBackground) android.graphics.Color.argb(85, 125, 211, 252)
+    else android.graphics.Color.argb(95, 2, 132, 199)
+  }
+
+  // Use StaticLayout for Hollow Outline mode (preserves Bangla & Arabic ligatures!) or when textMeasurer is unavailable
+  if (layer.isOutlineMode || textMeasurer == null) {
+    val paint = TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+      color = resolvedColor.toArgb()
+      this.alpha = (effectiveAlpha * 255).toInt().coerceIn(0, 255)
+      textSize = fontSizePx
+      typeface = typefaceMap[layer.textFontStyle] ?: Typeface.DEFAULT
+      if (layer.isOutlineMode) {
+        style = android.graphics.Paint.Style.STROKE
+        strokeWidth = (fontSizePx * 0.030f).coerceIn(1.8f, 4.8f)
+        strokeJoin = android.graphics.Paint.Join.ROUND
+      }
+    }
+    val alignment = when {
+      layer.textAlignCenter -> Layout.Alignment.ALIGN_CENTER
+      isRtl -> Layout.Alignment.ALIGN_OPPOSITE
+      else -> Layout.Alignment.ALIGN_NORMAL
+    }
+    val builder = StaticLayout.Builder
+      .obtain(layer.text, 0, layer.text.length, paint, layoutWidth)
+      .setAlignment(alignment)
+      .setLineSpacing(0f, spacingMult)
+      .setIncludePad(true)
+    if (isRtl) {
+      builder.setTextDirection(android.text.TextDirectionHeuristics.RTL)
+    }
+    val staticLayout = builder.build()
+
     val drawX = horizontalPadding + layer.textOffsetX
-    val drawY = ((paperHeight - result.size.height) / 2f) + layer.textOffsetY
-    drawScope.drawText(
-      textLayoutResult = result,
-      topLeft = Offset(drawX, drawY)
-    )
+    val drawY = ((paperHeight - staticLayout.height) / 2f) + layer.textOffsetY
+
+    drawScope.drawIntoCanvas { canvas ->
+      val native = canvas.nativeCanvas
+      native.save()
+      native.translate(drawX, drawY)
+      if (layer.showBaselineGuide) {
+        for (line in 0 until staticLayout.lineCount) {
+          val baseY = staticLayout.getLineBaseline(line).toFloat()
+          val matraY = baseY - fontSizePx * 0.62f
+          native.drawLine(0f, baseY, layoutWidth.toFloat(), baseY, guideLinePaint)
+          native.drawLine(0f, matraY, layoutWidth.toFloat(), matraY, guideLinePaint)
+        }
+      }
+      staticLayout.draw(native)
+      native.restore()
+    }
     return
   }
 
-  val paint = TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-    color = resolvedColor.toArgb()
-    this.alpha = (effectiveAlpha * 255).toInt().coerceIn(0, 255)
-    textSize = fontSizePx
-    typeface = typefaceMap[layer.textFontStyle] ?: Typeface.DEFAULT
+  val fontFamily = fontFamilyMap[layer.textFontStyle] ?: FontFamily.Default
+  val textAlign = when {
+    layer.textAlignCenter -> TextAlign.Center
+    isRtl -> TextAlign.Right
+    else -> TextAlign.Start
   }
-  val alignment = if (layer.textAlignCenter) {
-    Layout.Alignment.ALIGN_CENTER
-  } else {
-    Layout.Alignment.ALIGN_NORMAL
-  }
-  val staticLayout = StaticLayout.Builder
-    .obtain(layer.text, 0, layer.text.length, paint, layoutWidth)
-    .setAlignment(alignment)
-    .setLineSpacing(0f, spacingMult)
-    .setIncludePad(true)
-    .build()
-
+  val fontSizeSp = (fontSizePx / drawScope.density / drawScope.fontScale).sp
+  val lineHeightSp = ((fontSizePx * spacingMult) / drawScope.density / drawScope.fontScale).sp
+  val result = textMeasurer.measure(
+    text = layer.text,
+    style = TextStyle(
+      color = resolvedColor.copy(alpha = effectiveAlpha),
+      fontFamily = fontFamily,
+      fontSize = fontSizeSp,
+      lineHeight = lineHeightSp,
+      textAlign = textAlign,
+      textDirection = if (isRtl) androidx.compose.ui.text.style.TextDirection.Rtl else androidx.compose.ui.text.style.TextDirection.Content
+    ),
+    constraints = Constraints(
+      minWidth = layoutWidth,
+      maxWidth = layoutWidth
+    )
+  )
   val drawX = horizontalPadding + layer.textOffsetX
-  val drawY = ((paperHeight - staticLayout.height) / 2f) + layer.textOffsetY
-
-  drawScope.drawIntoCanvas { canvas ->
-    val native = canvas.nativeCanvas
-    native.save()
-    native.translate(drawX, drawY)
-    staticLayout.draw(native)
-    native.restore()
+  val drawY = ((paperHeight - result.size.height) / 2f) + layer.textOffsetY
+  if (layer.showBaselineGuide) {
+    drawScope.drawIntoCanvas { canvas ->
+      val native = canvas.nativeCanvas
+      native.save()
+      native.translate(drawX, drawY)
+      for (line in 0 until result.lineCount) {
+        val baseY = result.getLineBaseline(line)
+        val matraY = baseY - fontSizePx * 0.62f
+        native.drawLine(0f, baseY, layoutWidth.toFloat(), baseY, guideLinePaint)
+        native.drawLine(0f, matraY, layoutWidth.toFloat(), matraY, guideLinePaint)
+      }
+      native.restore()
+    }
   }
+  drawScope.drawText(
+    textLayoutResult = result,
+    topLeft = Offset(drawX, drawY)
+  )
 }
 
 enum class ImageDragMode {
@@ -567,10 +622,15 @@ fun SketchbookCanvas(
   stabilizerStrength: com.example.model.StabilizerStrength = com.example.model.StabilizerStrength.SMOOTH,
   artistGridConfig: ArtistGridConfig = ArtistGridConfig(),
   paperTexture: PaperTextureType = PaperTextureType.COLD_PRESS,
+  paperFrameStyle: com.example.model.PaperFrameStyle = com.example.model.PaperFrameStyle.NONE,
   isLiveCanvasSoundEnabled: Boolean = true,
   onToggleLiveCanvasSound: (Boolean) -> Unit = {},
   isEyedropperMode: Boolean = false,
-  onColorPicked: (Color) -> Unit = {}
+  onColorPicked: (Color) -> Unit = {},
+  isCanvasFlipped: Boolean = false,
+  selectionMode: SelectionMode = SelectionMode.OFF,
+  onSelectionModeChange: (SelectionMode) -> Unit = {},
+  onApplySelectionBatch: (layerId: String, before: List<PencilStroke>, after: List<PencilStroke>) -> Unit = { _, _, _ -> }
 ) {
   val paperWidth = canvasSize.width
   val paperHeight = canvasSize.height
@@ -578,6 +638,22 @@ fun SketchbookCanvas(
   val currentPaperTexture by rememberUpdatedState(paperTexture)
   val currentEyedropperMode by rememberUpdatedState(isEyedropperMode)
   val currentOnColorPicked by rememberUpdatedState(onColorPicked)
+  val currentCanvasFlipped by rememberUpdatedState(isCanvasFlipped)
+  val currentSelectionMode by rememberUpdatedState(selectionMode)
+  var selectionSession by remember { mutableStateOf(SelectionSessionState()) }
+  var selectionDragHandle by remember { mutableStateOf(SelectionDragHandle.NONE) }
+  var selDragStartCanvas by remember { mutableStateOf(Offset.Zero) }
+  var selBaseSession by remember { mutableStateOf(SelectionSessionState()) }
+  LaunchedEffect(selectionMode, activeLayer?.id) {
+    if (selectionMode == SelectionMode.OFF) {
+      selectionSession = SelectionSessionState()
+      selectionDragHandle = SelectionDragHandle.NONE
+    }
+  }
+  LaunchedEffect(activeLayer?.id) {
+    selectionSession = SelectionSessionState()
+    selectionDragHandle = SelectionDragHandle.NONE
+  }
   var eyedropperTouchPos by remember { mutableStateOf<Offset?>(null) }
   var eyedropperColor by remember { mutableStateOf<Color?>(null) }
 
@@ -713,7 +789,7 @@ fun SketchbookCanvas(
     modifier = modifier
       .fillMaxSize()
       .clipToBounds()
-      .background(Color(0xFF888E99)) // Studio sketchbook desk
+      .background(Color(0xFFE8EDF2)) // Light Modern studio stone desk
       .pointerInput(
         activeLayer?.id,
         activePencil.code,
@@ -817,7 +893,8 @@ fun SketchbookCanvas(
                   zoomScale,
                   canvasRotation,
                   paperWidth,
-                  paperHeight
+                  paperHeight,
+                  isFlipped = currentCanvasFlipped
                 )
 
                 val bmp = activeLayer.imageBitmap!!
@@ -902,7 +979,8 @@ fun SketchbookCanvas(
                   zoomScale,
                   canvasRotation,
                   paperWidth,
-                  paperHeight
+                  paperHeight,
+                  isFlipped = currentCanvasFlipped
                 )
                 val snap = currentEyedropperSnapshot
                 val sampledColor = if (snap != null) {
@@ -933,6 +1011,95 @@ fun SketchbookCanvas(
                   prevSinglePos = Offset.Zero
                 }
                 change.consume()
+              } else if (currentSelectionMode != SelectionMode.OFF && activeLayer != null && activeLayer.type == LayerType.DRAWING && !activeLayer.locked) {
+                val canvasPos = screenToCanvas(
+                  change.position,
+                  panOffset,
+                  zoomScale,
+                  canvasRotation,
+                  paperWidth,
+                  paperHeight,
+                  isFlipped = currentCanvasFlipped
+                )
+                if (change.pressed) {
+                  if (prevSinglePos == Offset.Zero) {
+                    val hit = if (selectionSession.hasSelection) {
+                      SelectionTransformEngine.hitTestHandle(canvasPos, selectionSession, zoomScale)
+                    } else SelectionDragHandle.NONE
+                    if (hit != SelectionDragHandle.NONE) {
+                      selectionDragHandle = hit
+                      selDragStartCanvas = canvasPos
+                      selBaseSession = selectionSession
+                    } else {
+                      selectionDragHandle = SelectionDragHandle.NONE
+                      selectionSession = SelectionSessionState(
+                        pathPoints = listOf(canvasPos),
+                        isDrawingSelection = true
+                      )
+                    }
+                  } else if (selectionDragHandle != SelectionDragHandle.NONE && selectionSession.baseBounds != null) {
+                    val b = selBaseSession.baseBounds ?: selectionSession.baseBounds!!
+                    val center = b.center
+                    val curCenter = Offset(center.x + selBaseSession.tx, center.y + selBaseSession.ty)
+                    when (selectionDragHandle) {
+                      SelectionDragHandle.MOVE -> {
+                        val d = canvasPos - selDragStartCanvas
+                        selectionSession = selBaseSession.copy(
+                          tx = selBaseSession.tx + d.x,
+                          ty = selBaseSession.ty + d.y
+                        )
+                      }
+                      SelectionDragHandle.ROTATE -> {
+                        val startAng = SelectionTransformEngine.angleDegFromCenter(selDragStartCanvas, curCenter)
+                        val curAng = SelectionTransformEngine.angleDegFromCenter(canvasPos, curCenter)
+                        selectionSession = selBaseSession.copy(
+                          rotationDeg = selBaseSession.rotationDeg + (curAng - startAng)
+                        )
+                      }
+                      SelectionDragHandle.SCALE_TL, SelectionDragHandle.SCALE_TR,
+                      SelectionDragHandle.SCALE_BL, SelectionDragHandle.SCALE_BR -> {
+                        val startDist = kotlin.math.hypot(selDragStartCanvas.x - curCenter.x, selDragStartCanvas.y - curCenter.y).coerceAtLeast(12f)
+                        val curDist = kotlin.math.hypot(canvasPos.x - curCenter.x, canvasPos.y - curCenter.y).coerceAtLeast(8f)
+                        val factor = (curDist / startDist).coerceIn(0.2f, 5.0f)
+                        selectionSession = selBaseSession.copy(
+                          scaleX = (selBaseSession.scaleX * factor).coerceIn(0.2f, 5.0f),
+                          scaleY = (selBaseSession.scaleY * factor).coerceIn(0.2f, 5.0f)
+                        )
+                      }
+                      SelectionDragHandle.NONE -> Unit
+                    }
+                  } else if (selectionSession.isDrawingSelection) {
+                    val pts = if (currentSelectionMode == SelectionMode.RECTANGLE) {
+                      listOf(selectionSession.pathPoints.first(), canvasPos)
+                    } else {
+                      selectionSession.pathPoints + canvasPos
+                    }
+                    selectionSession = selectionSession.copy(pathPoints = pts)
+                  }
+                  prevSinglePos = change.position
+                  prevCanvasPos = canvasPos
+                } else {
+                  if (selectionSession.isDrawingSelection && selectionSession.pathPoints.size >= 2) {
+                    val ids = if (currentSelectionMode == SelectionMode.RECTANGLE) {
+                      val r = SelectionTransformEngine.rectFromDrag(
+                        selectionSession.pathPoints.first(),
+                        selectionSession.pathPoints.last()
+                      )
+                      SelectionTransformEngine.findStrokesInRect(activeLayer.strokes, r)
+                    } else {
+                      SelectionTransformEngine.findStrokesInLasso(activeLayer.strokes, selectionSession.pathPoints)
+                    }
+                    val bounds = if (ids.isNotEmpty()) SelectionTransformEngine.computeBounds(activeLayer.strokes, ids) else null
+                    selectionSession = SelectionSessionState(
+                      selectedStrokeIds = ids,
+                      baseBounds = bounds
+                    )
+                  }
+                  selectionDragHandle = SelectionDragHandle.NONE
+                  prevSinglePos = Offset.Zero
+                  prevCanvasPos = Offset.Zero
+                }
+                change.consume()
               } else if (!isMultiTouch && activeLayer != null && !activeLayer.locked && activeLayer.visible) {
                 // Drawing / Erasing Mode with 100% accurate coordinate alignment
                 val canvasPos = screenToCanvas(
@@ -941,7 +1108,8 @@ fun SketchbookCanvas(
                   zoomScale,
                   canvasRotation,
                   paperWidth,
-                  paperHeight
+                  paperHeight,
+                  isFlipped = currentCanvasFlipped
                 )
 
                 if (isEraser) {
@@ -1068,6 +1236,7 @@ fun SketchbookCanvas(
                     }
 
                     if (!isAccidentalTap && activeStrokePoints.isNotEmpty()) {
+                      val baseGrade = PencilPalette.getGrade(activePencil.code)
                       val newStroke = PencilStroke(
                         points = activeStrokePoints.toList(),
                         color = brushColor,
@@ -1075,7 +1244,11 @@ fun SketchbookCanvas(
                         opacity = brushOpacity * activePencil.baseOpacity,
                         pencilGrade = activePencil.code,
                         isEraser = false,
-                        startTimeMs = strokeStartTimeMs
+                        startTimeMs = strokeStartTimeMs,
+                        taperStartOverride = if (kotlin.math.abs(activePencil.taperStart - baseGrade.taperStart) > 0.005f) activePencil.taperStart else null,
+                        taperEndOverride = if (kotlin.math.abs(activePencil.taperEnd - baseGrade.taperEnd) > 0.005f) activePencil.taperEnd else null,
+                        toothOverride = if (kotlin.math.abs(activePencil.toothSensitivity - baseGrade.toothSensitivity) > 0.005f) activePencil.toothSensitivity else null,
+                        buildupOverride = if (kotlin.math.abs(activePencil.buildupRate - baseGrade.buildupRate) > 0.005f) activePencil.buildupRate else null
                       )
                       onStrokeCompleted(newStroke)
 
@@ -1139,6 +1312,11 @@ fun SketchbookCanvas(
       translate(panOffset.x, panOffset.y) {
         scale(zoomScale, pivot = Offset.Zero) {
           rotate(canvasRotation, pivot = Offset(paperWidth / 2f, paperHeight / 2f)) {
+            scale(
+              scaleX = if (isCanvasFlipped) -1f else 1f,
+              scaleY = 1f,
+              pivot = Offset(paperWidth / 2f, paperHeight / 2f)
+            ) {
             // Paper Drop Shadow
             drawRoundRect(
               color = Color(0x33000000),
@@ -1270,12 +1448,14 @@ fun SketchbookCanvas(
                   textMeasurer,
                   tracingFontFamilyMap,
                   isDarkPaper,
-                  cachedBitmap = cachedLayerBitmaps[activeLayer.id],
-                  paperTexture = cachedEffectivePaperTexture
+                  cachedBitmap = if (selectionSession.hasSelection) null else cachedLayerBitmaps[activeLayer.id],
+                  paperTexture = cachedEffectivePaperTexture,
+                  selectionSession = if (selectionSession.hasSelection) selectionSession else null
                 )
               } else {
                 for (layer in layers.reversed()) {
                   if (!layer.visible) continue
+                  val isSelTarget = selectionSession.hasSelection && layer.id == activeLayer?.id
                   drawSingleLayerIsolated(
                     this,
                     layer,
@@ -1286,8 +1466,9 @@ fun SketchbookCanvas(
                     textMeasurer,
                     tracingFontFamilyMap,
                     isDarkPaper,
-                    cachedBitmap = cachedLayerBitmaps[layer.id],
-                    paperTexture = cachedEffectivePaperTexture
+                    cachedBitmap = if (isSelTarget) null else cachedLayerBitmaps[layer.id],
+                    paperTexture = cachedEffectivePaperTexture,
+                    selectionSession = if (isSelTarget) selectionSession else null
                   )
                 }
               }
@@ -1297,13 +1478,18 @@ fun SketchbookCanvas(
                 val liveDuration = if (liveStrokeStartTime > 0L) System.currentTimeMillis() - liveStrokeStartTime else 0L
                 val shouldRenderLive = activeStrokePoints.size >= 2 || liveDuration >= 280L
                 if (shouldRenderLive) {
+                  val baseGrade = PencilPalette.getGrade(activePencil.code)
                   val liveStroke = PencilStroke(
                     points = activeStrokePoints.toList(),
                     color = brushColor,
                     width = brushSize * (activePencil.baseWidth / 4.0f),
                     opacity = brushOpacity * activePencil.baseOpacity,
                     pencilGrade = activePencil.code,
-                    isEraser = false
+                    isEraser = false,
+                    taperStartOverride = if (kotlin.math.abs(activePencil.taperStart - baseGrade.taperStart) > 0.005f) activePencil.taperStart else null,
+                    taperEndOverride = if (kotlin.math.abs(activePencil.taperEnd - baseGrade.taperEnd) > 0.005f) activePencil.taperEnd else null,
+                    toothOverride = if (kotlin.math.abs(activePencil.toothSensitivity - baseGrade.toothSensitivity) > 0.005f) activePencil.toothSensitivity else null,
+                    buildupOverride = if (kotlin.math.abs(activePencil.buildupRate - baseGrade.buildupRate) > 0.005f) activePencil.buildupRate else null
                   )
                   val liveBlend = if (activeLayer.isAlphaLocked && activeLayer.strokes.isNotEmpty()) androidx.compose.ui.graphics.BlendMode.SrcAtop else androidx.compose.ui.graphics.BlendMode.SrcOver
                   drawSharpPencilStroke(this, liveStroke, activeLayer.opacity, blendMode = liveBlend, paperTexture = cachedEffectivePaperTexture)
@@ -1323,6 +1509,28 @@ fun SketchbookCanvas(
                   }
                 }
               }
+            }
+
+            // Sketchbook Frame Overlay (Ring-Bound metal coils or Washi Tape corner strips)
+            if (paperFrameStyle != com.example.model.PaperFrameStyle.NONE) {
+              StudioSceneRenderer.drawPaperFrameToDrawScope(
+                drawScope = this,
+                left = 0f,
+                top = 0f,
+                width = paperWidth,
+                height = paperHeight,
+                frameStyle = paperFrameStyle
+              )
+            }
+
+            // Selection & Transform Lasso / Rect / Bounding Box Overlay
+            if (currentSelectionMode != SelectionMode.OFF) {
+              SelectionTransformEngine.drawSelectionOverlay(
+                ds = this,
+                mode = currentSelectionMode,
+                session = selectionSession,
+                zoomScale = zoomScale
+              )
             }
 
             // Visual Bounding Box with Corner Drag Handles and Rotation Stick
@@ -1670,6 +1878,7 @@ fun SketchbookCanvas(
               }
             }
           }
+          }
         }
       }
     }
@@ -1935,6 +2144,57 @@ fun SketchbookCanvas(
             color = Color.White
           )
         }
+      }
+    }
+
+    // 3c. Selection & Transform Floating Top Mode Pill and Bottom Action Bar
+    if (selectionMode != SelectionMode.OFF) {
+      SelectionModeTopPill(
+        selectionMode = selectionMode,
+        selectedCount = selectionSession.selectedStrokeIds.size,
+        onSelectMode = { onSelectionModeChange(it) },
+        onClose = {
+          selectionSession = SelectionSessionState()
+          onSelectionModeChange(SelectionMode.OFF)
+        },
+        modifier = Modifier
+          .align(Alignment.TopCenter)
+          .padding(top = 10.dp)
+      )
+      if (selectionSession.hasSelection && activeLayer != null && activeLayer.type == LayerType.DRAWING) {
+        SelectionTransformBottomBar(
+          onFlipH = { selectionSession = selectionSession.copy(isFlippedH = !selectionSession.isFlippedH) },
+          onFlipV = { selectionSession = selectionSession.copy(isFlippedV = !selectionSession.isFlippedV) },
+          onDuplicate = {
+            val before = activeLayer.strokes.toList()
+            val (after, newSel) = SelectionTransformEngine.duplicateSelectedStrokes(before, selectionSession)
+            onApplySelectionBatch(activeLayer.id, before, after)
+            selectionSession = newSel
+          },
+          onDelete = {
+            val before = activeLayer.strokes.toList()
+            val after = before.filterNot { it.id in selectionSession.selectedStrokeIds }
+            onApplySelectionBatch(activeLayer.id, before, after)
+            selectionSession = SelectionSessionState()
+          },
+          onCancel = { selectionSession = SelectionSessionState() },
+          onApply = {
+            if (selectionSession.hasTransformDelta) {
+              val before = activeLayer.strokes.toList()
+              val after = before.map { s ->
+                if (s.id in selectionSession.selectedStrokeIds) {
+                  SelectionTransformEngine.transformStroke(s, selectionSession)
+                } else s
+              }
+              onApplySelectionBatch(activeLayer.id, before, after)
+            }
+            selectionSession = SelectionSessionState()
+            onSelectionModeChange(SelectionMode.OFF)
+          },
+          modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(bottom = 14.dp, start = 12.dp, end = 12.dp)
+        )
       }
     }
 

@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GridView
@@ -69,6 +71,7 @@ fun BrushLibraryDialog(
   onSelectPencil: (PencilGrade) -> Unit,
   onUpdateSize: (Float) -> Unit,
   onUpdateOpacity: (Float) -> Unit,
+  onUpdatePencilPhysics: (PencilGrade) -> Unit = {},
   onColorWheelClick: () -> Unit,
   onDismiss: () -> Unit
 ) {
@@ -164,7 +167,11 @@ fun BrushLibraryDialog(
               width = brushSize.coerceIn(1.2f, 28f),
               opacity = brushOpacity.coerceIn(0.08f, 1f),
               pencilGrade = activePencil.code,
-              isEraser = false
+              isEraser = false,
+              taperStartOverride = activePencil.taperStart,
+              taperEndOverride = activePencil.taperEnd,
+              toothOverride = activePencil.toothSensitivity,
+              buildupOverride = activePencil.buildupRate
             )
             drawIntoCanvas { c ->
               RealisticPencilEngine.drawStroke(
@@ -386,6 +393,83 @@ fun BrushLibraryDialog(
             }
           }
 
+          // --- STUDIO REAL BRUSHES SECTION (Oil/Acrylic, Fan, Palette Knife, Pastels, Gold Ink) ---
+          item {
+            Text(
+              text = "Studio Real Brushes (নতুন বাস্তব ব্রাশ ও ইঙ্ক)",
+              fontSize = 13.sp,
+              fontWeight = FontWeight.Bold,
+              color = Color(0xFFB45309),
+              modifier = Modifier.padding(bottom = 8.dp)
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+              ) {
+                BrushItemCard(
+                  modifier = Modifier.weight(1f),
+                  name = "Flat / Filbert (অয়েল)",
+                  badge = "OIL",
+                  iconText = "🖌️",
+                  isSelected = !isEraser && activePencil.code == "FLAT_BRISTLE",
+                  badgeColor = Color(0xFF1D4ED8),
+                  onClick = { onSelectPencil(PencilPalette.FLAT_BRISTLE) }
+                )
+                BrushItemCard(
+                  modifier = Modifier.weight(1f),
+                  name = "Dry / Fan (পাতা/মেঘ)",
+                  badge = "FAN",
+                  iconText = "🌿",
+                  isSelected = !isEraser && activePencil.code == "DRY_FAN_BRUSH",
+                  badgeColor = Color(0xFF166534),
+                  onClick = { onSelectPencil(PencilPalette.DRY_FAN_BRUSH) }
+                )
+                BrushItemCard(
+                  modifier = Modifier.weight(1f),
+                  name = "Palette Knife (ঘন)",
+                  badge = "IMP",
+                  iconText = "🔪",
+                  isSelected = !isEraser && activePencil.code == "PALETTE_KNIFE",
+                  badgeColor = Color(0xFFC2410C),
+                  onClick = { onSelectPencil(PencilPalette.PALETTE_KNIFE) }
+                )
+              }
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+              ) {
+                BrushItemCard(
+                  modifier = Modifier.weight(1f),
+                  name = "Oil Pastel (প্যাস্টেল)",
+                  badge = "WAX",
+                  iconText = "🖍️",
+                  isSelected = !isEraser && activePencil.code == "OIL_PASTEL",
+                  badgeColor = Color(0xFFDB2777),
+                  onClick = { onSelectPencil(PencilPalette.OIL_PASTEL) }
+                )
+                BrushItemCard(
+                  modifier = Modifier.weight(1f),
+                  name = "Soft Chalk (সফট চক)",
+                  badge = "CHK",
+                  iconText = "☁️",
+                  isSelected = !isEraser && activePencil.code == "SOFT_CHALK",
+                  badgeColor = Color(0xFFD97706),
+                  onClick = { onSelectPencil(PencilPalette.SOFT_CHALK) }
+                )
+                BrushItemCard(
+                  modifier = Modifier.weight(1f),
+                  name = "Gold Ink (গোল্ড ইঙ্ক)",
+                  badge = "GOLD",
+                  iconText = "✨",
+                  isSelected = !isEraser && activePencil.code == "METALLIC_GOLD",
+                  badgeColor = Color(0xFFA16207),
+                  onClick = { onSelectPencil(PencilPalette.METALLIC_GOLD_PEN) }
+                )
+              }
+            }
+          }
+
           // --- TRADITIONAL SECTION (Eraser, Pen, Marker) ---
           item {
             Text(
@@ -591,13 +675,14 @@ fun BrushLibraryDialog(
           }
         }
       } else {
-        // --- SETTINGS TAB (Size & Opacity Sliders) ---
+        // --- SETTINGS TAB (Size, Opacity & Live Pencil Physics Sliders) ---
         Column(
           modifier = Modifier
             .weight(1f)
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .padding(20.dp),
-          verticalArrangement = Arrangement.spacedBy(20.dp)
+          verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
           Column {
             Row(
@@ -636,8 +721,9 @@ fun BrushLibraryDialog(
               )
             )
           }
-          // Active Pencil Physics Profile Summary
+          // Live Interactive Pencil Physics Tuning Controls
           if (!isEraser) {
+            val defaultGrade = PencilPalette.getGrade(activePencil.code)
             Column(
               modifier = Modifier
                 .fillMaxWidth()
@@ -645,25 +731,74 @@ fun BrushLibraryDialog(
                 .background(Color(0xFFF8FAFC))
                 .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(10.dp))
                 .padding(12.dp),
-              verticalArrangement = Arrangement.spacedBy(6.dp)
+              verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-              Text(
-                text = "Pencil Physics (পেন্সিল ফিজিক্স)",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFF0F172A)
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                Text(
+                  text = "Pencil Physics (লাইভ টিউনিং)",
+                  fontSize = 12.sp,
+                  fontWeight = FontWeight.Bold,
+                  color = Color(0xFF0F172A)
+                )
+                Box(
+                  modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFFE0F2FE))
+                    .border(1.dp, Color(0xFFBAE6FD), RoundedCornerShape(8.dp))
+                    .clickable {
+                      onUpdatePencilPhysics(
+                        activePencil.copy(
+                          taperStart = defaultGrade.taperStart,
+                          taperEnd = defaultGrade.taperEnd,
+                          toothSensitivity = defaultGrade.toothSensitivity,
+                          buildupRate = defaultGrade.buildupRate
+                        )
+                      )
+                    }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                  contentAlignment = Alignment.Center
+                ) {
+                  Text(
+                    text = "Reset",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF0284C7)
+                  )
+                }
+              }
+
+              PhysicsSliderRow(
+                label = "Taper Start (শুরুর তীক্ষ্ণতা)",
+                value = activePencil.taperStart,
+                valueRange = 0f..0.42f,
+                valueText = "${(activePencil.taperStart * 100).toInt()}%",
+                onChange = { onUpdatePencilPhysics(activePencil.copy(taperStart = it)) }
               )
-              PhysicsInfoRow(
-                label = "Taper (শুরু/শেষের তীক্ষ্ণতা)",
-                value = "${(activePencil.taperStart * 100).toInt()}% / ${(activePencil.taperEnd * 100).toInt()}%"
+              PhysicsSliderRow(
+                label = "Taper End (শেষের তীক্ষ্ণতা)",
+                value = activePencil.taperEnd,
+                valueRange = 0f..0.44f,
+                valueText = "${(activePencil.taperEnd * 100).toInt()}%",
+                onChange = { onUpdatePencilPhysics(activePencil.copy(taperEnd = it)) }
               )
-              PhysicsInfoRow(
-                label = "Paper Tooth (কাগজের খাঁজ)",
-                value = "${(activePencil.toothSensitivity * 100).toInt()}%"
+              PhysicsSliderRow(
+                label = "Paper Tooth Bite (কাগজের খাঁজ)",
+                value = activePencil.toothSensitivity,
+                valueRange = 0f..1f,
+                valueText = "${(activePencil.toothSensitivity * 100).toInt()}%",
+                onChange = { onUpdatePencilPhysics(activePencil.copy(toothSensitivity = it)) }
               )
-              PhysicsInfoRow(
-                label = "Build-up (শেডিং বিল্ড-আপ)",
-                value = "${(activePencil.buildupRate * 100).toInt()}%"
+              PhysicsSliderRow(
+                label = "Shading Build-up (শেডিং বিল্ড-আপ)",
+                value = activePencil.buildupRate,
+                valueRange = 0.20f..1f,
+                valueText = "${(activePencil.buildupRate * 100).toInt()}%",
+                onChange = { onUpdatePencilPhysics(activePencil.copy(buildupRate = it)) }
               )
               PhysicsInfoRow(
                 label = "Auto Paper Texture",
@@ -744,10 +879,11 @@ fun BrushItemCard(
   iconText: String,
   isSelected: Boolean,
   badgeColor: Color,
-  onClick: () -> Unit
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier
 ) {
   Column(
-    modifier = Modifier
+    modifier = modifier
       .width(90.dp)
       .clip(RoundedCornerShape(8.dp))
       .background(if (isSelected) Color(0xFFE0F2FE) else Color(0xFFF8FAFC))
@@ -909,6 +1045,36 @@ private fun SpecialtyPencilCard(
       fontSize = 9.sp,
       color = Color(0xFF475569),
       maxLines = 1
+    )
+  }
+}
+
+@Composable
+private fun PhysicsSliderRow(
+  label: String,
+  value: Float,
+  valueRange: ClosedFloatingPointRange<Float>,
+  valueText: String,
+  onChange: (Float) -> Unit
+) {
+  Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically
+    ) {
+      Text(text = label, fontSize = 11.sp, color = Color(0xFF334155), fontWeight = FontWeight.Medium)
+      Text(text = valueText, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF007ACC))
+    }
+    Slider(
+      value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+      onValueChange = onChange,
+      valueRange = valueRange,
+      colors = SliderDefaults.colors(
+        thumbColor = Color(0xFF007ACC),
+        activeTrackColor = Color(0xFF007ACC)
+      ),
+      modifier = Modifier.fillMaxWidth().height(28.dp)
     )
   }
 }

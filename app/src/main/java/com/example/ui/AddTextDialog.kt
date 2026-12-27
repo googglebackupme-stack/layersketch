@@ -52,6 +52,13 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.model.TracingFontStyle
 
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.LayoutDirection
+
 data class TracingTextConfig(
   val text: String,
   val size: Float,
@@ -59,7 +66,9 @@ data class TracingTextConfig(
   val fontStyle: TracingFontStyle,
   val lineSpacing: Float,
   val alignCenter: Boolean,
-  val offsetY: Float
+  val offsetY: Float,
+  val isOutlineMode: Boolean = false,
+  val showBaselineGuide: Boolean = false
 )
 
 @Composable
@@ -71,6 +80,8 @@ fun AddTextDialog(
   initialLineSpacing: Float = 1.42f,
   initialAlignCenter: Boolean = true,
   initialOffsetY: Float = 0f,
+  initialOutlineMode: Boolean = false,
+  initialShowBaselineGuide: Boolean = false,
   onAddText: (TracingTextConfig) -> Unit,
   onDismiss: () -> Unit
 ) {
@@ -81,6 +92,18 @@ fun AddTextDialog(
   var lineSpacing by remember { mutableFloatStateOf(initialLineSpacing) }
   var alignCenter by remember { mutableStateOf(initialAlignCenter) }
   var offsetY by remember { mutableFloatStateOf(initialOffsetY) }
+  var isOutlineMode by remember { mutableStateOf(initialOutlineMode) }
+  var showBaselineGuide by remember { mutableStateOf(initialShowBaselineGuide) }
+  var fontFilter by remember { mutableStateOf("ALL") } // ALL, BN, AR, EN
+
+  val filteredFonts = remember(fontFilter) {
+    when (fontFilter) {
+      "BN" -> TracingFontStyle.values().filter { it == TracingFontStyle.HIND_SILIGURI || it == TracingFontStyle.TIRO_BANGLA || it == TracingFontStyle.GALADA }
+      "AR" -> TracingFontStyle.values().filter { it.isRtl }
+      "EN" -> TracingFontStyle.values().filter { !it.isRtl && it != TracingFontStyle.HIND_SILIGURI && it != TracingFontStyle.TIRO_BANGLA && it != TracingFontStyle.GALADA }
+      else -> TracingFontStyle.values().toList()
+    }
+  }
 
   val selectedFontFamily = remember(selectedFont) {
     FontFamily(Font(selectedFont.fontResId))
@@ -162,16 +185,30 @@ fun AddTextDialog(
         )
       }
 
-      // Text Input
-      OutlinedTextField(
-        value = text,
-        onValueChange = { text = it },
-        label = { Text("বাংলা বা ইংরেজি লেখা টাইপ করুন", fontSize = 12.sp) },
-        placeholder = { Text("যেমন: আমার সোনার বাংলা\nআমি তোমায় ভালোবাসি", fontSize = 11.sp) },
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = false,
-        maxLines = 4
-      )
+      // Text Input (Auto-switches RTL for Arabic calligraphy fonts)
+      CompositionLocalProvider(
+        LocalLayoutDirection provides if (selectedFont.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+      ) {
+        OutlinedTextField(
+          value = text,
+          onValueChange = { text = it },
+          label = { Text(if (selectedFont.isRtl) "আরবি লেখা টাইপ করুন (RTL)" else "বাংলা, আরবি বা ইংরেজি লেখা টাইপ করুন", fontSize = 11.5.sp) },
+          placeholder = {
+            Text(
+              if (selectedFont.isRtl) "بسم الله الرحمن الرحيم" else "যেমন: আমার সোনার বাংলা\nঅথবা بسم الله",
+              fontSize = 11.sp
+            )
+          },
+          textStyle = TextStyle(
+            fontFamily = selectedFontFamily,
+            fontSize = 16.sp,
+            textDirection = if (selectedFont.isRtl) TextDirection.Rtl else TextDirection.Content
+          ),
+          modifier = Modifier.fillMaxWidth(),
+          singleLine = false,
+          maxLines = 4
+        )
+      }
 
       // Live Preview Box
       val previewText = if (text.isBlank()) selectedFont.sampleText else text
@@ -182,10 +219,10 @@ fun AddTextDialog(
           .background(Color(0xFFFAF9F6))
           .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(10.dp))
           .padding(horizontal = 12.dp, vertical = 12.dp),
-        horizontalAlignment = if (alignCenter) Alignment.CenterHorizontally else Alignment.Start
+        horizontalAlignment = if (alignCenter) Alignment.CenterHorizontally else if (selectedFont.isRtl) Alignment.End else Alignment.Start
       ) {
         Text(
-          text = "প্রিভিউ (${selectedFont.label} • ${(tracingOpacity * 100).toInt()}%)",
+          text = "প্রিভিউ (${selectedFont.label}${if (selectedFont.isRtl) " • RTL" else ""}${if (isOutlineMode) " • আউটলাইন" else " • ছাপ"} • ${(tracingOpacity * 100).toInt()}%)",
           fontSize = 9.sp,
           color = Color(0xFF94A3B8),
           fontWeight = FontWeight.Medium
@@ -193,31 +230,66 @@ fun AddTextDialog(
         Spacer(modifier = Modifier.height(6.dp))
         Text(
           text = previewText,
-          fontFamily = selectedFontFamily,
-          fontSize = (textSize * 0.26f).coerceIn(18f, 38f).sp,
-          lineHeight = ((textSize * 0.26f).coerceIn(18f, 38f) * lineSpacing).sp,
-          color = Color(0xFF0F172A).copy(alpha = tracingOpacity.coerceIn(0.15f, 0.90f)),
-          textAlign = if (alignCenter) TextAlign.Center else TextAlign.Start,
+          style = TextStyle(
+            fontFamily = selectedFontFamily,
+            fontSize = (textSize * 0.26f).coerceIn(18f, 38f).sp,
+            lineHeight = ((textSize * 0.26f).coerceIn(18f, 38f) * lineSpacing).sp,
+            color = if (isOutlineMode) Color(0xFF475569).copy(alpha = (tracingOpacity + 0.15f).coerceIn(0.25f, 0.95f))
+            else Color(0xFF0F172A).copy(alpha = tracingOpacity.coerceIn(0.15f, 0.90f)),
+            textAlign = when {
+              alignCenter -> TextAlign.Center
+              selectedFont.isRtl -> TextAlign.Right
+              else -> TextAlign.Start
+            },
+            textDirection = if (selectedFont.isRtl) TextDirection.Rtl else TextDirection.Content
+          ),
           maxLines = 3,
           overflow = TextOverflow.Ellipsis,
           modifier = Modifier.fillMaxWidth()
         )
+        if (showBaselineGuide) {
+          Spacer(modifier = Modifier.height(2.dp))
+          Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF0284C7).copy(alpha = 0.4f)))
+        }
       }
 
-      // Font Selector Strip (Bangla + English Calligraphy Fonts)
+      // Font Category Filter & Selector Strip (Bangla + Arabic RTL + English Calligraphy Fonts)
       Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(
-          text = "ফন্ট স্টাইল নির্বাচন করুন (বাংলা ও ইংরেজি):",
+          text = "ফন্ট স্টাইল (বাংলা, আরবি RTL ও ইংরেজি):",
           fontSize = 10.5.sp,
           fontWeight = FontWeight.Bold,
           color = Color(0xFF334155)
         )
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          listOf("ALL" to "সব", "BN" to "বাংলা", "AR" to "আরবি", "EN" to "English").forEach { (key, label) ->
+            val active = fontFilter == key
+            Box(
+              modifier = Modifier
+                .weight(1f)
+                .minimumInteractiveComponentSize()
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (active) Color(0xFF7C3AED) else Color(0xFFF1F5F9))
+                .clickable { fontFilter = key }
+                .padding(vertical = 8.dp),
+              contentAlignment = Alignment.Center
+            ) {
+              Text(
+                text = label,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (active) Color.White else Color(0xFF334155)
+              )
+            }
+          }
+        }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          items(TracingFontStyle.values()) { font ->
+          items(filteredFonts) { font ->
             val isSelected = selectedFont == font
             val chipFamily = remember(font) { FontFamily(Font(font.fontResId)) }
             Column(
               modifier = Modifier
+                .minimumInteractiveComponentSize()
                 .clip(RoundedCornerShape(8.dp))
                 .background(if (isSelected) Color(0xFFF5F3FF) else Color(0xFFF8FAFC))
                 .border(
@@ -231,9 +303,12 @@ fun AddTextDialog(
             ) {
               Text(
                 text = font.sampleText,
-                fontFamily = chipFamily,
-                fontSize = 14.sp,
-                color = if (isSelected) Color(0xFF6D28D9) else Color(0xFF1E293B),
+                style = TextStyle(
+                  fontFamily = chipFamily,
+                  fontSize = 14.sp,
+                  color = if (isSelected) Color(0xFF6D28D9) else Color(0xFF1E293B),
+                  textDirection = if (font.isRtl) TextDirection.Rtl else TextDirection.Content
+                ),
                 maxLines = 1
               )
               Text(
@@ -245,6 +320,54 @@ fun AddTextDialog(
             }
           }
         }
+      }
+
+      // Tracing Mode Toggles (Watermark Fill vs Hollow Outline + Matra/Baseline Guide)
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(
+          modifier = Modifier
+            .weight(1f)
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (!isOutlineMode) Color(0xFFF5F3FF) else Color(0xFFF8FAFC))
+            .border(1.dp, if (!isOutlineMode) Color(0xFF7C3AED) else Color(0xFFE2E8F0), RoundedCornerShape(8.dp))
+            .clickable { isOutlineMode = false }
+            .padding(vertical = 8.dp),
+          contentAlignment = Alignment.Center
+        ) {
+          Text("হালকা ছাপ (Fill)", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (!isOutlineMode) Color(0xFF6D28D9) else Color(0xFF475569))
+        }
+        Box(
+          modifier = Modifier
+            .weight(1f)
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (isOutlineMode) Color(0xFFF5F3FF) else Color(0xFFF8FAFC))
+            .border(1.dp, if (isOutlineMode) Color(0xFF7C3AED) else Color(0xFFE2E8F0), RoundedCornerShape(8.dp))
+            .clickable { isOutlineMode = true }
+            .padding(vertical = 8.dp),
+          contentAlignment = Alignment.Center
+        ) {
+          Text("ফাঁপা আউটলাইন", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (isOutlineMode) Color(0xFF6D28D9) else Color(0xFF475569))
+        }
+      }
+      Box(
+        modifier = Modifier
+          .fillMaxWidth()
+          .minimumInteractiveComponentSize()
+          .clip(RoundedCornerShape(8.dp))
+          .background(if (showBaselineGuide) Color(0xFFE0F2FE) else Color(0xFFF8FAFC))
+          .border(1.dp, if (showBaselineGuide) Color(0xFF0284C7) else Color(0xFFE2E8F0), RoundedCornerShape(8.dp))
+          .clickable { showBaselineGuide = !showBaselineGuide }
+          .padding(horizontal = 12.dp, vertical = 10.dp),
+        contentAlignment = Alignment.CenterStart
+      ) {
+        Text(
+          text = if (showBaselineGuide) "✓ মাত্রা ও বেসলাইন গাইড চালু আছে" else "মাত্রা ও বেসলাইন গাইড দেখান (ঐচ্ছিক)",
+          fontSize = 10.5.sp,
+          fontWeight = FontWeight.Bold,
+          color = if (showBaselineGuide) Color(0xFF0369A1) else Color(0xFF475569)
+        )
       }
 
       // Sliders: Font Size & Tracing Opacity
@@ -380,7 +503,9 @@ fun AddTextDialog(
               fontStyle = selectedFont,
               lineSpacing = lineSpacing,
               alignCenter = alignCenter,
-              offsetY = offsetY
+              offsetY = offsetY,
+              isOutlineMode = isOutlineMode,
+              showBaselineGuide = showBaselineGuide
             )
           )
           onDismiss()

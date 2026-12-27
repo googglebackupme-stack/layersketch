@@ -3,9 +3,11 @@ package com.example.ui
 import androidx.compose.ui.geometry.Offset
 import com.example.model.DrawingToolType
 import com.example.model.ExportCameraMode
+import com.example.model.PenStyle
 import com.example.model.PencilPalette
 import com.example.model.PencilStroke
 import com.example.model.StrokePoint
+import com.example.model.TargetDurationPreset
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -33,7 +35,8 @@ data class TimelineSample(
   val freshWetStrokes: List<Pair<PencilStroke, Float>> = emptyList(),
   val penPressure: Float = 0.65f,
   val activeToolType: DrawingToolType = DrawingToolType.PENCIL,
-  val activeStrokeIndex: Int = -1
+  val activeStrokeIndex: Int = -1,
+  val deskProp: DeskPropFrameState = DeskPropFrameState()
 )
 
 /**
@@ -72,7 +75,9 @@ object ExportCameraEngine {
     val contentCenterX: Float,
     val contentCenterY: Float,
     val paperWidth: Float,
-    val paperHeight: Float
+    val paperHeight: Float,
+    val deskPropInventory: DeskPropInventory? = null,
+    val transitions: List<DeskPropTransition> = emptyList()
   ) {
     val isEmpty: Boolean get() = strokes.isEmpty()
 
@@ -107,6 +112,28 @@ object ExportCameraEngine {
         }
         val psTool = if (ps.stroke.isEraser) DrawingToolType.ERASER else PencilPalette.getGrade(ps.stroke.pencilGrade).toolType
         if (targetW <= ps.startWeight) {
+          // Check if targetW falls inside an animated Brush Tray swap / Color Palette dip right before this stroke
+          val inv = deskPropInventory
+          if (inv != null && transitions.isNotEmpty()) {
+            val activeTr = transitions.firstOrNull { targetW >= it.startWeight && targetW < it.endWeight }
+            if (activeTr != null) {
+              val trFrac = ((targetW - activeTr.startWeight) / activeTr.weight).coerceIn(0f, 1f)
+              val propState = DeskPropsEngine.sampleTransition(activeTr, trFrac, inv)
+              return TimelineSample(
+                completedStrokes = completed,
+                activePartialStroke = null,
+                penTip = propState.overridePenTip ?: activeTr.fromPoint,
+                isPenTouching = false,
+                penSpeedNorm = 0.25f,
+                penTiltDeltaDeg = -3.5f * propState.penLiftFactor,
+                freshWetStrokes = wetList,
+                penPressure = 0.0f,
+                activeToolType = psTool,
+                activeStrokeIndex = -1,
+                deskProp = propState
+              )
+            }
+          }
           // Very start of timeline or brief pen lift between strokes
           val tip = if (completed.isNotEmpty()) {
             ps.stroke.points.firstOrNull()?.offset ?: completed.last().points.lastOrNull()?.offset
@@ -219,7 +246,11 @@ object ExportCameraEngine {
   fun prepareTimeline(
     rawStrokes: List<PencilStroke>,
     paperWidth: Float,
-    paperHeight: Float
+    paperHeight: Float,
+    enableDeskProps: Boolean = false,
+    defaultPenStyle: PenStyle = PenStyle.DIGITAL_STYLUS,
+    autoMatchBrushTool: Boolean = true,
+    durationPreset: TargetDurationPreset = TargetDurationPreset.REEL_30S
   ): PreparedTimeline {
     if (rawStrokes.isEmpty()) {
       return PreparedTimeline(emptyList(), 0f, paperWidth / 2f, paperHeight / 2f, paperWidth, paperHeight)
@@ -302,13 +333,75 @@ object ExportCameraEngine {
     val centerX = if (hasBounds) (minX + maxX) / 2f else paperWidth / 2f
     val centerY = if (hasBounds) (minY + maxY) / 2f else paperHeight / 2f
 
+    if (!enableDeskProps || prepared.isEmpty()) {
+      return PreparedTimeline(
+        strokes = prepared,
+        totalWeight = runningWeight.coerceAtLeast(1f),
+        contentCenterX = centerX.coerceIn(0f, paperWidth),
+        contentCenterY = centerY.coerceIn(0f, paperHeight),
+        paperWidth = paperWidth,
+        paperHeight = paperHeight
+      )
+    }
+
+    val inventory = DeskPropsEngine.buildInventory(
+      strokes = prepared.map { it.stroke },
+      paperWidth = paperWidth,
+      paperHeight = paperHeight,
+      defaultPenStyle = defaultPenStyle,
+      autoMatchBrushTool = autoMatchBrushTool
+    )
+    val plannedSwaps = DeskPropsEngine.planTransitions(
+      preparedStrokes = prepared,
+      inventory = inventory,
+      drawWeightSum = runningWeight,
+      defaultPenStyle = defaultPenStyle,
+      autoMatchBrushTool = autoMatchBrushTool,
+      durationPreset = durationPreset
+    )
+    if (plannedSwaps.isEmpty()) {
+      return PreparedTimeline(
+        strokes = prepared,
+        totalWeight = runningWeight.coerceAtLeast(1f),
+        contentCenterX = centerX.coerceIn(0f, paperWidth),
+        contentCenterY = centerY.coerceIn(0f, paperHeight),
+        paperWidth = paperWidth,
+        paperHeight = paperHeight,
+        deskPropInventory = inventory,
+        transitions = emptyList()
+      )
+    }
+
+    // Re-index stroke & transition weights interleaved strictly in drawing order
+    val swapsByStroke = plannedSwaps.associateBy { it.afterStrokeIndex }
+    val shiftedStrokes = ArrayList<PreparedStroke>(prepared.size)
+    val shiftedTransitions = ArrayList<DeskPropTransition>(plannedSwaps.size)
+    var cursorW = 0f
+    for (i in prepared.indices) {
+      val ps = prepared[i]
+      val sStart = cursorW
+      val sEnd = sStart + ps.weight
+      shiftedStrokes.add(ps.copy(startWeight = sStart, endWeight = sEnd))
+      cursorW = sEnd
+
+      val swap = swapsByStroke[i]
+      if (swap != null) {
+        val tStart = cursorW
+        val tEnd = tStart + swap.weight
+        shiftedTransitions.add(swap.copy(startWeight = tStart, endWeight = tEnd))
+        cursorW = tEnd
+      }
+    }
+
     return PreparedTimeline(
-      strokes = prepared,
-      totalWeight = runningWeight.coerceAtLeast(1f),
+      strokes = shiftedStrokes,
+      totalWeight = cursorW.coerceAtLeast(1f),
       contentCenterX = centerX.coerceIn(0f, paperWidth),
       contentCenterY = centerY.coerceIn(0f, paperHeight),
       paperWidth = paperWidth,
-      paperHeight = paperHeight
+      paperHeight = paperHeight,
+      deskPropInventory = inventory,
+      transitions = shiftedTransitions
     )
   }
 

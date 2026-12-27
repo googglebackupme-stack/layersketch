@@ -32,11 +32,17 @@ data class SavedStudioSettings(
   val audioConfig: StudioAudioConfig = StudioAudioConfig(),
   val isPenAnimationEnabled: Boolean = true,
   val selectedPenStyle: PenStyle = PenStyle.DIGITAL_STYLUS,
+  val autoMatchBrushTool: Boolean = true,
   val penScale: Float = 1.0f,
   val penAngle: Float = 318f,
   val selectedDeskStyle: StudioDeskStyle = StudioDeskStyle.WARM_WOOD,
   val isStudioLightingEnabled: Boolean = true,
   val isWetInkSheenEnabled: Boolean = true,
+  val enableDynamicHandShadow: Boolean = true,
+  val enablePaperParallax: Boolean = true,
+  val enableAnimatedDeskProps: Boolean = true,
+  val videoResolution: com.example.model.VideoResolution = com.example.model.VideoResolution.FULL_HD_1080P,
+  val videoColorGrade: com.example.model.VideoColorGrade = com.example.model.VideoColorGrade.ORIGINAL,
   val watermarkConfig: WatermarkConfig = WatermarkConfig()
 )
 
@@ -111,11 +117,17 @@ object StudioPreferences {
       ),
       isPenAnimationEnabled = p.getBoolean("pen_anim_enabled", true),
       selectedPenStyle = enumOrDefault(p.getString("pen_style", null), PenStyle.DIGITAL_STYLUS),
+      autoMatchBrushTool = p.getBoolean("auto_match_brush", true),
       penScale = p.getFloat("pen_scale", 1.0f),
       penAngle = p.getFloat("pen_angle", 318f),
       selectedDeskStyle = enumOrDefault(p.getString("desk_style", null), StudioDeskStyle.WARM_WOOD),
       isStudioLightingEnabled = p.getBoolean("studio_lighting", true),
       isWetInkSheenEnabled = p.getBoolean("wet_ink_sheen", true),
+      enableDynamicHandShadow = p.getBoolean("dynamic_hand_shadow", true),
+      enablePaperParallax = p.getBoolean("paper_parallax", true),
+      enableAnimatedDeskProps = p.getBoolean("animated_desk_props", true),
+      videoResolution = enumOrDefault(p.getString("video_resolution", null), com.example.model.VideoResolution.FULL_HD_1080P),
+      videoColorGrade = enumOrDefault(p.getString("video_color_grade", null), com.example.model.VideoColorGrade.ORIGINAL),
       watermarkConfig = WatermarkConfig(
         enabled = p.getBoolean("wm_enabled", defaultWm.enabled),
         text = p.getString("wm_text", defaultWm.text) ?: defaultWm.text,
@@ -152,11 +164,17 @@ object StudioPreferences {
       putBoolean("audio_music_fade", s.audioConfig.enableMusicFadeOut)
       putBoolean("pen_anim_enabled", s.isPenAnimationEnabled)
       putString("pen_style", s.selectedPenStyle.name)
+      putBoolean("auto_match_brush", s.autoMatchBrushTool)
       putFloat("pen_scale", s.penScale)
       putFloat("pen_angle", s.penAngle)
       putString("desk_style", s.selectedDeskStyle.name)
       putBoolean("studio_lighting", s.isStudioLightingEnabled)
       putBoolean("wet_ink_sheen", s.isWetInkSheenEnabled)
+      putBoolean("dynamic_hand_shadow", s.enableDynamicHandShadow)
+      putBoolean("paper_parallax", s.enablePaperParallax)
+      putBoolean("animated_desk_props", s.enableAnimatedDeskProps)
+      putString("video_resolution", s.videoResolution.name)
+      putString("video_color_grade", s.videoColorGrade.name)
       putBoolean("wm_enabled", s.watermarkConfig.enabled)
       putString("wm_text", s.watermarkConfig.text)
       putString("wm_position", s.watermarkConfig.position.name)

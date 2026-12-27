@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
 import android.graphics.Matrix
@@ -143,6 +144,17 @@ object RealisticPencilEngine {
             val shaped = ((h - 0.20f) / 0.80f).coerceIn(0f, 1f)
             (0.10f + shaped * 0.90f + fillBias * (1f - shaped) * 0.66f).coerceIn(0.05f, 1.0f)
           }
+          PaperTextureType.TONED_TAN, PaperTextureType.TONED_GRAY -> {
+            val shaped = ((h - 0.16f) / 0.84f).coerceIn(0f, 1f)
+            (0.18f + shaped * 0.82f + fillBias * (1f - shaped) * 0.68f).coerceIn(0.08f, 1.0f)
+          }
+          PaperTextureType.DECKLE_COTTON -> {
+            val shaped = ((h - 0.24f) / 0.76f).coerceIn(0f, 1f)
+            (0.10f + shaped * 0.90f + fillBias * (1f - shaped) * 0.68f).coerceIn(0.05f, 1.0f)
+          }
+          PaperTextureType.DOT_GRID, PaperTextureType.ISOMETRIC_GRID -> {
+            (0.72f + h * 0.28f + fillBias * 0.18f).coerceIn(0.60f, 1.0f)
+          }
         }
         val alphaByte = (aFloat * 255f).toInt().coerceIn(0, 255)
         pixels[y * size + x] = (alphaByte shl 24) or 0x00FFFFFF
@@ -188,6 +200,16 @@ object RealisticPencilEngine {
         val weave = max(warp, weft) * 0.68f + min(warp, weft) * 0.32f
         (weave * 0.60f + base * 0.40f).coerceIn(0f, 1f)
       }
+      PaperTextureType.TONED_TAN, PaperTextureType.TONED_GRAY -> {
+        val tooth = periodicValueNoise(x, y, period, cellSize = 5, seed = 719)
+        (base * 0.58f + tooth * 0.42f).coerceIn(0f, 1f)
+      }
+      PaperTextureType.DECKLE_COTTON -> {
+        val rag = periodicValueNoise(x, y, period, cellSize = 7, seed = 823)
+        val dimple = periodicValueNoise((x + 3) % period, (y + 5) % period, period, cellSize = 4, seed = 911)
+        (rag * 0.46f + dimple * 0.34f + base * 0.20f).coerceIn(0f, 1f)
+      }
+      PaperTextureType.DOT_GRID, PaperTextureType.ISOMETRIC_GRID -> 0.58f + base * 0.42f
     }
   }
 
@@ -258,7 +280,22 @@ object RealisticPencilEngine {
     val effectiveAlpha = (stroke.opacity * layerAlpha).coerceIn(0f, 1f)
     if (effectiveAlpha <= 0.004f) return
 
-    val grade = PencilPalette.getGrade(stroke.pencilGrade)
+    val rawGrade = PencilPalette.getGrade(stroke.pencilGrade)
+    val grade = if (
+      stroke.taperStartOverride != null ||
+      stroke.taperEndOverride != null ||
+      stroke.toothOverride != null ||
+      stroke.buildupOverride != null
+    ) {
+      rawGrade.copy(
+        taperStart = (stroke.taperStartOverride ?: rawGrade.taperStart).coerceIn(0f, 0.44f),
+        taperEnd = (stroke.taperEndOverride ?: rawGrade.taperEnd).coerceIn(0f, 0.44f),
+        toothSensitivity = (stroke.toothOverride ?: rawGrade.toothSensitivity).coerceIn(0f, 1f),
+        buildupRate = (stroke.buildupOverride ?: rawGrade.buildupRate).coerceIn(0.15f, 1f)
+      )
+    } else {
+      rawGrade
+    }
     val rawArgb = if (stroke.isEraser) eraserColor else stroke.color.toArgb()
     val opaqueRgb = rawArgb or 0xFF000000.toInt()
     val baseWidth = (stroke.width * scale).coerceAtLeast(0.7f)
@@ -327,9 +364,7 @@ object RealisticPencilEngine {
         drawSmoothPathObj(canvas, path, baseWidth.coerceAtLeast(3.5f * scale), effectiveAlpha * 0.28f, opaqueRgb, Paint.Cap.ROUND, Paint.Join.ROUND, xfermode)
       }
       DrawingToolType.BLENDER -> {
-        val path = buildSmoothPath(pts, scale)
-        drawToothedPathPass(canvas, path, (baseWidth * 1.8f).coerceAtLeast(4f * scale), effectiveAlpha * 0.24f, opaqueRgb, paperTexture, 0.32f, true, xfermode)
-        drawToothedPathPass(canvas, path, (baseWidth * 1.1f).coerceAtLeast(2f * scale), effectiveAlpha * 0.38f, opaqueRgb, paperTexture, 0.40f, false, xfermode)
+        drawSmudgeBlender(canvas, pts, scale, baseWidth, effectiveAlpha, opaqueRgb, grade, paperTexture, xfermode)
       }
       DrawingToolType.MARKER -> {
         drawSmoothUniformPath(canvas, pts, scale, baseWidth.coerceAtLeast(3.8f * scale), effectiveAlpha * 0.64f, opaqueRgb, Paint.Cap.SQUARE, Paint.Join.BEVEL, xfermode)
@@ -341,10 +376,207 @@ object RealisticPencilEngine {
         drawSmoothPathObj(canvas, path, (baseWidth * 1.15f).coerceAtLeast(3.5f * scale), effectiveAlpha * 0.85f, opaqueRgb, Paint.Cap.ROUND, Paint.Join.ROUND, xfermode)
         drawSmoothPathObj(canvas, path, (baseWidth * 0.45f).coerceAtLeast(1.2f * scale), effectiveAlpha * 0.95f, AndroidColor.WHITE, Paint.Cap.ROUND, Paint.Join.ROUND, xfermode)
       }
+      DrawingToolType.FLAT_BRISTLE -> {
+        drawFlatBristleBrush(canvas, pts, scale, baseWidth, effectiveAlpha, opaqueRgb, paperTexture, xfermode)
+      }
+      DrawingToolType.DRY_FAN_BRUSH -> {
+        drawDryFanBrush(canvas, pts, scale, baseWidth, effectiveAlpha, opaqueRgb, paperTexture, xfermode)
+      }
+      DrawingToolType.PALETTE_KNIFE -> {
+        drawPaletteKnifeStroke(canvas, pts, scale, baseWidth, effectiveAlpha, opaqueRgb, paperTexture, xfermode)
+      }
+      DrawingToolType.OIL_PASTEL -> {
+        drawTexturedDryMediaStick(canvas, pts, scale, baseWidth * 1.08f, effectiveAlpha, opaqueRgb, grade, paperTexture, xfermode)
+        val path = buildSmoothPath(pts, scale)
+        drawToothedPathPass(canvas, path, (baseWidth * 0.88f).coerceAtLeast(2.5f * scale), effectiveAlpha * 0.56f, opaqueRgb, paperTexture, 0.28f, true, xfermode)
+      }
+      DrawingToolType.SOFT_CHALK -> {
+        val path = buildSmoothPath(pts, scale)
+        drawToothedPathPass(canvas, path, (baseWidth * 1.65f).coerceAtLeast(6f * scale), effectiveAlpha * 0.24f, opaqueRgb, paperTexture, 0.14f, true, xfermode)
+        drawTexturedDryMediaStick(canvas, pts, scale, baseWidth, effectiveAlpha * 0.78f, opaqueRgb, grade, paperTexture, xfermode)
+      }
+      DrawingToolType.METALLIC_GOLD_PEN -> {
+        drawMetallicGoldInk(canvas, pts, scale, baseWidth, effectiveAlpha, opaqueRgb, grade, xfermode)
+      }
       DrawingToolType.ERASER -> {
         drawEraserStroke(canvas, pts, scale, baseWidth, effectiveAlpha, xfermode, eraseAsClear, eraserColor)
       }
     }
+  }
+
+  private fun drawFlatBristleBrush(
+    canvas: Canvas,
+    rawPts: List<StrokePoint>,
+    scale: Float,
+    baseWidth: Float,
+    alpha: Float,
+    opaqueRgb: Int,
+    paperTexture: PaperTextureType,
+    xfermode: PorterDuffXfermode?
+  ) {
+    val samples = buildSmoothedSamples(rawPts, scale, maxSpacingPx = (baseWidth * 0.45f).coerceIn(2.0f * scale, 10f * scale))
+    if (samples.size < 2) return
+    val baseR = AndroidColor.red(opaqueRgb)
+    val baseG = AndroidColor.green(opaqueRgb)
+    val baseB = AndroidColor.blue(opaqueRgb)
+    val strandCount = 11
+    val strandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.STROKE
+      strokeCap = Paint.Cap.SQUARE
+      strokeJoin = Paint.Join.ROUND
+      this.xfermode = xfermode
+    }
+    // Under-coat rich body pass with paper tooth
+    drawToothedPathPass(canvas, buildSmoothPath(rawPts, scale), baseWidth * 0.96f, alpha * 0.36f, opaqueRgb, paperTexture, 0.42f, true, xfermode)
+    for (sIdx in 0 until strandCount) {
+      val frac = (sIdx.toFloat() / (strandCount - 1)) * 2f - 1f
+      val offsetDist = frac * (baseWidth * 0.46f)
+      val path = Path()
+      for (i in samples.indices) {
+        val sp = samples[i]
+        val wMul = 0.72f + sp.pressure * 0.42f
+        val px = sp.x + sp.nx * offsetDist * wMul
+        val py = sp.y + sp.ny * offsetDist * wMul
+        if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+      }
+      val ridgeShift = ((sIdx % 3) - 1) * 18
+      val r = (baseR + ridgeShift).coerceIn(0, 255)
+      val g = (baseG + ridgeShift).coerceIn(0, 255)
+      val b = (baseB + ridgeShift).coerceIn(0, 255)
+      strandPaint.color = AndroidColor.argb(((alpha * (0.62f + (sIdx % 2) * 0.24f)) * 255f).toInt().coerceIn(0, 255), r, g, b)
+      strandPaint.strokeWidth = (baseWidth / strandCount * 1.45f).coerceAtLeast(1.1f * scale)
+      canvas.drawPath(path, strandPaint)
+    }
+  }
+
+  private fun drawDryFanBrush(
+    canvas: Canvas,
+    rawPts: List<StrokePoint>,
+    scale: Float,
+    baseWidth: Float,
+    alpha: Float,
+    opaqueRgb: Int,
+    paperTexture: PaperTextureType,
+    xfermode: PorterDuffXfermode?
+  ) {
+    val samples = buildSmoothedSamples(rawPts, scale, maxSpacingPx = (baseWidth * 0.40f).coerceIn(1.8f * scale, 8f * scale))
+    if (samples.size < 2) return
+    val bristleCount = 14
+    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.STROKE
+      strokeCap = Paint.Cap.ROUND
+      this.xfermode = xfermode
+    }
+    for (bIdx in 0 until bristleCount) {
+      val frac = (bIdx.toFloat() / (bristleCount - 1)) * 2f - 1f
+      val seed = bIdx * 17 + 3
+      val bristleW = (baseWidth * (0.045f + (bIdx % 3) * 0.018f)).coerceAtLeast(0.8f * scale)
+      p.strokeWidth = bristleW
+      for (i in 1 until samples.size) {
+        val prev = samples[i - 1]
+        val cur = samples[i]
+        val hash = ((i * 73856093) xor (seed * 19349663)) and 0xFF
+        val skipThreshold = (118 + (i * 40 / samples.size.coerceAtLeast(1))).coerceAtMost(195)
+        if (hash > skipThreshold) continue
+        val spread = baseWidth * (0.50f + cur.pressure * 0.25f)
+        val x0 = prev.x + prev.nx * frac * spread
+        val y0 = prev.y + prev.ny * frac * spread
+        val x1 = cur.x + cur.nx * frac * spread
+        val y1 = cur.y + cur.ny * frac * spread
+        val aInt = (alpha * (0.35f + (hash / 255f) * 0.55f) * 255f).toInt().coerceIn(0, 255)
+        p.color = AndroidColor.argb(aInt, AndroidColor.red(opaqueRgb), AndroidColor.green(opaqueRgb), AndroidColor.blue(opaqueRgb))
+        canvas.drawLine(x0, y0, x1, y1, p)
+      }
+    }
+  }
+
+  private fun drawPaletteKnifeStroke(
+    canvas: Canvas,
+    rawPts: List<StrokePoint>,
+    scale: Float,
+    baseWidth: Float,
+    alpha: Float,
+    opaqueRgb: Int,
+    paperTexture: PaperTextureType,
+    xfermode: PorterDuffXfermode?
+  ) {
+    val samples = buildSmoothedSamples(rawPts, scale, maxSpacingPx = (baseWidth * 0.35f).coerceIn(1.8f * scale, 9f * scale))
+    if (samples.size < 2) return
+    val baseR = AndroidColor.red(opaqueRgb)
+    val baseG = AndroidColor.green(opaqueRgb)
+    val baseB = AndroidColor.blue(opaqueRgb)
+    val bodyPath = buildSmoothPath(rawPts, scale)
+    // Heavy beveled impasto under-shadow
+    val shPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.STROKE
+      strokeCap = Paint.Cap.SQUARE
+      strokeJoin = Paint.Join.BEVEL
+      strokeWidth = baseWidth * 1.06f
+      color = AndroidColor.argb((alpha * 68f).toInt().coerceIn(0, 90), (baseR * 0.45f).toInt(), (baseG * 0.45f).toInt(), (baseB * 0.45f).toInt())
+      this.xfermode = xfermode
+    }
+    canvas.save()
+    canvas.translate(1.4f * scale, 1.8f * scale)
+    canvas.drawPath(bodyPath, shPaint)
+    canvas.restore()
+    // Thick scraped blade deposit
+    drawToothedPathPass(canvas, bodyPath, baseWidth, alpha * 0.94f, opaqueRgb, paperTexture, 0.56f, true, xfermode)
+    // Sharp metallic blade edge highlight ridge
+    val ridgePath = Path()
+    for (i in samples.indices) {
+      val sp = samples[i]
+      val rx = sp.x - sp.nx * baseWidth * 0.38f
+      val ry = sp.y - sp.ny * baseWidth * 0.38f
+      if (i == 0) ridgePath.moveTo(rx, ry) else ridgePath.lineTo(rx, ry)
+    }
+    canvas.drawPath(
+      ridgePath,
+      Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.SQUARE
+        strokeWidth = (baseWidth * 0.14f).coerceAtLeast(1.0f * scale)
+        color = AndroidColor.argb((alpha * 118f).toInt().coerceIn(0, 145), (baseR + 48).coerceAtMost(255), (baseG + 48).coerceAtMost(255), (baseB + 48).coerceAtMost(255))
+        this.xfermode = xfermode
+      }
+    )
+  }
+
+  private fun drawMetallicGoldInk(
+    canvas: Canvas,
+    rawPts: List<StrokePoint>,
+    scale: Float,
+    baseWidth: Float,
+    alpha: Float,
+    opaqueRgb: Int,
+    grade: PencilGrade,
+    xfermode: PorterDuffXfermode?
+  ) {
+    // Rich warm metallic bronze shadow base
+    val bronze = AndroidColor.rgb(148, 108, 22)
+    drawTaperedInkRibbon(canvas, rawPts, scale, baseWidth * 1.18f, alpha * 0.72f, bronze, grade, xfermode, haloAlpha = 0.22f)
+    // Core liquid gold body
+    val goldCore = AndroidColor.rgb(218, 176, 52)
+    drawTaperedInkRibbon(canvas, rawPts, scale, baseWidth * 0.94f, alpha, goldCore, grade, xfermode, haloAlpha = 0.10f)
+    // Shimmering champagne specular highlight along upper-left edge
+    val pts = rawPts
+    val path = Path()
+    val ox = -baseWidth * 0.12f
+    val oy = -baseWidth * 0.14f
+    path.moveTo(pts[0].offset.x * scale + ox, pts[0].offset.y * scale + oy)
+    for (i in 1 until pts.size) {
+      path.lineTo(pts[i].offset.x * scale + ox, pts[i].offset.y * scale + oy)
+    }
+    canvas.drawPath(
+      path,
+      Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        strokeWidth = (baseWidth * 0.28f).coerceAtLeast(0.8f * scale)
+        color = AndroidColor.argb((alpha * 210f).toInt().coerceIn(0, 220), 255, 245, 198)
+        this.xfermode = xfermode
+      }
+    )
   }
 
   // =========================================================================
@@ -649,6 +881,81 @@ object RealisticPencilEngine {
   }
 
   // =========================================================================
+  // 4b. VELVETY GRAPHITE BLENDING STUMP / SMUDGE
+  // =========================================================================
+  private fun drawSmudgeBlender(
+    canvas: Canvas,
+    rawPts: List<StrokePoint>,
+    scale: Float,
+    baseWidth: Float,
+    effectiveAlpha: Float,
+    opaqueRgb: Int,
+    grade: PencilGrade,
+    paperTexture: PaperTextureType,
+    xfermode: PorterDuffXfermode?
+  ) {
+    val spacing = (baseWidth * 0.30f).coerceIn(2.0f * scale, 7.5f * scale)
+    val samples = buildSmoothedSamples(rawPts, scale, maxSpacingPx = spacing)
+    if (samples.size < 2) return
+
+    val totalLen = samples.last().dist.coerceAtLeast(1f)
+    val startTaperPx = min(totalLen * grade.taperStart.coerceIn(0.08f, 0.35f), max(baseWidth * 4.5f, 28f * scale))
+    val endTaperPx = min(totalLen * grade.taperEnd.coerceIn(0.10f, 0.38f), max(baseWidth * 5.5f, 36f * scale))
+    val toothShaders = getToothShaders(paperTexture)
+    val toothScale = paperToothScale(scale, paperTexture) * 1.12f
+    val blurRadius = (baseWidth * 0.42f).coerceIn(1.5f * scale, 18f * scale)
+
+    // Pass 1: Soft directional feathered smudge haze (creates velvety paper-stump glow)
+    val hazeRibbon = buildVariableWidthRibbon(
+      samples = samples,
+      totalLen = totalLen,
+      startTaperPx = startTaperPx,
+      endTaperPx = endTaperPx,
+      baseWidth = (baseWidth * 2.15f).coerceAtLeast(5.0f * scale),
+      minWidthScale = 0.25f,
+      maxWidthScale = 1.25f
+    )
+    val hazePaint = makeToothedPaint(
+      opaqueRgb = opaqueRgb,
+      alpha = (effectiveAlpha * 0.16f * grade.buildupRate).coerceIn(0.02f, 0.34f),
+      shader = toothShaders.openShader,
+      toothScale = toothScale,
+      xfermode = xfermode
+    ).apply {
+      maskFilter = BlurMaskFilter(blurRadius, BlurMaskFilter.Blur.NORMAL)
+    }
+    canvas.drawPath(hazeRibbon, hazePaint)
+
+    // Pass 2: Overlapping elliptical stump dabs pulling graphite gently across the tooth
+    val dabPaint = makeToothedPaint(
+      opaqueRgb = opaqueRgb,
+      alpha = 1f,
+      shader = toothShaders.richShader,
+      toothScale = toothScale * 0.94f,
+      xfermode = xfermode
+    ).apply {
+      maskFilter = BlurMaskFilter((blurRadius * 0.55f).coerceAtLeast(1.0f), BlurMaskFilter.Blur.NORMAL)
+    }
+    val dabRect = RectF()
+    for (i in samples.indices) {
+      val sp = samples[i]
+      val env = taperEnvelope(sp.dist, totalLen, startTaperPx, endTaperPx)
+      val p = (0.20f + 0.80f * sp.pressure) * (0.25f + 0.75f * env)
+      val w = (baseWidth * (0.75f + p * 0.65f)).coerceAtLeast(2.2f * scale)
+      val major = w * 1.45f
+      val minor = w * 0.78f
+      val angleDeg = Math.toDegrees(kotlin.math.atan2(sp.nx.toDouble(), (-sp.ny).toDouble())).toFloat()
+      dabPaint.alpha = ((effectiveAlpha * 0.11f * (0.45f + p * 0.75f) * grade.buildupRate).coerceIn(0.01f, 0.26f) * 255f).toInt()
+      canvas.save()
+      canvas.translate(sp.x, sp.y)
+      canvas.rotate(angleDeg)
+      dabRect.set(-major / 2f, -minor / 2f, major / 2f, minor / 2f)
+      canvas.drawOval(dabRect, dabPaint)
+      canvas.restore()
+    }
+  }
+
+  // =========================================================================
   // 5. SINGLE-TAP DOT
   // =========================================================================
   private fun drawSingleTapDot(
@@ -865,6 +1172,9 @@ object RealisticPencilEngine {
       PaperTextureType.ROUGH_CHARCOAL -> 1.05f
       PaperTextureType.VINTAGE_KRAFT -> 0.95f
       PaperTextureType.CANVAS_GRAIN -> 1.00f
+      PaperTextureType.TONED_TAN, PaperTextureType.TONED_GRAY -> 0.94f
+      PaperTextureType.DECKLE_COTTON -> 1.02f
+      PaperTextureType.DOT_GRID, PaperTextureType.ISOMETRIC_GRID -> 0.86f
     }
     return (canvasScale * base).coerceIn(0.25f, 2.5f)
   }

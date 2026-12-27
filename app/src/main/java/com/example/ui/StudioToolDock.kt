@@ -1,42 +1,105 @@
 package com.example.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BlurOn
+import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Colorize
 import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PanTool
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.PencilGrade
 import com.example.model.PencilPalette
 
+private enum class DockSheetMode {
+  NONE,
+  BRUSH,
+  ERASER,
+  COLOR,
+  SIZE_OPACITY
+}
+
+private val StudioSurface = Color(0xFFFFFFFF)
+private val StudioAlabaster = Color(0xFFF8FAFC)
+private val StudioHairline = Color(0xFFCBD5E1)
+private val StudioCerulean = Color(0xFF0284C7)
+private val StudioCeruleanSoft = Color(0xFFE0F2FE)
+private val StudioViolet = Color(0xFF7C3AED)
+private val StudioVioletSoft = Color(0xFFF5F3FF)
+private val StudioOrange = Color(0xFFEA580C)
+private val StudioOrangeSoft = Color(0xFFFFF7ED)
+private val StudioCrimson = Color(0xFFDC2626)
+private val StudioCrimsonSoft = Color(0xFFFEF2F2)
+private val StudioInk = Color(0xFF0F172A)
+private val StudioSlate = Color(0xFF475569)
+
+/**
+ * Light Modern fixed bottom studio dock:
+ * - Zero horizontal scrolling!
+ * - Slim fixed Quick Context Ribbon (Tracing, Grid, Symmetry, Undo, Pan, Size/Opacity).
+ * - Fixed 6-slot primary bar (Brush, Eraser, Blender, Color, Layers, Record).
+ * - Contextual animated slide-up pop-up sheets for pencil grades, eraser sizes, swatches & sliders.
+ */
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun StudioToolDock(
   modifier: Modifier = Modifier,
@@ -75,321 +138,484 @@ fun StudioToolDock(
   onToggleEyedropper: (Boolean) -> Unit = {},
   recentColors: List<Color> = emptyList()
 ) {
-  val pencilScrollState = rememberScrollState()
+  var activeSheet by remember { mutableStateOf(DockSheetMode.NONE) }
+  var brushGroupTab by remember { mutableIntStateOf(0) } // 0=Pencils, 1=Pens/Ink, 2=Specialty/Shade
 
-  // Scroll to active pencil on start
-  LaunchedEffect(activePencil.code) {
-    val index = PencilPalette.ALL_QUICK_PENCILS.indexOfFirst { it.code == activePencil.code }
-    if (index >= 0) {
-      pencilScrollState.animateScrollTo(index * 60)
-    }
+  val defaultSwatches = remember {
+    listOf(
+      Color(0xFF1F242D),
+      Color(0xFF0C0F15),
+      Color(0xFF475569),
+      Color(0xFF94A3B8),
+      Color(0xFFDC2626),
+      Color(0xFFEA580C),
+      Color(0xFFF59E0B),
+      Color(0xFF16A34A),
+      Color(0xFF0284C7),
+      Color(0xFF7C3AED),
+      Color(0xFF92400E),
+      Color(0xFFB45309)
+    )
   }
 
-  val swatches = listOf(
-    Color(0xFF222833), // 2B Graphite
-    Color(0xFF0C0F15), // Deep Black
-    Color(0xFF64748B), // Slate Grey
-    Color(0xFFDC2626), // Crimson Red
-    Color(0xFFF59E0B), // Warm Yellow
-    Color(0xFF16A34A), // Forest Green
-    Color(0xFF0284C7), // Sky Blue
-    Color(0xFF7C3AED)  // Violet
-  )
+  val isBrushSelected = !isEraser && !isPanMode && activePencil.code != "BLENDER"
+  val isBlenderSelected = !isEraser && !isPanMode && activePencil.code == "BLENDER"
 
-  Column(
-    modifier = modifier
-      .fillMaxWidth()
-      .background(Color.White)
-      .border(0.5.dp, Color(0xFFCBD5E1))
-      .padding(horizontal = 6.dp, vertical = 5.dp)
+  Surface(
+    modifier = modifier.fillMaxWidth(),
+    color = StudioSurface,
+    tonalElevation = 2.dp,
+    shadowElevation = 8.dp
   ) {
-    // ROW 1: Main Tool Selector Tabs (লেয়ার, পেন্সিল, টেক পেন, ব্রাশ পেন, চারকোল, ব্লেন্ডার, মার্কার, মুছনি, নাড়ানো, কালার, রেকর্ড)
-    val toolTabScroll = rememberScrollState()
-    Row(
+    Column(
       modifier = Modifier
         .fillMaxWidth()
-        .horizontalScroll(toolTabScroll),
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
-      verticalAlignment = Alignment.CenterVertically
+        .windowInsetsPadding(WindowInsets.navigationBars)
     ) {
-      // 0. Dedicated Layer Tool Button (লেয়ার অপশন - মোবাইলে সবসময় এক ক্লিকেই লেয়ার বের করার জন্য)
-      ToolTabButton(
-        title = "লেয়ার ($layersCount)",
-        icon = "📑",
-        isSelected = isLayerPanelOpen,
-        activeColor = Color(0xFF007ACC),
-        onClick = onToggleLayers
-      )
+      // 1. Contextual Animated Slide-Up Sheet
+      AnimatedVisibility(
+        visible = activeSheet != DockSheetMode.NONE,
+        enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+        exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut()
+      ) {
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .background(StudioAlabaster)
+            .border(0.5.dp, StudioHairline)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          when (activeSheet) {
+            DockSheetMode.BRUSH -> {
+              SheetHeader(
+                title = "ব্রাশ ও পেন্সিল (${activePencil.code})",
+                subtitle = activePencil.name,
+                onClose = { activeSheet = DockSheetMode.NONE }
+              )
+              // Category Tabs: Pencils / Pens & Ink / Shading & Art
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
+                listOf("পেন্সিল", "কলম ও ইঙ্ক", "শেডিং ও আর্ট").forEachIndexed { idx, label ->
+                  val sel = brushGroupTab == idx
+                  Box(
+                    modifier = Modifier
+                      .weight(1f)
+                      .minimumInteractiveComponentSize()
+                      .clip(RoundedCornerShape(10.dp))
+                      .background(if (sel) StudioCerulean else Color(0xFFE2E8F0))
+                      .clickable { brushGroupTab = idx }
+                      .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                  ) {
+                    Text(
+                      text = label,
+                      fontSize = 11.sp,
+                      fontWeight = FontWeight.Bold,
+                      color = if (sel) Color.White else StudioInk,
+                      maxLines = 1
+                    )
+                  }
+                }
+              }
 
-      // 1. Pencil Tool (পেন্সিল)
-      ToolTabButton(
-        title = "পেন্সিল (${activePencil.code})",
-        icon = "✏️",
-        isSelected = !isEraser && !isPanMode && PencilPalette.isPencilTool(activePencil.toolType),
-        onClick = {
-          onTogglePanMode(false)
-          onToggleEraser(false)
-          if (!PencilPalette.isPencilTool(activePencil.toolType)) {
-            onSelectPencil(PencilPalette.getGrade("2B"))
+              val shownGrades = remember(brushGroupTab) {
+                when (brushGroupTab) {
+                  0 -> PencilPalette.ALL_QUICK_PENCILS.filter {
+                    PencilPalette.isPencilTool(it.toolType) && it.code != "CHARCOAL_STICK" && it.code != "CONTE" && it.code != "SANGUINE"
+                  }.ifEmpty { PencilPalette.ALL_QUICK_PENCILS.take(12) }
+                  1 -> listOf(
+                    PencilPalette.TECH_PEN,
+                    PencilPalette.HAIR_PEN,
+                    PencilPalette.DIP_PEN,
+                    PencilPalette.BRUSH_PEN,
+                    PencilPalette.HIGHLIGHT_PEN,
+                    PencilPalette.MARKER,
+                    PencilPalette.NEON_GLOW
+                  )
+                  else -> listOf(
+                    PencilPalette.CHARCOAL,
+                    PencilPalette.CHARCOAL_STICK,
+                    PencilPalette.CONTE,
+                    PencilPalette.SANGUINE,
+                    PencilPalette.GRAPHITE_STICK,
+                    PencilPalette.FLAT_SHADING,
+                    PencilPalette.COLORED_PENCIL,
+                    PencilPalette.HATCHING,
+                    PencilPalette.BLENDER,
+                    PencilPalette.WATERCOLOR,
+                    PencilPalette.AIRBRUSH
+                  )
+                }
+              }
+
+              FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
+                shownGrades.forEach { grade ->
+                  val sel = !isEraser && activePencil.code == grade.code
+                  Box(
+                    modifier = Modifier
+                      .minimumInteractiveComponentSize()
+                      .clip(RoundedCornerShape(10.dp))
+                      .background(if (sel) StudioCerulean else Color.White)
+                      .border(
+                        width = if (sel) 1.5.dp else 1.dp,
+                        color = if (sel) StudioCerulean else StudioHairline,
+                        shape = RoundedCornerShape(10.dp)
+                      )
+                      .clickable {
+                        onTogglePanMode(false)
+                        onToggleEraser(false)
+                        onSelectPencil(grade)
+                      }
+                      .padding(horizontal = 10.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                  ) {
+                    Row(
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                      Box(
+                        modifier = Modifier
+                          .size(7.dp)
+                          .clip(CircleShape)
+                          .background(grade.graphiteColor)
+                          .border(0.5.dp, Color.White, CircleShape)
+                      )
+                      Text(
+                        text = grade.code,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (sel) Color.White else StudioInk
+                      )
+                    }
+                  }
+                }
+              }
+
+              CompactSizeOpacitySliders(
+                brushSize = brushSize,
+                onUpdateSize = onUpdateSize,
+                brushOpacity = brushOpacity,
+                onUpdateOpacity = onUpdateOpacity,
+                accentColor = StudioCerulean
+              )
+            }
+
+            DockSheetMode.ERASER -> {
+              SheetHeader(
+                title = "মুছনি (Eraser)",
+                subtitle = "ব্যাসার্ধ ও নরম ভাব নিয়ন্ত্রণ করুন",
+                onClose = { activeSheet = DockSheetMode.NONE }
+              )
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
+                listOf("সূক্ষ্ম 6" to 6f, "মাঝারি 14" to 14f, "বড় 26" to 26f, "ওয়াইড 44" to 44f).forEach { (label, sz) ->
+                  val sel = brushSize == sz
+                  Box(
+                    modifier = Modifier
+                      .weight(1f)
+                      .minimumInteractiveComponentSize()
+                      .clip(RoundedCornerShape(10.dp))
+                      .background(if (sel) StudioOrange else Color.White)
+                      .border(1.dp, if (sel) StudioOrange else StudioHairline, RoundedCornerShape(10.dp))
+                      .clickable {
+                        onTogglePanMode(false)
+                        onToggleEraser(true)
+                        onUpdateSize(sz)
+                      }
+                      .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                  ) {
+                    Text(
+                      label,
+                      fontSize = 10.sp,
+                      fontWeight = FontWeight.Bold,
+                      color = if (sel) Color.White else StudioInk
+                    )
+                  }
+                }
+              }
+              CompactSizeOpacitySliders(
+                brushSize = brushSize,
+                onUpdateSize = onUpdateSize,
+                brushOpacity = brushOpacity,
+                onUpdateOpacity = onUpdateOpacity,
+                accentColor = StudioOrange
+              )
+            }
+
+            DockSheetMode.COLOR -> {
+              SheetHeader(
+                title = "রঙ ও সোয়াচ",
+                subtitle = "সাম্প্রতিক রঙ বা পুরো কালার হুইল বেছে নিন",
+                onClose = { activeSheet = DockSheetMode.NONE }
+              )
+              val combined = (recentColors + defaultSwatches).distinct().take(12)
+              FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                combined.forEach { swatch ->
+                  val sel = !isEraser && brushColor == swatch
+                  Box(
+                    modifier = Modifier
+                      .minimumInteractiveComponentSize()
+                      .size(34.dp)
+                      .clip(CircleShape)
+                      .background(swatch)
+                      .border(
+                        width = if (sel) 2.5.dp else 1.dp,
+                        color = if (sel) StudioCerulean else StudioHairline,
+                        shape = CircleShape
+                      )
+                      .clickable {
+                        onTogglePanMode(false)
+                        onToggleEraser(false)
+                        onSelectColor(swatch)
+                      }
+                  )
+                }
+              }
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                SheetActionPill(
+                  label = "কালার হুইল ও Hex",
+                  icon = Icons.Default.Palette,
+                  bg = StudioCerulean,
+                  modifier = Modifier.weight(1f)
+                ) {
+                  activeSheet = DockSheetMode.NONE
+                  onOpenColorWheel()
+                }
+                SheetActionPill(
+                  label = if (isEyedropperMode) "পিকার চালু" else "রঙ পিকার",
+                  icon = Icons.Default.Colorize,
+                  bg = if (isEyedropperMode) StudioViolet else Color(0xFF334155),
+                  modifier = Modifier.weight(1f)
+                ) {
+                  activeSheet = DockSheetMode.NONE
+                  onToggleEyedropper(!isEyedropperMode)
+                }
+              }
+            }
+
+            DockSheetMode.SIZE_OPACITY -> {
+              SheetHeader(
+                title = "সাইজ, অপাসিটি ও স্মুথনেস",
+                subtitle = "স্ট্যাবিলাইজার: ${stabilizerStrength.levelPercent}% • পেপার: ${paperTexture.title.take(12)}",
+                onClose = { activeSheet = DockSheetMode.NONE }
+              )
+              CompactSizeOpacitySliders(
+                brushSize = brushSize,
+                onUpdateSize = onUpdateSize,
+                brushOpacity = brushOpacity,
+                onUpdateOpacity = onUpdateOpacity,
+                accentColor = StudioCerulean
+              )
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
+                QuickHelperChip(
+                  label = "স্মুথ ${stabilizerStrength.levelPercent}%",
+                  active = stabilizerStrength != com.example.model.StabilizerStrength.OFF,
+                  activeColor = Color(0xFF16A34A),
+                  modifier = Modifier.weight(1f),
+                  onClick = onOpenStabilizer
+                )
+                QuickHelperChip(
+                  label = "পেপার",
+                  active = false,
+                  activeColor = Color(0xFFD97706),
+                  modifier = Modifier.weight(1f),
+                  onClick = onOpenPaperTexture
+                )
+                QuickHelperChip(
+                  label = if (isPanMode) "মুভ অন" else "মুভ",
+                  active = isPanMode,
+                  activeColor = StudioSlate,
+                  modifier = Modifier.weight(1f),
+                  onClick = { onTogglePanMode(!isPanMode) }
+                )
+              }
+            }
+
+            DockSheetMode.NONE -> Unit
           }
         }
-      )
+      }
 
-      // 2. Technical Inking Pen (০.৩মিমি ফাইন পেন - চোখ, ঠোঁট ও আউটলাইনের জন্য)
-      ToolTabButton(
-        title = "টেক পেন (০.৩মিমি)",
-        icon = "🖋️",
-        isSelected = !isEraser && !isPanMode && activePencil.code == "TECH_PEN",
-        activeColor = Color(0xFF0284C7),
-        onClick = {
-          onTogglePanMode(false)
-          onToggleEraser(false)
-          onSelectPencil(PencilPalette.TECH_PEN)
-        }
-      )
+      HorizontalDivider(color = StudioHairline, thickness = 0.7.dp)
 
-      // 3. Hair Brush Pen (ব্রাশ কলম - চুলের বাঁক ও ফ্লোয়িং স্ট্রোক)
-      ToolTabButton(
-        title = "ব্রাশ কলম",
-        icon = "🖌️",
-        isSelected = !isEraser && !isPanMode && activePencil.code == "BRUSH_PEN",
-        activeColor = Color(0xFF16A34A),
-        onClick = {
-          onTogglePanMode(false)
-          onToggleEraser(false)
-          onSelectPencil(PencilPalette.BRUSH_PEN)
-        }
-      )
-
-      // 4. Charcoal Pencil (চারকোল পেন্সিল - গাঢ় চুলের শেডিং ও কালো ডার্কনেস)
-      ToolTabButton(
-        title = "চারকোল",
-        icon = "🖤",
-        isSelected = !isEraser && !isPanMode && activePencil.code == "CHARCOAL",
-        activeColor = Color(0xFF1E293B),
-        onClick = {
-          onTogglePanMode(false)
-          onToggleEraser(false)
-          onSelectPencil(PencilPalette.CHARCOAL)
-        }
-      )
-
-      // 5. Blending Stump (ব্লেন্ডিং স্টাম্প - স্মুথ স্কিন ও ফেস শ্যাডো)
-      ToolTabButton(
-        title = "ব্লেন্ডার",
-        icon = "🌫️",
-        isSelected = !isEraser && !isPanMode && activePencil.code == "BLENDER",
-        activeColor = Color(0xFF64748B),
-        onClick = {
-          onTogglePanMode(false)
-          onToggleEraser(false)
-          onSelectPencil(PencilPalette.BLENDER)
-        }
-      )
-
-      // 5b. Hair & Lash Pen (হেয়ার ও ল্যাশ পেন - ০.১৫মিমি)
-      ToolTabButton(
-        title = "হেয়ার পেন",
-        icon = "🪮",
-        isSelected = !isEraser && !isPanMode && activePencil.code == "HAIR_PEN",
-        activeColor = Color(0xFF0F172A),
-        onClick = {
-          onTogglePanMode(false)
-          onToggleEraser(false)
-          onSelectPencil(PencilPalette.HAIR_PEN)
-        }
-      )
-
-      // 5c. White Gel Highlight Pen (হোয়াইট জেল পেন - চোখ ও ঠোঁটের হাইলাইট)
-      ToolTabButton(
-        title = "হোয়াইট জেল",
-        icon = "🌟",
-        isSelected = !isEraser && !isPanMode && activePencil.code == "HIGHLIGHT_PEN",
-        activeColor = Color(0xFF0284C7),
-        onClick = {
-          onTogglePanMode(false)
-          onToggleEraser(false)
-          onSelectPencil(PencilPalette.HIGHLIGHT_PEN)
-        }
-      )
-
-      // 5d. Watercolor Wash Brush (ওয়াটারকালার ব্রাশ)
-      ToolTabButton(
-        title = "ওয়াটারকালার",
-        icon = "🎨",
-        isSelected = !isEraser && !isPanMode && activePencil.code == "WATERCOLOR",
-        activeColor = Color(0xFFE11D48),
-        onClick = {
-          onTogglePanMode(false)
-          onToggleEraser(false)
-          onSelectPencil(PencilPalette.WATERCOLOR)
-        }
-      )
-
-      // 5e. Soft Airbrush (সফট এয়ারব্রাশ - স্কিন শেডিং)
-      ToolTabButton(
-        title = "এয়ারব্রাশ",
-        icon = "💨",
-        isSelected = !isEraser && !isPanMode && activePencil.code == "AIRBRUSH",
-        activeColor = Color(0xFF8B5CF6),
-        onClick = {
-          onTogglePanMode(false)
-          onToggleEraser(false)
-          onSelectPencil(PencilPalette.AIRBRUSH)
-        }
-      )
-
-      // 5f. G-Pen / Dip Pen (জি-পেন / ডিপ কলম)
-      ToolTabButton(
-        title = "জি-পেন",
-        icon = "✒️",
-        isSelected = !isEraser && !isPanMode && activePencil.code == "DIP_PEN",
-        activeColor = Color(0xFF1E293B),
-        onClick = {
-          onTogglePanMode(false)
-          onToggleEraser(false)
-          onSelectPencil(PencilPalette.DIP_PEN)
-        }
-      )
-
-      // 5g. Hatching Pencil (হ্যাচিং শেডিং পেন্সিল)
-      ToolTabButton(
-        title = "হ্যাচিং",
-        icon = "📐",
-        isSelected = !isEraser && !isPanMode && activePencil.code == "HATCHING",
-        activeColor = Color(0xFF475569),
-        onClick = {
-          onTogglePanMode(false)
-          onToggleEraser(false)
-          onSelectPencil(PencilPalette.HATCHING)
-        }
-      )
-
-      // 5h. Neon Glow Pen (নিয়ন গ্লো পেন)
-      ToolTabButton(
-        title = "নিয়ন পেন",
-        icon = "⚡",
-        isSelected = !isEraser && !isPanMode && activePencil.code == "NEON_GLOW",
-        activeColor = Color(0xFF00FFCC),
-        onClick = {
-          onTogglePanMode(false)
-          onToggleEraser(false)
-          onSelectPencil(PencilPalette.NEON_GLOW)
-        }
-      )
-
-      // 6. Dedicated Eraser Tool (মুছনি)
-      ToolTabButton(
-        title = "মুছনি",
-        icon = "🧼",
-        isSelected = isEraser && !isPanMode,
-        activeColor = Color(0xFFF97316),
-        onClick = {
-          onTogglePanMode(false)
-          onToggleEraser(true)
-        }
-      )
-
-      // 6.1 Quick Undo Button (আনডু - পূর্ববর্তী স্ট্রোক মোছা)
-      ToolTabButton(
-        title = "আনডু",
-        icon = "↩️",
-        isSelected = false,
-        activeColor = Color(0xFF0284C7),
-        onClick = onUndo
-      )
-
-      // 6.2 Smart Symmetry Mirror Tool (সিমেট্রি মিরর)
-      ToolTabButton(
-        title = if (symmetryMode != com.example.model.SymmetryMode.OFF) "সিমেট্রি (${symmetryMode.icon})" else "সিমেট্রি",
-        icon = "🪞",
-        isSelected = symmetryMode != com.example.model.SymmetryMode.OFF,
-        activeColor = Color(0xFF0284C7),
-        onClick = onOpenSymmetry
-      )
-
-      // 6.3 Smooth Stroke Stabilizer (স্ট্রোক স্ট্যাবিলাইজার)
-      ToolTabButton(
-        title = if (stabilizerStrength != com.example.model.StabilizerStrength.OFF) "স্মুথ (${stabilizerStrength.levelPercent}%)" else "স্মুথ",
-        icon = "✨",
-        isSelected = stabilizerStrength != com.example.model.StabilizerStrength.OFF,
-        activeColor = Color(0xFF16A34A),
-        onClick = onOpenStabilizer
-      )
-
-      // 6.4 Artist Proportion Grid (প্রপোরশন গ্রিড)
-      ToolTabButton(
-        title = if (isGridActive) "গ্রিড অন" else "গ্রিড",
-        icon = "📐",
-        isSelected = isGridActive,
-        activeColor = Color(0xFF0284C7),
-        onClick = onOpenGrid
-      )
-
-      // 6.4.5 Tracing Text Guide (ফন্টে সাজিয়ে হাত ঘোরানো — এক্সপোর্টে আসবে না)
-      ToolTabButton(
-        title = if (isTracingTextActive) "ট্রেসিং অন" else "ট্রেসিং",
-        icon = "🔤",
-        isSelected = isTracingTextActive,
-        activeColor = Color(0xFF7C3AED),
-        onClick = onOpenTracingText
-      )
-
-      // 6.5 Textured Canvas Paper (টেক্সচার্ড পেপার)
-      ToolTabButton(
-        title = "পেপার",
-        icon = "📜",
-        isSelected = false,
-        activeColor = Color(0xFFD97706),
-        onClick = onOpenPaperTexture
-      )
-
-      // 7. Move / Pan Canvas Tool (ক্যানভাস নাড়ানো)
-      ToolTabButton(
-        title = "নাড়ানো",
-        icon = "✋",
-        isSelected = isPanMode,
-        activeColor = Color(0xFF475569),
-        onClick = { onTogglePanMode(!isPanMode) }
-      )
-
-      // 8. Chisel Marker (মার্কার)
-      ToolTabButton(
-        title = "মার্কার",
-        icon = "🖍️",
-        isSelected = !isEraser && !isPanMode && activePencil.code == "MARKER",
-        onClick = {
-          onTogglePanMode(false)
-          onToggleEraser(false)
-          onSelectPencil(PencilPalette.MARKER)
-        }
-      )
-
-      // 8b. Eyedropper Color Picker (ক্যানভাস থেকে রঙ নিন)
-      ToolTabButton(
-        title = if (isEyedropperMode) "পিকার অন" else "পিকার",
-        icon = "🧪",
-        isSelected = isEyedropperMode,
-        activeColor = Color(0xFF0EA5E9),
-        onClick = { onToggleEyedropper(!isEyedropperMode) }
-      )
-
-      // 9. Hand Color Picker
-      Box(
+      // 2. Slim Fixed Quick Context Ribbon (Zero Scrolling: Tracing, Grid, Symmetry, Undo, Pan, Size/Opacity)
+      Row(
         modifier = Modifier
-          .minimumInteractiveComponentSize()
-          .height(34.dp)
-          .clip(RoundedCornerShape(17.dp))
-          .background(Color(0xFFF1F5F9))
-          .border(1.dp, Color(0xFFCBD5E1), RoundedCornerShape(17.dp))
-          .clickable(onClick = onOpenColorWheel)
-          .padding(horizontal = 8.dp),
-        contentAlignment = Alignment.Center
+          .fillMaxWidth()
+          .background(StudioAlabaster)
+          .padding(horizontal = 6.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
       ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        RibbonIconChip(
+          label = "ট্রেসিং",
+          icon = Icons.Default.TextFields,
+          active = isTracingTextActive,
+          activeBg = StudioVioletSoft,
+          activeTint = StudioViolet,
+          modifier = Modifier.weight(1f),
+          onClick = onOpenTracingText
+        )
+        RibbonIconChip(
+          label = "গ্রিড",
+          icon = Icons.Default.GridOn,
+          active = isGridActive,
+          activeBg = StudioCeruleanSoft,
+          activeTint = StudioCerulean,
+          modifier = Modifier.weight(1f),
+          onClick = onOpenGrid
+        )
+        RibbonIconChip(
+          label = "সিমেট্রি",
+          icon = Icons.Default.AutoAwesome,
+          active = symmetryMode != com.example.model.SymmetryMode.OFF,
+          activeBg = StudioVioletSoft,
+          activeTint = StudioViolet,
+          modifier = Modifier.weight(1f),
+          onClick = onOpenSymmetry
+        )
+        Box(
+          modifier = Modifier
+            .weight(0.9f)
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.White)
+            .border(0.8.dp, StudioHairline, RoundedCornerShape(10.dp))
+            .combinedClickable(
+              onClick = onUndo,
+              onLongClick = onUndoLongClick
+            )
+            .padding(horizontal = 4.dp, vertical = 5.dp),
+          contentAlignment = Alignment.Center
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+          ) {
+            Icon(
+              Icons.AutoMirrored.Filled.Undo,
+              contentDescription = "আনডু",
+              tint = StudioInk,
+              modifier = Modifier.size(14.dp)
+            )
+            Text("আনডু", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = StudioInk, maxLines = 1)
+          }
+        }
+        RibbonIconChip(
+          label = "${brushSize.toInt()}px",
+          icon = Icons.Default.Tune,
+          active = activeSheet == DockSheetMode.SIZE_OPACITY,
+          activeBg = StudioCeruleanSoft,
+          activeTint = StudioCerulean,
+          modifier = Modifier.weight(0.95f),
+          onClick = {
+            activeSheet = if (activeSheet == DockSheetMode.SIZE_OPACITY) DockSheetMode.NONE else DockSheetMode.SIZE_OPACITY
+          }
+        )
+      }
+
+      HorizontalDivider(color = StudioHairline, thickness = 0.6.dp)
+
+      // 3. Fixed 6-Slot Primary Studio Dock (Never Scrolls!)
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .background(StudioSurface)
+          .padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceEvenly
+      ) {
+        DockSlotButton(
+          label = activePencil.code.take(5),
+          icon = Icons.Default.Brush,
+          selected = isBrushSelected,
+          accent = StudioCerulean,
+          softBg = StudioCeruleanSoft,
+          modifier = Modifier.weight(1f),
+          onClick = {
+            if (isBrushSelected) {
+              activeSheet = if (activeSheet == DockSheetMode.BRUSH) DockSheetMode.NONE else DockSheetMode.BRUSH
+            } else {
+              onTogglePanMode(false)
+              onToggleEraser(false)
+              if (activePencil.code == "BLENDER") {
+                onSelectPencil(PencilPalette.getGrade("2B"))
+              }
+              activeSheet = DockSheetMode.BRUSH
+            }
+          }
+        )
+
+        DockSlotButton(
+          label = "মুছনি",
+          icon = Icons.Default.CleaningServices,
+          selected = isEraser && !isPanMode,
+          accent = StudioOrange,
+          softBg = StudioOrangeSoft,
+          modifier = Modifier.weight(1f),
+          onClick = {
+            if (isEraser) {
+              activeSheet = if (activeSheet == DockSheetMode.ERASER) DockSheetMode.NONE else DockSheetMode.ERASER
+            } else {
+              onTogglePanMode(false)
+              onToggleEraser(true)
+              activeSheet = DockSheetMode.ERASER
+            }
+          }
+        )
+
+        DockSlotButton(
+          label = "ব্লেন্ড",
+          icon = Icons.Default.BlurOn,
+          selected = isBlenderSelected,
+          accent = StudioSlate,
+          softBg = Color(0xFFF1F5F9),
+          modifier = Modifier.weight(1f),
+          onClick = {
+            onTogglePanMode(false)
+            onToggleEraser(false)
+            onSelectPencil(PencilPalette.BLENDER)
+            activeSheet = if (isBlenderSelected && activeSheet == DockSheetMode.SIZE_OPACITY) DockSheetMode.NONE else DockSheetMode.SIZE_OPACITY
+          }
+        )
+
+        // Color Slot with live ring
+        Column(
+          modifier = Modifier
+            .weight(1f)
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (activeSheet == DockSheetMode.COLOR) StudioCeruleanSoft else Color.Transparent)
+            .clickable {
+              activeSheet = if (activeSheet == DockSheetMode.COLOR) DockSheetMode.NONE else DockSheetMode.COLOR
+            }
+            .padding(vertical = 6.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
           Box(
             modifier = Modifier
-              .size(18.dp)
+              .size(22.dp)
               .clip(CircleShape)
               .background(
                 Brush.sweepGradient(
@@ -400,255 +626,258 @@ fun StudioToolDock(
           ) {
             Box(
               modifier = Modifier
-                .size(9.dp)
+                .size(13.dp)
                 .clip(CircleShape)
                 .background(if (isEraser) Color.White else brushColor)
-                .border(1.dp, Color.White, CircleShape)
+                .border(1.5.dp, Color.White, CircleShape)
             )
           }
-          Text("কালার", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF334155))
-        }
-      }
-
-      // 10. Record Layer Button
-      Box(
-        modifier = Modifier
-          .height(34.dp)
-          .clip(RoundedCornerShape(17.dp))
-          .background(if (isRecording) Color(0xFFDC2626) else Color(0xFFFEE2E2))
-          .border(1.dp, Color(0xFFEF4444), RoundedCornerShape(17.dp))
-          .clickable(onClick = onToggleRecord)
-          .padding(horizontal = 8.dp),
-        contentAlignment = Alignment.Center
-      ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-          Icon(
-            Icons.Default.FiberManualRecord,
-            contentDescription = "Record",
-            tint = if (isRecording) Color.White else Color(0xFFDC2626),
-            modifier = Modifier.size(13.dp)
-          )
           Text(
-            text = if (isRecording) "চলছে" else "রেকর্ড",
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.Bold,
-            color = if (isRecording) Color.White else Color(0xFFDC2626)
+            text = "রঙ",
+            fontSize = 9.5.sp,
+            fontWeight = if (activeSheet == DockSheetMode.COLOR) FontWeight.Bold else FontWeight.SemiBold,
+            color = if (activeSheet == DockSheetMode.COLOR) StudioCerulean else StudioSlate,
+            maxLines = 1
           )
         }
-      }
-    }
 
-    Spacer(modifier = Modifier.height(4.dp))
-
-    // ROW 2: Pencils rack / Eraser Presets / Pan hint
-    if (isPanMode) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
-      ) {
-        Text(
-          "✋ নাড়ানো মোড অন: আঙুল দিয়ে ক্যানভাস ডানে-বামে উপরে-নিচে সহজে সরান",
-          fontSize = 11.sp,
-          fontWeight = FontWeight.SemiBold,
-          color = Color(0xFF475569)
-        )
-      }
-    } else if (isEraser) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-      ) {
-        Text("মুছনি ব্যাসার্ধ:", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF64748B))
-
-        listOf(
-          "সূক্ষ্ম (6)" to 6f,
-          "মাঝারি (14)" to 14f,
-          "বড় (26)" to 26f,
-          "ওয়াইড (44)" to 44f
-        ).forEach { (label, sz) ->
-          Box(
-            modifier = Modifier
-              .clip(RoundedCornerShape(10.dp))
-              .background(if (brushSize == sz) Color(0xFFF97316) else Color(0xFFF1F5F9))
-              .clickable { onUpdateSize(sz) }
-              .padding(horizontal = 8.dp, vertical = 3.dp)
-          ) {
-            Text(
-              label,
-              fontSize = 9.5.sp,
-              fontWeight = FontWeight.Bold,
-              color = if (brushSize == sz) Color.White else Color(0xFF334155)
-            )
+        DockSlotButton(
+          label = "লেয়ার $layersCount",
+          icon = Icons.Default.Layers,
+          selected = isLayerPanelOpen,
+          accent = StudioCerulean,
+          softBg = StudioCeruleanSoft,
+          modifier = Modifier.weight(1f),
+          onClick = {
+            activeSheet = DockSheetMode.NONE
+            onToggleLayers()
           }
-        }
-      }
-    } else {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
-      ) {
-        // Horizontal scrollable pencil grade list
-        Row(
-          modifier = Modifier
-            .weight(1f)
-            .horizontalScroll(pencilScrollState),
-          horizontalArrangement = Arrangement.spacedBy(4.dp),
-          verticalAlignment = Alignment.CenterVertically
-        ) {
-          PencilPalette.ALL_QUICK_PENCILS.forEach { pencil ->
-            val isSelected = !isEraser && !isPanMode && activePencil.code == pencil.code
-
-            Box(
-              modifier = Modifier
-                .height(26.dp)
-                .clip(RoundedCornerShape(13.dp))
-                .background(if (isSelected) Color(0xFF007ACC) else Color(0xFFF1F5F9))
-                .border(
-                  width = if (isSelected) 1.5.dp else 1.dp,
-                  color = if (isSelected) Color(0xFF007ACC) else Color(0xFFE2E8F0),
-                  shape = RoundedCornerShape(13.dp)
-                )
-                .clickable {
-                  onTogglePanMode(false)
-                  onToggleEraser(false)
-                  onSelectPencil(pencil)
-                }
-                .padding(horizontal = 6.dp),
-              contentAlignment = Alignment.Center
-            ) {
-              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                Box(
-                  modifier = Modifier
-                    .size(5.dp)
-                    .clip(CircleShape)
-                    .background(pencil.graphiteColor)
-                )
-                Text(
-                  text = pencil.code,
-                  fontSize = 10.sp,
-                  fontWeight = FontWeight.ExtraBold,
-                  color = if (isSelected) Color.White else Color(0xFF1E293B)
-                )
-              }
-            }
-          }
-        }
-
-        Spacer(modifier = Modifier.width(4.dp))
-
-        // Quick Recent + Default Color Swatches
-        val displaySwatches = (recentColors + swatches).distinct().take(5)
-        Row(
-          horizontalArrangement = Arrangement.spacedBy(4.dp),
-          verticalAlignment = Alignment.CenterVertically
-        ) {
-          displaySwatches.forEach { color ->
-            val isCurrent = !isEraser && brushColor == color
-            Box(
-              modifier = Modifier
-                .size(20.dp)
-                .clip(CircleShape)
-                .background(color)
-                .border(
-                  width = if (isCurrent) 2.2.dp else 1.dp,
-                  color = if (isCurrent) Color(0xFF007ACC) else Color(0xFFCBD5E1),
-                  shape = CircleShape
-                )
-                .clickable {
-                  onTogglePanMode(false)
-                  onToggleEraser(false)
-                  onSelectColor(color)
-                }
-            )
-          }
-        }
-      }
-    }
-
-    Spacer(modifier = Modifier.height(3.dp))
-
-    // ROW 3: Dedicated Size & Opacity Sliders right in the bottom menu!
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .background(Color(0xFFF8FAFC), RoundedCornerShape(6.dp))
-        .border(0.5.dp, Color(0xFFE2E8F0), RoundedCornerShape(6.dp))
-        .padding(horizontal = 8.dp, vertical = 2.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-      // 1. Brush Size Slider
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = Modifier.weight(1f)
-      ) {
-        Text("📏 সাইজ:", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF475569))
-        Slider(
-          value = brushSize,
-          onValueChange = onUpdateSize,
-          valueRange = 1f..60f,
-          colors = SliderDefaults.colors(thumbColor = Color(0xFF007ACC), activeTrackColor = Color(0xFF007ACC)),
-          modifier = Modifier.weight(1f).height(20.dp)
         )
-        Text("${brushSize.toInt()}px", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF007ACC))
-      }
 
-      Spacer(modifier = Modifier.width(12.dp))
-
-      // 2. Brush Opacity Slider
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = Modifier.weight(1f)
-      ) {
-        Text("💧 অপাসিটি:", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF475569))
-        Slider(
-          value = brushOpacity,
-          onValueChange = onUpdateOpacity,
-          valueRange = 0.05f..1.0f,
-          colors = SliderDefaults.colors(thumbColor = Color(0xFF007ACC), activeTrackColor = Color(0xFF007ACC)),
-          modifier = Modifier.weight(1f).height(20.dp)
+        DockSlotButton(
+          label = if (isRecording) "চলছে" else "রেকর্ড",
+          icon = Icons.Default.FiberManualRecord,
+          selected = isRecording,
+          accent = StudioCrimson,
+          softBg = StudioCrimsonSoft,
+          forceTint = StudioCrimson,
+          modifier = Modifier.weight(1f),
+          onClick = {
+            activeSheet = DockSheetMode.NONE
+            onToggleRecord()
+          }
         )
-        Text("${(brushOpacity * 100).toInt()}%", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF007ACC))
       }
     }
   }
 }
 
 @Composable
-private fun ToolTabButton(
+private fun DockSlotButton(
+  label: String,
+  icon: ImageVector,
+  selected: Boolean,
+  accent: Color,
+  softBg: Color,
+  forceTint: Color? = null,
+  modifier: Modifier = Modifier,
+  onClick: () -> Unit
+) {
+  val tint = when {
+    selected -> accent
+    forceTint != null -> forceTint
+    else -> StudioSlate
+  }
+  Column(
+    modifier = modifier
+      .minimumInteractiveComponentSize()
+      .clip(RoundedCornerShape(12.dp))
+      .background(if (selected) softBg else Color.Transparent)
+      .clickable(onClick = onClick)
+      .padding(vertical = 6.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(2.dp)
+  ) {
+    Icon(
+      imageVector = icon,
+      contentDescription = label,
+      tint = tint,
+      modifier = Modifier.size(21.dp)
+    )
+    Text(
+      text = label,
+      fontSize = 9.5.sp,
+      fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+      color = if (selected) accent else (forceTint ?: StudioSlate),
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis
+    )
+  }
+}
+
+@Composable
+private fun RibbonIconChip(
+  label: String,
+  icon: ImageVector,
+  active: Boolean,
+  activeBg: Color,
+  activeTint: Color,
+  modifier: Modifier = Modifier,
+  onClick: () -> Unit
+) {
+  Row(
+    modifier = modifier
+      .minimumInteractiveComponentSize()
+      .clip(RoundedCornerShape(10.dp))
+      .background(if (active) activeBg else Color.White)
+      .border(0.8.dp, if (active) activeTint.copy(alpha = 0.5f) else StudioHairline, RoundedCornerShape(10.dp))
+      .clickable(onClick = onClick)
+      .padding(horizontal = 4.dp, vertical = 5.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.Center
+  ) {
+    Icon(
+      icon,
+      contentDescription = label,
+      tint = if (active) activeTint else StudioSlate,
+      modifier = Modifier.size(13.dp)
+    )
+    Spacer(modifier = Modifier.width(3.dp))
+    Text(
+      text = label,
+      fontSize = 9.2.sp,
+      fontWeight = FontWeight.Bold,
+      color = if (active) activeTint else StudioInk,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis
+    )
+  }
+}
+
+@Composable
+private fun SheetHeader(
   title: String,
-  icon: String,
-  isSelected: Boolean,
-  activeColor: Color = Color(0xFF007ACC),
+  subtitle: String,
+  onClose: () -> Unit
+) {
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically
+  ) {
+    Column(modifier = Modifier.weight(1f)) {
+      Text(title, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = StudioInk)
+      Text(subtitle, fontSize = 9.5.sp, color = StudioSlate, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+    Box(
+      modifier = Modifier
+        .minimumInteractiveComponentSize()
+        .clip(CircleShape)
+        .background(Color(0xFFE2E8F0))
+        .clickable(onClick = onClose)
+        .padding(6.dp),
+      contentAlignment = Alignment.Center
+    ) {
+      Icon(Icons.Default.Close, contentDescription = "বন্ধ করুন", tint = StudioInk, modifier = Modifier.size(15.dp))
+    }
+  }
+}
+
+@Composable
+private fun CompactSizeOpacitySliders(
+  brushSize: Float,
+  onUpdateSize: (Float) -> Unit,
+  brushOpacity: Float,
+  onUpdateOpacity: (Float) -> Unit,
+  accentColor: Color
+) {
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(RoundedCornerShape(10.dp))
+      .background(Color.White)
+      .border(0.8.dp, StudioHairline, RoundedCornerShape(10.dp))
+      .padding(horizontal = 10.dp, vertical = 4.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(10.dp)
+  ) {
+    Column(modifier = Modifier.weight(1f)) {
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text("সাইজ", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = StudioSlate)
+        Text("${brushSize.toInt()}px", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = accentColor)
+      }
+      Slider(
+        value = brushSize,
+        onValueChange = onUpdateSize,
+        valueRange = 1f..60f,
+        colors = SliderDefaults.colors(thumbColor = accentColor, activeTrackColor = accentColor),
+        modifier = Modifier.fillMaxWidth().height(26.dp)
+      )
+    }
+    Column(modifier = Modifier.weight(1f)) {
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text("অপাসিটি", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = StudioSlate)
+        Text("${(brushOpacity * 100).toInt()}%", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = accentColor)
+      }
+      Slider(
+        value = brushOpacity,
+        onValueChange = onUpdateOpacity,
+        valueRange = 0.05f..1.0f,
+        colors = SliderDefaults.colors(thumbColor = accentColor, activeTrackColor = accentColor),
+        modifier = Modifier.fillMaxWidth().height(26.dp)
+      )
+    }
+  }
+}
+
+@Composable
+private fun SheetActionPill(
+  label: String,
+  icon: ImageVector,
+  bg: Color,
+  modifier: Modifier = Modifier,
+  onClick: () -> Unit
+) {
+  Row(
+    modifier = modifier
+      .minimumInteractiveComponentSize()
+      .clip(RoundedCornerShape(10.dp))
+      .background(bg)
+      .clickable(onClick = onClick)
+      .padding(horizontal = 10.dp, vertical = 10.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.Center
+  ) {
+    Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(16.dp))
+    Spacer(modifier = Modifier.width(5.dp))
+    Text(label, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+  }
+}
+
+@Composable
+private fun QuickHelperChip(
+  label: String,
+  active: Boolean,
+  activeColor: Color,
+  modifier: Modifier = Modifier,
   onClick: () -> Unit
 ) {
   Box(
-    modifier = Modifier
+    modifier = modifier
       .minimumInteractiveComponentSize()
-      .height(34.dp)
-      .clip(RoundedCornerShape(8.dp))
-      .background(if (isSelected) activeColor else Color(0xFFF1F5F9))
-      .border(
-        width = 1.dp,
-        color = if (isSelected) activeColor else Color(0xFFE2E8F0),
-        shape = RoundedCornerShape(8.dp)
-      )
+      .clip(RoundedCornerShape(10.dp))
+      .background(if (active) activeColor.copy(alpha = 0.14f) else Color.White)
+      .border(1.dp, if (active) activeColor else StudioHairline, RoundedCornerShape(10.dp))
       .clickable(onClick = onClick)
-      .padding(horizontal = 6.dp),
+      .padding(vertical = 8.dp),
     contentAlignment = Alignment.Center
   ) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-      Text(icon, fontSize = 12.sp)
-      Text(
-        text = title,
-        fontSize = 10.5.sp,
-        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-        color = if (isSelected) Color.White else Color(0xFF334155)
-      )
-    }
+    Text(
+      text = label,
+      fontSize = 10.sp,
+      fontWeight = FontWeight.Bold,
+      color = if (active) activeColor else StudioInk,
+      maxLines = 1
+    )
   }
 }

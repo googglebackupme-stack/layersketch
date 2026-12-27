@@ -176,6 +176,8 @@ fun SketchbookAppScreen() {
   var zoomScale by remember { mutableFloatStateOf(0.55f) }
   var panOffset by remember { mutableStateOf(Offset.Zero) }
   var canvasRotation by remember { mutableFloatStateOf(0f) }
+  var isCanvasFlipped by remember { mutableStateOf(false) }
+  var selectionMode by remember { mutableStateOf(com.example.ui.SelectionMode.OFF) }
   var soloMode by remember { mutableStateOf(false) }
 
   val fitCanvasToViewport: (CanvasSize) -> Unit = { targetCanvas ->
@@ -211,8 +213,10 @@ fun SketchbookAppScreen() {
   var artistGridConfig by remember { mutableStateOf(com.example.model.ArtistGridConfig()) }
   var isArtistGridDialogOpen by remember { mutableStateOf(false) }
 
-  // Textured Canvas Paper State (Cold-press Watercolour & Rough Charcoal Sheet)
+  // Textured Canvas Paper State (Cold-press Watercolour, Toned, Deckle, Grid & Formats/Frames)
   var paperTexture by remember { mutableStateOf(com.example.model.PaperTextureType.COLD_PRESS) }
+  var paperFormat by remember { mutableStateOf(com.example.model.PaperFormatPreset.REELS_9_16) }
+  var paperFrameStyle by remember { mutableStateOf(com.example.model.PaperFrameStyle.NONE) }
   var isPaperTextureDialogOpen by remember { mutableStateOf(false) }
 
   // Live stroke-synced ASMR sound while drawing on the canvas (persisted across launches)
@@ -271,25 +275,38 @@ fun SketchbookAppScreen() {
       val item = undoStack.removeLast()
       val targetL = layers.find { it.id == item.layerId }
       if (targetL != null) {
-        if (!item.isErased) {
-          // ড্রয়িং স্ট্রোক মুছে ফেলা (Undo Draw)
-          val removed = targetL.strokes.removeAll { it.id == item.stroke.id }
-          if (!removed && targetL.strokes.isNotEmpty()) {
-            targetL.strokes.removeLast()
-          }
-          redoStack.add(UndoActionItem(item.layerId, item.stroke, isErased = false))
-          if (isLiveRecording && item.layerId == recTargetLayerId) {
-            recordedStrokesForTarget.removeAll { it.id == item.stroke.id }
-          }
+        if (item.isBatch && item.batchLayerBefore != null && item.batchLayerAfter != null) {
+          targetL.strokes.clear()
+          targetL.strokes.addAll(item.batchLayerBefore)
+          redoStack.add(
+            UndoActionItem(
+              layerId = item.layerId,
+              batchLayerBefore = item.batchLayerBefore,
+              batchLayerAfter = item.batchLayerAfter
+            )
+          )
           undone = true
-        } else {
-          // ইরেজ করা স্ট্রোক পুনরায় ফিরিয়ে আনা (Undo Erase)
-          targetL.strokes.add(item.stroke)
-          redoStack.add(UndoActionItem(item.layerId, item.stroke, isErased = true))
-          if (isLiveRecording && item.layerId == recTargetLayerId) {
-            recordedStrokesForTarget.add(item.stroke)
+        } else if (item.stroke != null) {
+          if (!item.isErased) {
+            // ড্রয়িং স্ট্রোক মুছে ফেলা (Undo Draw)
+            val removed = targetL.strokes.removeAll { it.id == item.stroke.id }
+            if (!removed && targetL.strokes.isNotEmpty()) {
+              targetL.strokes.removeLast()
+            }
+            redoStack.add(UndoActionItem(item.layerId, item.stroke, isErased = false))
+            if (isLiveRecording && item.layerId == recTargetLayerId) {
+              recordedStrokesForTarget.removeAll { it.id == item.stroke.id }
+            }
+            undone = true
+          } else {
+            // ইরেজ করা স্ট্রোক পুনরায় ফিরিয়ে আনা (Undo Erase)
+            targetL.strokes.add(item.stroke)
+            redoStack.add(UndoActionItem(item.layerId, item.stroke, isErased = true))
+            if (isLiveRecording && item.layerId == recTargetLayerId) {
+              recordedStrokesForTarget.add(item.stroke)
+            }
+            undone = true
           }
-          undone = true
         }
       }
     }
@@ -353,17 +370,29 @@ fun SketchbookAppScreen() {
       val item = redoStack.removeLast()
       val targetL = layers.find { it.id == item.layerId }
       if (targetL != null) {
-        if (!item.isErased) {
-          targetL.strokes.add(item.stroke)
-          undoStack.add(UndoActionItem(item.layerId, item.stroke, isErased = false))
-          if (isLiveRecording && item.layerId == recTargetLayerId) {
-            recordedStrokesForTarget.add(item.stroke)
-          }
-        } else {
-          targetL.strokes.removeAll { it.id == item.stroke.id }
-          undoStack.add(UndoActionItem(item.layerId, item.stroke, isErased = true))
-          if (isLiveRecording && item.layerId == recTargetLayerId) {
-            recordedStrokesForTarget.removeAll { it.id == item.stroke.id }
+        if (item.isBatch && item.batchLayerBefore != null && item.batchLayerAfter != null) {
+          targetL.strokes.clear()
+          targetL.strokes.addAll(item.batchLayerAfter)
+          undoStack.add(
+            UndoActionItem(
+              layerId = item.layerId,
+              batchLayerBefore = item.batchLayerBefore,
+              batchLayerAfter = item.batchLayerAfter
+            )
+          )
+        } else if (item.stroke != null) {
+          if (!item.isErased) {
+            targetL.strokes.add(item.stroke)
+            undoStack.add(UndoActionItem(item.layerId, item.stroke, isErased = false))
+            if (isLiveRecording && item.layerId == recTargetLayerId) {
+              recordedStrokesForTarget.add(item.stroke)
+            }
+          } else {
+            targetL.strokes.removeAll { it.id == item.stroke.id }
+            undoStack.add(UndoActionItem(item.layerId, item.stroke, isErased = true))
+            if (isLiveRecording && item.layerId == recTargetLayerId) {
+              recordedStrokesForTarget.removeAll { it.id == item.stroke.id }
+            }
           }
         }
         canvasRevision++
@@ -708,9 +737,11 @@ fun SketchbookAppScreen() {
     enabled = isLayerPanelOpen || isBrushLibraryOpen || isColorWheelOpen || isToolsMenuOpen ||
       isPlaybackDialogOpen || isCanvasSizeDialogOpen || isImageTransformDialogOpen ||
       isAddTextDialogOpen || isAddShapeDialogOpen || isImageEditMode || showUndoHistoryDialog ||
-      isSymmetryStabilizerDialogOpen || isDraftGalleryOpen || isEyedropperMode
+      isSymmetryStabilizerDialogOpen || isDraftGalleryOpen || isEyedropperMode ||
+      selectionMode != com.example.ui.SelectionMode.OFF
   ) {
-    if (isEyedropperMode) isEyedropperMode = false
+    if (selectionMode != com.example.ui.SelectionMode.OFF) selectionMode = com.example.ui.SelectionMode.OFF
+    else if (isEyedropperMode) isEyedropperMode = false
     else if (isDraftGalleryOpen) isDraftGalleryOpen = false
     else if (isSymmetryStabilizerDialogOpen) isSymmetryStabilizerDialogOpen = false
     else if (showUndoHistoryDialog) showUndoHistoryDialog = false
@@ -729,7 +760,7 @@ fun SketchbookAppScreen() {
   Box(
     modifier = Modifier
       .fillMaxSize()
-      .background(Color(0xFF888E99)) // Clean studio desk
+      .background(Color(0xFFE8EDF2)) // Light Modern studio stone desk
       .safeDrawingPadding()
       .testTag("sketchbook_studio_root")
   ) {
@@ -773,7 +804,32 @@ fun SketchbookAppScreen() {
           saveCurrentDraft(false)
           isDraftGalleryOpen = true
         },
-        isAutoSaved = hasAutoSaved
+        isAutoSaved = hasAutoSaved,
+        isCanvasFlipped = isCanvasFlipped,
+        onToggleFlipCanvas = {
+          isCanvasFlipped = !isCanvasFlipped
+          Toast.makeText(
+            context,
+            if (isCanvasFlipped) "ক্যানভাস মিরর ফ্লিপ চালু" else "ক্যানভাস স্বাভাবিক ভিউতে ফিরেছে",
+            Toast.LENGTH_SHORT
+          ).show()
+        },
+        isSelectionActive = selectionMode != com.example.ui.SelectionMode.OFF,
+        onSelectClick = {
+          if (selectionMode == com.example.ui.SelectionMode.OFF) {
+            if (activeLayer?.type != LayerType.DRAWING || activeLayer.locked) {
+              Toast.makeText(context, "সিলেকশন করতে আনলক করা ড্রয়িং লেয়ার নির্বাচন করুন", Toast.LENGTH_SHORT).show()
+            } else {
+              selectionMode = com.example.ui.SelectionMode.LASSO
+              isPanMode = false
+              isEraser = false
+              isEyedropperMode = false
+              isImageEditMode = false
+            }
+          } else {
+            selectionMode = com.example.ui.SelectionMode.OFF
+          }
+        }
       )
 
       // 2. Main Studio Canvas with Right-Side Layer Panel (Strictly clipped so zoom never bleeds over topbar)
@@ -839,6 +895,7 @@ fun SketchbookAppScreen() {
           stabilizerStrength = stabilizerStrength,
           artistGridConfig = artistGridConfig,
           paperTexture = paperTexture,
+          paperFrameStyle = paperFrameStyle,
           isLiveCanvasSoundEnabled = isLiveCanvasSoundEnabled,
           onToggleLiveCanvasSound = { enabled ->
             isLiveCanvasSoundEnabled = enabled
@@ -853,6 +910,25 @@ fun SketchbookAppScreen() {
             isPanMode = false
             val hex = String.format("#%06X", 0xFFFFFF and picked.toArgb())
             Toast.makeText(context, "রঙ নেওয়া হয়েছে: $hex", Toast.LENGTH_SHORT).show()
+          },
+          isCanvasFlipped = isCanvasFlipped,
+          selectionMode = selectionMode,
+          onSelectionModeChange = { selectionMode = it },
+          onApplySelectionBatch = { layerId, beforeStrokes, afterStrokes ->
+            val targetL = layers.find { it.id == layerId }
+            if (targetL != null) {
+              targetL.strokes.clear()
+              targetL.strokes.addAll(afterStrokes)
+              undoStack.add(
+                UndoActionItem(
+                  layerId = layerId,
+                  batchLayerBefore = beforeStrokes,
+                  batchLayerAfter = afterStrokes
+                )
+              )
+              redoStack.clear()
+              canvasRevision++
+            }
           },
           onStrokeCompleted = { stroke ->
             if (activeLayer != null) {
@@ -1312,6 +1388,8 @@ fun SketchbookAppScreen() {
         initialLineSpacing = existingGuide?.textLineSpacing ?: 1.42f,
         initialAlignCenter = existingGuide?.textAlignCenter ?: true,
         initialOffsetY = existingGuide?.textOffsetY ?: 0f,
+        initialOutlineMode = existingGuide?.isOutlineMode ?: false,
+        initialShowBaselineGuide = existingGuide?.showBaselineGuide ?: false,
         onAddText = { config ->
           if (existingGuide != null) {
             existingGuide.name = "গাইড: ${config.text.take(10)}"
@@ -1322,6 +1400,8 @@ fun SketchbookAppScreen() {
             existingGuide.textLineSpacing = config.lineSpacing
             existingGuide.textAlignCenter = config.alignCenter
             existingGuide.textOffsetY = config.offsetY
+            existingGuide.isOutlineMode = config.isOutlineMode
+            existingGuide.showBaselineGuide = config.showBaselineGuide
             existingGuide.visible = true
             existingGuide.locked = true
             existingGuide.isTracingGuide = true
@@ -1337,6 +1417,8 @@ fun SketchbookAppScreen() {
               textLineSpacing = config.lineSpacing,
               textAlignCenter = config.alignCenter,
               textOffsetY = config.offsetY,
+              isOutlineMode = config.isOutlineMode,
+              showBaselineGuide = config.showBaselineGuide,
               isTracingGuide = true,
               locked = true,
               width = currentCanvasSize.width,
@@ -1441,6 +1523,26 @@ fun SketchbookAppScreen() {
           isPanMode = false
           isEraser = false
           isImageEditMode = false
+        },
+        isCanvasFlipped = isCanvasFlipped,
+        onToggleFlipCanvas = {
+          isCanvasFlipped = !isCanvasFlipped
+          Toast.makeText(
+            context,
+            if (isCanvasFlipped) "ক্যানভাস মিরর ফ্লিপ চালু" else "ক্যানভাস স্বাভাবিক ভিউতে ফিরেছে",
+            Toast.LENGTH_SHORT
+          ).show()
+        },
+        onSelectTransformClick = {
+          if (activeLayer?.type != LayerType.DRAWING || activeLayer.locked) {
+            Toast.makeText(context, "সিলেকশন করতে আনলক করা ড্রয়িং লেয়ার নির্বাচন করুন", Toast.LENGTH_SHORT).show()
+          } else {
+            selectionMode = com.example.ui.SelectionMode.LASSO
+            isPanMode = false
+            isEraser = false
+            isEyedropperMode = false
+            isImageEditMode = false
+          }
         }
       )
     }
@@ -1467,6 +1569,7 @@ fun SketchbookAppScreen() {
         },
         onUpdateSize = { brushSize = it },
         onUpdateOpacity = { brushOpacity = it },
+        onUpdatePencilPhysics = { tuned -> activePencil = tuned },
         onColorWheelClick = {
           isBrushLibraryOpen = false
           isColorWheelOpen = true
@@ -1512,7 +1615,7 @@ fun SketchbookAppScreen() {
       )
     }
 
-    // Textured Canvas Paper Dialog (Cold-press Watercolour Paper & Rough Charcoal Sheet)
+    // Textured Canvas Paper Dialog (Textures, Ratios 9:16/4:5/1:1/A4 & Ring-Bound/Washi Tape Frames)
     if (isPaperTextureDialogOpen) {
       com.example.ui.PaperTextureDialog(
         currentTexture = paperTexture,
@@ -1521,9 +1624,62 @@ fun SketchbookAppScreen() {
           val bgLayer = layers.find { l -> l.type == LayerType.BACKGROUND }
           if (bgLayer != null) {
             bgLayer.paperTexture = it
+            it.suggestedTintHex?.let { tintHex ->
+              val tinted = Color(tintHex)
+              canvasBackgroundColor = tinted
+              bgLayer.backgroundColor = tinted
+            }
+          } else {
+            it.suggestedTintHex?.let { tintHex ->
+              canvasBackgroundColor = Color(tintHex)
+            }
           }
           canvasRevision++
           Toast.makeText(context, "${it.title} পেপার টেক্সচার সক্রিয় হয়েছে", Toast.LENGTH_SHORT).show()
+        },
+        currentFormat = paperFormat,
+        onSelectFormat = { preset ->
+          val oldSize = currentCanvasSize
+          val newW = 1080f
+          val newH = (newW / preset.ratio).toInt().toFloat().coerceIn(720f, 2160f)
+          val newSize = com.example.model.CanvasSize(
+            name = "${preset.label} (${preset.subtitle})",
+            width = newW,
+            height = newH,
+            description = "${newW.toInt()} × ${newH.toInt()} px"
+          )
+          val dx = (newSize.width - oldSize.width) / 2f
+          val dy = (newSize.height - oldSize.height) / 2f
+          if (dx != 0f || dy != 0f) {
+            layers.forEach { layer ->
+              if (layer.type == LayerType.DRAWING && layer.strokes.isNotEmpty()) {
+                val shifted = layer.strokes.map { stroke ->
+                  stroke.copy(
+                    points = stroke.points.map { pt ->
+                      pt.copy(offset = Offset(pt.offset.x + dx, pt.offset.y + dy))
+                    }
+                  )
+                }
+                layer.strokes.clear()
+                layer.strokes.addAll(shifted)
+              } else if (layer.type == LayerType.TEXT) {
+                layer.textOffsetX += dx
+                layer.textOffsetY += dy
+              }
+            }
+          }
+          paperFormat = preset
+          currentCanvasSize = newSize
+          fitCanvasToViewport(newSize)
+          canvasRevision++
+          Toast.makeText(context, "কাগজের সাইজ ${preset.label} (${preset.subtitle}) করা হয়েছে", Toast.LENGTH_SHORT).show()
+        },
+        currentFrame = paperFrameStyle,
+        onSelectFrame = { frame ->
+          paperFrameStyle = frame
+          com.example.ui.StudioSceneRenderer.activePaperFrameStyle = frame
+          canvasRevision++
+          Toast.makeText(context, "ফ্রেম স্টাইল: ${frame.title}", Toast.LENGTH_SHORT).show()
         },
         onDismiss = { isPaperTextureDialogOpen = false }
       )

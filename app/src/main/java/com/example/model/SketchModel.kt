@@ -129,6 +129,12 @@ enum class DrawingToolType {
   MARKER,
   PEN,
   NEON_GLOW,
+  FLAT_BRISTLE,
+  DRY_FAN_BRUSH,
+  PALETTE_KNIFE,
+  OIL_PASTEL,
+  SOFT_CHALK,
+  METALLIC_GOLD_PEN,
   ERASER
 }
 
@@ -630,6 +636,147 @@ object PencilPalette {
     dryMediaKind = DryMediaKind.GLOW
   )
 
+  // 12. Flat / Filbert Oil & Acrylic Bristle Brush
+  val FLAT_BRISTLE = PencilGrade(
+    code = "FLAT_BRISTLE",
+    name = "Flat Oil Bristle (ফ্ল্যাট/ফিলবার্ট ব্রাশ)",
+    hardness = "Thick Split-Bristle",
+    baseWidth = 22.0f,
+    baseOpacity = 0.92f,
+    graphiteColor = Color(0xFF1D4ED8),
+    grain = 0.62f,
+    shadowWidthMultiplier = 1.2f,
+    shadowAlphaMultiplier = 0.25f,
+    coreAlpha = 0.95f,
+    toolType = DrawingToolType.FLAT_BRISTLE,
+    taperStart = 0.05f,
+    taperEnd = 0.12f,
+    toothSensitivity = 0.58f,
+    buildupRate = 0.88f,
+    flatAspectRatio = 2.2f,
+    velocitySensitivity = 0.52f,
+    dryMediaKind = DryMediaKind.WASH
+  )
+
+  // 13. Dry-Brush & Fan Brush (foliage, clouds, whiskers, hair)
+  val DRY_FAN_BRUSH = PencilGrade(
+    code = "DRY_FAN_BRUSH",
+    name = "Dry / Fan Brush (ড্রাই ও ফ্যান ব্রাশ)",
+    hardness = "Broken Airy Bristles",
+    baseWidth = 26.0f,
+    baseOpacity = 0.72f,
+    graphiteColor = Color(0xFF166534),
+    grain = 0.86f,
+    shadowWidthMultiplier = 1.3f,
+    shadowAlphaMultiplier = 0.20f,
+    coreAlpha = 0.85f,
+    toolType = DrawingToolType.DRY_FAN_BRUSH,
+    taperStart = 0.06f,
+    taperEnd = 0.20f,
+    toothSensitivity = 0.90f,
+    buildupRate = 0.55f,
+    flatAspectRatio = 2.5f,
+    velocitySensitivity = 0.65f,
+    dryMediaKind = DryMediaKind.CHARCOAL
+  )
+
+  // 14. Palette Knife Impasto Scraper
+  val PALETTE_KNIFE = PencilGrade(
+    code = "PALETTE_KNIFE",
+    name = "Palette Knife (প্যালেট নাইফ)",
+    hardness = "Heavy Impasto Edge",
+    baseWidth = 28.0f,
+    baseOpacity = 0.96f,
+    graphiteColor = Color(0xFFC2410C),
+    grain = 0.44f,
+    shadowWidthMultiplier = 1.15f,
+    shadowAlphaMultiplier = 0.28f,
+    coreAlpha = 1.0f,
+    toolType = DrawingToolType.PALETTE_KNIFE,
+    taperStart = 0.03f,
+    taperEnd = 0.14f,
+    toothSensitivity = 0.45f,
+    buildupRate = 0.96f,
+    flatAspectRatio = 3.0f,
+    velocitySensitivity = 0.40f,
+    dryMediaKind = DryMediaKind.WASH
+  )
+
+  // 15. Oil Pastel / Wax Crayon
+  val OIL_PASTEL = PencilGrade(
+    code = "OIL_PASTEL",
+    name = "Oil Pastel (অয়েল প্যাস্টেল)",
+    hardness = "Heavy Waxy Tooth",
+    baseWidth = 16.0f,
+    baseOpacity = 0.88f,
+    graphiteColor = Color(0xFFDB2777),
+    grain = 0.92f,
+    shadowWidthMultiplier = 1.28f,
+    shadowAlphaMultiplier = 0.26f,
+    coreAlpha = 0.92f,
+    toolType = DrawingToolType.OIL_PASTEL,
+    taperStart = 0.06f,
+    taperEnd = 0.12f,
+    toothSensitivity = 0.98f,
+    buildupRate = 0.86f,
+    flatAspectRatio = 1.35f,
+    velocitySensitivity = 0.58f,
+    dryMediaKind = DryMediaKind.WAX_COLOR
+  )
+
+  // 16. Soft Chalk Pastel
+  val SOFT_CHALK = PencilGrade(
+    code = "SOFT_CHALK",
+    name = "Soft Chalk (সফট চক প্যাস্টেল)",
+    hardness = "Velvety Powdery Dust",
+    baseWidth = 20.0f,
+    baseOpacity = 0.72f,
+    graphiteColor = Color(0xFFFDE68A),
+    grain = 0.94f,
+    shadowWidthMultiplier = 1.55f,
+    shadowAlphaMultiplier = 0.34f,
+    coreAlpha = 0.82f,
+    toolType = DrawingToolType.SOFT_CHALK,
+    taperStart = 0.12f,
+    taperEnd = 0.20f,
+    toothSensitivity = 0.96f,
+    buildupRate = 0.62f,
+    flatAspectRatio = 1.50f,
+    velocitySensitivity = 0.62f,
+    dryMediaKind = DryMediaKind.CHALK_SANGUINE
+  )
+
+  // 17. Metallic Gold Calligraphy Ink Pen
+  val METALLIC_GOLD_PEN = PencilGrade(
+    code = "METALLIC_GOLD",
+    name = "Metallic Gold Ink (গোল্ড ইঙ্ক পেন)",
+    hardness = "Shimmering Foil Ink",
+    baseWidth = 4.2f,
+    baseOpacity = 1.0f,
+    graphiteColor = Color(0xFFD4AF37),
+    grain = 0.08f,
+    shadowWidthMultiplier = 1.4f,
+    shadowAlphaMultiplier = 0.26f,
+    coreAlpha = 1.0f,
+    toolType = DrawingToolType.METALLIC_GOLD_PEN,
+    taperStart = 0.14f,
+    taperEnd = 0.26f,
+    toothSensitivity = 0.04f,
+    buildupRate = 1.0f,
+    velocitySensitivity = 0.64f,
+    dryMediaKind = DryMediaKind.INK
+  )
+
+  val STUDIO_REAL_BRUSHES = listOf(
+    FLAT_BRISTLE,
+    DRY_FAN_BRUSH,
+    PALETTE_KNIFE,
+    OIL_PASTEL,
+    SOFT_CHALK,
+    HIGHLIGHT_PEN,
+    METALLIC_GOLD_PEN
+  )
+
   // Calibrated realistic graphite grades: hard H-series stays fine & pale, soft B-series catches rich paper tooth
   val PENCILS = listOf(
     PencilGrade("4H", "4H Pencil", "Extra Fine Hard", 1.5f, 0.36f, Color(0xFF6B7380), 0.18f, 1.18f, 0.10f, 0.72f, taperStart = 0.14f, taperEnd = 0.28f, toothSensitivity = 0.52f, buildupRate = 0.42f, velocitySensitivity = 0.58f),
@@ -699,6 +846,12 @@ object PencilPalette {
       "PEN" -> PEN
       "MARKER" -> MARKER
       "NEON_GLOW" -> NEON_GLOW
+      "FLAT_BRISTLE" -> FLAT_BRISTLE
+      "DRY_FAN_BRUSH" -> DRY_FAN_BRUSH
+      "PALETTE_KNIFE" -> PALETTE_KNIFE
+      "OIL_PASTEL" -> OIL_PASTEL
+      "SOFT_CHALK" -> SOFT_CHALK
+      "METALLIC_GOLD" -> METALLIC_GOLD_PEN
       else -> PENCILS.find { it.code == code } ?: PENCILS[7] // default 2B
     }
   }
@@ -718,14 +871,22 @@ data class PencilStroke(
   val opacity: Float,
   val pencilGrade: String,
   val isEraser: Boolean = false,
-  val startTimeMs: Long = 0L
+  val startTimeMs: Long = 0L,
+  val taperStartOverride: Float? = null,
+  val taperEndOverride: Float? = null,
+  val toothOverride: Float? = null,
+  val buildupOverride: Float? = null
 )
 
 data class UndoActionItem(
   val layerId: String,
-  val stroke: PencilStroke,
-  val isErased: Boolean = false
-)
+  val stroke: PencilStroke? = null,
+  val isErased: Boolean = false,
+  val batchLayerBefore: List<PencilStroke>? = null,
+  val batchLayerAfter: List<PencilStroke>? = null
+) {
+  val isBatch: Boolean get() = batchLayerBefore != null && batchLayerAfter != null
+}
 
 data class Keyframe(
   val time: Float,
@@ -765,6 +926,8 @@ data class Layer(
   var textAlignCenter: Boolean = true,
   var textOffsetX: Float = 0f,
   var textOffsetY: Float = 0f,
+  var isOutlineMode: Boolean = false,
+  var showBaselineGuide: Boolean = false,
 
   // Shape Layer Specific
   var shapeType: ShapeType = ShapeType.RECTANGLE,
@@ -797,49 +960,80 @@ enum class TracingFontStyle(
   val label: String,
   val categoryLabel: String,
   val sampleText: String,
-  val fontResId: Int
+  val fontResId: Int,
+  val isRtl: Boolean = false
 ) {
   HIND_SILIGURI(
     id = "hind_siliguri",
     label = "হিন্দ শিলিগুড়ি",
     categoryLabel = "বাংলা পরিষ্কার",
     sampleText = "আমার সোনার বাংলা",
-    fontResId = com.example.R.font.hind_siliguri
+    fontResId = com.example.R.font.hind_siliguri,
+    isRtl = false
   ),
   TIRO_BANGLA(
     id = "tiro_bangla",
     label = "তিরো বাংলা",
     categoryLabel = "বাংলা ক্লাসিক",
     sampleText = "সুন্দর হাতের লেখা",
-    fontResId = com.example.R.font.tiro_bangla
+    fontResId = com.example.R.font.tiro_bangla,
+    isRtl = false
   ),
   GALADA(
     id = "galada",
     label = "গালাদা ক্যালিগ্রাফি",
     categoryLabel = "বাংলা আর্টিস্টিক",
     sampleText = "কলমের জাদু",
-    fontResId = com.example.R.font.galada
+    fontResId = com.example.R.font.galada,
+    isRtl = false
+  ),
+  AMIRI(
+    id = "amiri",
+    label = "Amiri Naskh",
+    categoryLabel = "আরবি ক্লাসিক",
+    sampleText = "بسم الله الرحمن الرحيم",
+    fontResId = com.example.R.font.amiri,
+    isRtl = true
+  ),
+  AREF_RUQAA(
+    id = "aref_ruqaa",
+    label = "Aref Ruqaa",
+    categoryLabel = "আরবি রুকআহ",
+    sampleText = "فن الخط العربي",
+    fontResId = com.example.R.font.aref_ruqaa,
+    isRtl = true
+  ),
+  REEM_KUFI(
+    id = "reem_kufi",
+    label = "Reem Kufi",
+    categoryLabel = "আরবি কুফি",
+    sampleText = "سلام و جمال",
+    fontResId = com.example.R.font.reem_kufi,
+    isRtl = true
   ),
   CAVEAT(
     id = "caveat",
     label = "Caveat",
     categoryLabel = "English Hand",
     sampleText = "Beautiful Writing",
-    fontResId = com.example.R.font.caveat
+    fontResId = com.example.R.font.caveat,
+    isRtl = false
   ),
   DANCING_SCRIPT(
     id = "dancing_script",
     label = "Dancing Script",
     categoryLabel = "English Cursive",
     sampleText = "Calligraphy Art",
-    fontResId = com.example.R.font.dancing_script
+    fontResId = com.example.R.font.dancing_script,
+    isRtl = false
   ),
   PLAYFAIR_DISPLAY(
     id = "playfair_display",
     label = "Playfair Display",
     categoryLabel = "English Serif",
     sampleText = "Classic Letters",
-    fontResId = com.example.R.font.playfair_display
+    fontResId = com.example.R.font.playfair_display,
+    isRtl = false
   )
 }
 
@@ -849,13 +1043,44 @@ enum class PaperTextureType(
   val icon: String,
   val subtitle: String,
   val toothGrain: Float,
-  val fiberDensity: Float
+  val fiberDensity: Float,
+  val suggestedTintHex: Long? = null
 ) {
   SMOOTH("smooth", "ক্রিস্প আর্ট পেপার (Smooth)", "📄", "মসৃণ হট-প্রেস আর্ট পেপার", 0f, 0f),
   COLD_PRESS("cold_press", "কোল্ড-প্রেস ওয়াটারকালার (Cold-Press)", "🎨", "রাফ ওয়াটারকালার পেপারের বুনট ও খাঁজ", 0.65f, 0.45f),
   ROUGH_CHARCOAL("rough_charcoal", "খসখসে চারকোল শিট (Charcoal Sheet)", "✏️", "ভারী দানাদার গ্রাফাইট ও কয়লা স্কেচিং শিট", 0.85f, 0.65f),
-  VINTAGE_KRAFT("vintage_kraft", "ভিন্টেজ খাকি পার্চমেন্ট (Kraft Sheet)", "📜", "অ্যান্টিক ফাইবার ও ভিন্টেজ আর্ট টেক্সচার", 0.50f, 0.70f),
-  CANVAS_GRAIN("canvas_grain", "লিলেন ক্যানভাস বোর্ড (Linen Canvas)", "🖼️", "ভারী বোনা লিলেন আর্ট ক্যানভাস বোর্ড", 0.75f, 0.80f)
+  VINTAGE_KRAFT("vintage_kraft", "ভিন্টেজ খাকি পার্চমেন্ট (Kraft Sheet)", "📜", "অ্যান্টিক ফাইবার ও ভিন্টেজ আর্ট টেক্সচার", 0.50f, 0.70f, 0xFFD9C3A1),
+  CANVAS_GRAIN("canvas_grain", "লিলেন ক্যানভাস বোর্ড (Linen Canvas)", "🖼️", "ভারী বোনা লিলেন আর্ট ক্যানভাস বোর্ড", 0.75f, 0.80f),
+  TONED_TAN("toned_tan", "টোন্ড ট্যান স্কেচবুক (Toned Tan)", "🟤", "সাদা চক ও গোল্ড হাইলাইটের জন্য উষ্ণ বাদামি কাগজ", 0.58f, 0.60f, 0xFFCDB494),
+  TONED_GRAY("toned_gray", "টোন্ড মিড-গ্রে শিট (Toned Gray)", "🪨", "পোর্ট্রেট ও লাইট শেডিংয়ের জন্য ধূসর কাগজ", 0.60f, 0.52f, 0xFFA3AAB2),
+  DECKLE_COTTON("deckle_cotton", "ডেক্‌ল-এজ কটন রাগ (Deckle Cotton)", "🧵", "ছেঁড়া প্রাকৃতিক কিনারাযুক্ত হাতে বানানো কাগজ", 0.78f, 0.82f, 0xFFF7F2E8),
+  DOT_GRID("dot_grid", "ডট-গ্রিড জার্নাল (Dot Grid)", "⠿", "বুলেট জার্নাল ও মিনিমালিস্ট স্কেচবুক ডট", 0.14f, 0.10f, 0xFFFCFBF8),
+  ISOMETRIC_GRID("isometric_grid", "আইসোমেট্রিক গ্রিড (Isometric)", "◇", "আর্কিটেকচারাল ও থ্রি-ডি ডিজাইন ত্রিভুজ গ্রিড", 0.12f, 0.08f, 0xFFF9FAFB)
+}
+
+enum class PaperFrameStyle(
+  val id: String,
+  val title: String,
+  val icon: String
+) {
+  NONE("none", "সাধারণ", "▭"),
+  RING_BOUND("ring_bound", "রিং-বাউন্ড", "📓"),
+  WASHI_TAPE("washi_tape", "ওয়াশি টেপ", "🩹")
+}
+
+enum class PaperFormatPreset(
+  val id: String,
+  val label: String,
+  val subtitle: String,
+  val aspectW: Int,
+  val aspectH: Int
+) {
+  REELS_9_16("9_16", "9:16", "Reels / Shorts", 9, 16),
+  PORTRAIT_4_5("4_5", "4:5", "Instagram", 4, 5),
+  SQUARE_1_1("1_1", "1:1", "Square", 1, 1),
+  PRINT_A4("a4", "A4", "Print Sheet", 210, 297);
+
+  val ratio: Float get() = aspectW.toFloat() / aspectH.toFloat()
 }
 
 enum class ProportionGridType(

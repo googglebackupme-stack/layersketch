@@ -180,6 +180,7 @@ object GalleryExporter {
     penScale: Float = 1.0f,
     penAngle: Float = 318f,
     penStyle: PenStyle = PenStyle.DIGITAL_STYLUS,
+    autoMatchBrushTool: Boolean = true,
     speedMultiplier: Float = 1.0f,
     includeAsmrAudio: Boolean = true,
     watermarkConfig: WatermarkConfig = WatermarkConfig(),
@@ -222,8 +223,8 @@ object GalleryExporter {
       )
       saveBitmapToGallery(context, snapshotBitmap, "${videoFileName}_Art.png")
 
-      // 2. Aspect-ratio aligned video dimensions
-      val maxDim = 960f
+      // 2. Aspect-ratio aligned video dimensions (720p HD or 1080p Full HD)
+      val maxDim = reelConfig.resolution.maxDimensionPx
       val aspect = paperWidth.toFloat() / paperHeight.toFloat()
       val targetW = if (aspect >= 1f) maxDim else maxDim * aspect
       val targetH = if (aspect >= 1f) maxDim / aspect else maxDim
@@ -245,6 +246,7 @@ object GalleryExporter {
         penScale = penScale,
         penAngle = penAngle,
         penStyle = penStyle,
+        autoMatchBrushTool = autoMatchBrushTool,
         speedMultiplier = speedMultiplier,
         includeAsmrAudio = includeAsmrAudio,
         watermarkConfig = watermarkConfig,
@@ -317,6 +319,7 @@ object GalleryExporter {
     penScale: Float = 1.0f,
     penAngle: Float = 318f,
     penStyle: PenStyle = PenStyle.DIGITAL_STYLUS,
+    autoMatchBrushTool: Boolean = true,
     speedMultiplier: Float = 1.0f,
     includeAsmrAudio: Boolean = true,
     watermarkConfig: WatermarkConfig = WatermarkConfig(),
@@ -355,6 +358,7 @@ object GalleryExporter {
         penScale = penScale,
         penAngle = penAngle,
         penStyle = penStyle,
+        autoMatchBrushTool = autoMatchBrushTool,
         speedMultiplier = speedMultiplier,
         watermarkConfig = watermarkConfig,
         cameraMode = cameraMode,
@@ -445,6 +449,7 @@ object GalleryExporter {
     penScale: Float = 1.0f,
     penAngle: Float = 318f,
     penStyle: PenStyle = PenStyle.DIGITAL_STYLUS,
+    autoMatchBrushTool: Boolean = true,
     speedMultiplier: Float = 1.0f,
     watermarkConfig: WatermarkConfig = WatermarkConfig(),
     cameraMode: ExportCameraMode = ExportCameraMode.FIXED,
@@ -454,7 +459,8 @@ object GalleryExporter {
   ): EncodedVideoInfo {
     val mimeType = "video/avc"
     val frameRate = VIDEO_FPS
-    val bitRate = 2_400_000
+    val bitRate = reelConfig.resolution.bitrateBps
+    val colorGradePaint = StudioSceneRenderer.androidColorGradePaint(studioEffects.colorGrade)
 
     val format = MediaFormat.createVideoFormat(mimeType, width, height).apply {
       setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
@@ -485,7 +491,15 @@ object GalleryExporter {
     val paperHInt = placement.height.toInt().coerceAtLeast(16)
 
     // Build idle-pause-free arc-length timeline and smooth zero-phase camera path
-    val timeline = ExportCameraEngine.prepareTimeline(strokes, sourcePaperWidth, sourcePaperHeight)
+    val timeline = ExportCameraEngine.prepareTimeline(
+      rawStrokes = strokes,
+      paperWidth = sourcePaperWidth,
+      paperHeight = sourcePaperHeight,
+      enableDeskProps = studioEffects.enableAnimatedDeskProps,
+      defaultPenStyle = penStyle,
+      autoMatchBrushTool = autoMatchBrushTool,
+      durationPreset = reelConfig.durationPreset
+    )
     val cameraTrack = ExportCameraEngine.buildCameraTrack(timeline, cameraMode)
     val baseFrames = timeline.computeBaseFrameCount()
 
@@ -520,7 +534,8 @@ object GalleryExporter {
     val frameCanvas = Canvas(frameBitmap)
     val scaledBgBitmap = bgBitmap?.let { Bitmap.createScaledBitmap(it, paperWInt, paperHInt, true) }
 
-    // Pre-render the studio desk + layered paper shadow once
+    // Pre-render the real photorealistic studio desk + layered paper shadow once
+    StudioSceneRenderer.ensureDeskAssetsLoaded(context)
     val baseDeskBitmap = if (studioEffects.deskStyle != StudioDeskStyle.NONE) {
       Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { bmp ->
         val deskCanvas = Canvas(bmp)
@@ -683,8 +698,11 @@ object GalleryExporter {
             val drawElapsedSec = drawIdx / frameRate.toFloat()
             val sample = timeline.sampleAt(drawProgress)
             val cam = ExportCameraEngine.sampleCamera(cameraTrack, drawProgress, false, sourcePaperWidth, sourcePaperHeight)
+            val propState = sample.deskProp
+            val zoomOutF = if (studioEffects.enableAnimatedDeskProps) propState.zoomOutFactor else 0f
+            val effectiveZoom = DeskPropsEngine.computeZoomWithProps(cam.zoom, zoomOutF, zoomOutScale = 0.60f)
 
-            // Record exact stroke touch-down, velocity, pressure & tool type for frame-locked ASMR
+            // Record exact stroke touch-down, velocity, pressure, tool type & desk cue for frame-locked ASMR
             val isStart = sample.isPenTouching && sample.activeStrokeIndex >= 0 && sample.activeStrokeIndex != prevAudioStrokeIdx
             strokeFrames.add(
               AsmrSketchAudioGenerator.StrokeAudioFrame(
@@ -692,7 +710,8 @@ object GalleryExporter {
                 speedNorm = sample.penSpeedNorm,
                 pressure = sample.penPressure,
                 toolType = sample.activeToolType,
-                isStrokeStart = isStart
+                isStrokeStart = isStart,
+                deskCue = if (studioEffects.enableAnimatedDeskProps) propState.audioCue else DeskAudioCue.NONE
               )
             )
             if (sample.isPenTouching && sample.activeStrokeIndex >= 0) {
@@ -701,19 +720,58 @@ object GalleryExporter {
               prevAudioStrokeIdx = -1
             }
 
+            // Full-bleed seamless desk surface drawn BEFORE camera scale so zoom-out has zero seams
+            if (zoomOutF > 0.01f) {
+              StudioSceneRenderer.drawFullBleedDeskSurfaceToCanvas(
+                frameCanvas, width.toFloat(), height.toFloat(), studioEffects.deskStyle
+              )
+            }
+
             frameCanvas.save()
-            if (cam.zoom > 1.001f) {
-              val camCenterX = placement.left + cam.centerX * paperScale
-              val camCenterY = placement.top + cam.centerY * paperScale
+            val useCamTransform = kotlin.math.abs(effectiveZoom - 1.0f) > 0.001f
+            if (useCamTransform) {
+              val targetPaperCx = cam.centerX + (sourcePaperWidth / 2f - cam.centerX) * zoomOutF
+              val targetPaperCy = cam.centerY + (sourcePaperHeight / 2f - cam.centerY) * zoomOutF
+              val camCenterX = placement.left + targetPaperCx * paperScale
+              val camCenterY = placement.top + targetPaperCy * paperScale
               frameCanvas.translate(width / 2f, height / 2f)
-              frameCanvas.scale(cam.zoom, cam.zoom)
+              frameCanvas.scale(effectiveZoom, effectiveZoom)
               frameCanvas.translate(-camCenterX, -camCenterY)
             }
 
-            baseDeskBitmap?.let { frameCanvas.drawBitmap(it, 0f, 0f, null) }
+            val (parX, parY) = StudioSceneRenderer.computePaperParallax(
+              cam.centerX, cam.centerY, sourcePaperWidth, sourcePaperHeight,
+              studioEffects.enablePaperParallax && zoomOutF < 0.15f
+            )
+            val parPlacement = placement.copy(
+              left = placement.left + parX * paperScale,
+              top = placement.top + parY * paperScale
+            )
+
+            if (zoomOutF > 0.01f) {
+              StudioSceneRenderer.drawPaperShadowOnlyToCanvas(
+                frameCanvas, width.toFloat(), height.toFloat(), parPlacement, studioEffects.deskStyle
+              )
+            } else {
+              baseDeskBitmap?.let { frameCanvas.drawBitmap(it, 0f, 0f, null) }
+            }
+
+            if (studioEffects.enableAnimatedDeskProps && zoomOutF > 0.02f) {
+              timeline.deskPropInventory?.let { inv ->
+                StudioDeskPropsRenderer.drawPropsToCanvas(
+                  canvas = frameCanvas,
+                  inventory = inv,
+                  placement = parPlacement,
+                  deskStyle = studioEffects.deskStyle,
+                  propState = propState,
+                  alpha = (zoomOutF * 1.15f).coerceIn(0f, 1f),
+                  context = context
+                )
+              }
+            }
 
             frameCanvas.save()
-            frameCanvas.translate(placement.left, placement.top)
+            frameCanvas.translate(parPlacement.left, parPlacement.top)
             if (placement.cornerRadius > 0.5f) frameCanvas.clipPath(paperClipPath)
             else frameCanvas.clipRect(0f, 0f, placement.width, placement.height)
 
@@ -742,20 +800,41 @@ object GalleryExporter {
             }
             frameCanvas.restore()
 
-            StudioSceneRenderer.drawPaperBorderToCanvas(frameCanvas, placement, studioEffects.deskStyle)
+            StudioSceneRenderer.drawPaperBorderToCanvas(frameCanvas, parPlacement, studioEffects.deskStyle)
 
             if (includePenAnimation && !timeline.isEmpty) {
               sample.penTip?.let { tip ->
-                val penTipX = placement.left + tip.x * paperScale
-                val penTipY = placement.top + tip.y * paperScale
-                val adjustedPenScale = (paperScale * 1.35f * penScale) / cam.zoom.coerceIn(1.0f, 1.35f)
+                val penTipX = parPlacement.left + tip.x * paperScale
+                val penTipY = parPlacement.top + tip.y * paperScale
+                val adjustedPenScale = (paperScale * 1.35f * penScale) / effectiveZoom.coerceIn(0.85f, 1.35f)
+                val liftScale = 1f + propState.penLiftFactor * 0.14f
+                if (studioEffects.enableDynamicHandShadow) {
+                  StudioSceneRenderer.drawDynamicHandShadowToCanvas(
+                    canvas = frameCanvas,
+                    tipX = penTipX + propState.penLiftFactor * 12f * paperScale,
+                    tipY = penTipY + propState.penLiftFactor * 16f * paperScale,
+                    scale = adjustedPenScale * liftScale,
+                    isTouching = sample.isPenTouching && !propState.isTransitioning,
+                    speedNorm = sample.penSpeedNorm
+                  )
+                }
+                propState.dipTintColorArgb?.let { dipArgb ->
+                  if (propState.isTransitioning) {
+                    StudioDeskPropsRenderer.drawDipTipTintToCanvas(frameCanvas, penTipX, penTipY, dipArgb, adjustedPenScale * 14f)
+                  }
+                }
+                val activeGradeCode = (sample.activePartialStroke ?: sample.completedStrokes.lastOrNull())?.pencilGrade
+                val fallbackStyle = if (autoMatchBrushTool && activeGradeCode != null) {
+                  PenStyle.fromDrawingTool(com.example.model.PencilPalette.getGrade(activeGradeCode).toolType)
+                } else penStyle
+                val effectivePenStyle = propState.displayPenStyle ?: fallbackStyle
                 PenStylusRenderer.drawPenToCanvas(
                   canvas = frameCanvas,
                   tipX = penTipX,
                   tipY = penTipY,
-                  scale = adjustedPenScale,
+                  scale = adjustedPenScale * liftScale,
                   angleDegrees = penAngle,
-                  penStyle = penStyle,
+                  penStyle = effectivePenStyle,
                   isTouching = sample.isPenTouching,
                   speedNorm = sample.penSpeedNorm,
                   tiltOffsetDeg = sample.penTiltDeltaDeg
@@ -763,6 +842,7 @@ object GalleryExporter {
               }
             }
             frameCanvas.restore()
+            StudioSceneRenderer.drawZoomOutDepthFocusToCanvas(frameCanvas, width.toFloat(), height.toFloat(), zoomOutF)
 
             if (studioEffects.enableStudioLighting) {
               StudioSceneRenderer.drawStudioLightingAndVignetteToCanvas(frameCanvas, width.toFloat(), height.toFloat())
@@ -865,7 +945,7 @@ object GalleryExporter {
         }
 
         val surfaceCanvas = inputSurface.lockHardwareCanvas()
-        surfaceCanvas.drawBitmap(frameBitmap, 0f, 0f, null)
+        surfaceCanvas.drawBitmap(frameBitmap, 0f, 0f, colorGradePaint)
         inputSurface.unlockCanvasAndPost(surfaceCanvas)
 
         while (true) {
@@ -1129,6 +1209,91 @@ object GalleryExporter {
         }
         for (gy in 0 until countY) {
           canvas.drawLine(0f, gy * weaveStep, paperWidth.toFloat(), gy * weaveStep, fiberPaint)
+        }
+      }
+      com.example.model.PaperTextureType.TONED_TAN,
+      com.example.model.PaperTextureType.TONED_GRAY -> {
+        val step = 15f
+        val countX = (paperWidth / step).toInt().coerceAtMost(90)
+        val countY = (paperHeight / step).toInt().coerceAtMost(150)
+        for (gx in 0 until countX) {
+          for (gy in 0 until countY) {
+            val hash = (gx * 37199 + gy * 12473 + 29)
+            val px = gx * step + (hash % 9 - 4) * 1.1f
+            val py = gy * step + ((hash / 9) % 9 - 4) * 1.1f
+            if (hash % 4 == 0) {
+              darkPitPaint.alpha = 18
+              canvas.drawCircle(px, py, 0.9f, darkPitPaint)
+            } else if (hash % 7 == 0) {
+              whiteCrestPaint.alpha = 26
+              canvas.drawCircle(px + 1f, py + 1f, 0.8f, whiteCrestPaint)
+            }
+          }
+        }
+      }
+      com.example.model.PaperTextureType.DECKLE_COTTON -> {
+        val step = 14f
+        val countX = (paperWidth / step).toInt().coerceAtMost(96)
+        val countY = (paperHeight / step).toInt().coerceAtMost(150)
+        for (gx in 0 until countX) {
+          for (gy in 0 until countY) {
+            val hash = (gx * 52999 + gy * 15401 + 7)
+            val px = gx * step + (hash % 9 - 4) * 1.2f
+            val py = gy * step + ((hash / 9) % 9 - 4) * 1.2f
+            if (hash % 5 in 1..2) {
+              darkPitPaint.alpha = 15
+              canvas.drawCircle(px, py, 1.1f, darkPitPaint)
+            }
+          }
+        }
+        // Organic torn deckle border shading around outer paper edge
+        val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+          style = Paint.Style.STROKE
+          strokeWidth = 6f
+          color = android.graphics.Color.argb(38, 120, 102, 82)
+        }
+        val path = Path()
+        path.moveTo(0f, 0f)
+        for (x in 0..paperWidth step 18) path.lineTo(x.toFloat(), ((x * 31) % 7).toFloat())
+        for (y in 0..paperHeight step 18) path.lineTo((paperWidth - ((y * 23) % 7)).toFloat(), y.toFloat())
+        for (x in paperWidth downTo 0 step 18) path.lineTo(x.toFloat(), (paperHeight - ((x * 19) % 7)).toFloat())
+        for (y in paperHeight downTo 0 step 18) path.lineTo(((y * 29) % 7).toFloat(), y.toFloat())
+        path.close()
+        canvas.drawPath(path, edgePaint)
+      }
+      com.example.model.PaperTextureType.DOT_GRID -> {
+        val spacing = (minOf(paperWidth, paperHeight) / 18f).coerceIn(22f, 54f)
+        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+          color = android.graphics.Color.argb(95, 100, 116, 139)
+        }
+        var y = spacing
+        while (y < paperHeight - spacing * 0.4f) {
+          var x = spacing
+          while (x < paperWidth - spacing * 0.4f) {
+            canvas.drawCircle(x, y, (spacing * 0.045f).coerceIn(1.3f, 2.4f), dotPaint)
+            x += spacing
+          }
+          y += spacing
+        }
+      }
+      com.example.model.PaperTextureType.ISOMETRIC_GRID -> {
+        val spacing = (minOf(paperWidth, paperHeight) / 12f).coerceIn(32f, 76f)
+        val isoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+          color = android.graphics.Color.argb(56, 100, 116, 139)
+          strokeWidth = 0.9f
+        }
+        var x = spacing
+        while (x < paperWidth) {
+          canvas.drawLine(x, 0f, x, paperHeight.toFloat(), isoPaint)
+          x += spacing
+        }
+        val slope = 0.577f // tan(30°)
+        val totalSpan = paperHeight + paperWidth * slope
+        var y0 = -paperWidth * slope
+        while (y0 < totalSpan) {
+          canvas.drawLine(0f, y0, paperWidth.toFloat(), y0 + paperWidth * slope, isoPaint)
+          canvas.drawLine(0f, y0 + paperWidth * slope, paperWidth.toFloat(), y0, isoPaint)
+          y0 += spacing
         }
       }
       com.example.model.PaperTextureType.SMOOTH -> {}
