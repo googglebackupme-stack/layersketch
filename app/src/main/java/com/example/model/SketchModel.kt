@@ -878,7 +878,10 @@ data class PencilStroke(
   val buildupOverride: Float? = null,
   // Phase 1: full immutable brush parameter snapshot + timestamped fill operation
   val brushSnapshot: BrushParamSnapshot? = null,
-  val fillOp: FillOperationData? = null
+  val fillOp: FillOperationData? = null,
+  // Phase 2: paste reveal group & timestamp for smooth video replay at paste moment
+  val pasteRevealGroupId: String? = null,
+  val pasteTimestampMs: Long = 0L
 ) {
   val isFillOperation: Boolean get() = fillOp != null
 }
@@ -890,9 +893,14 @@ data class UndoActionItem(
   val batchLayerBefore: List<PencilStroke>? = null,
   val batchLayerAfter: List<PencilStroke>? = null,
   // When predictive stroke converts a rough stroke into a clean shape, 1st undo restores this exact original
-  val replacedOriginalStroke: PencilStroke? = null
+  val replacedOriginalStroke: PencilStroke? = null,
+  // Phase 2: full canvas/layer snapshot for single-step undo of group ops, adjustments, crop & resize
+  val snapshotBefore: CanvasStateSnapshot? = null,
+  val snapshotAfter: CanvasStateSnapshot? = null,
+  val actionLabelBn: String? = null
 ) {
   val isBatch: Boolean get() = batchLayerBefore != null && batchLayerAfter != null
+  val isFullSnapshot: Boolean get() = snapshotBefore != null && snapshotAfter != null
 }
 
 data class Keyframe(
@@ -959,7 +967,18 @@ data class Layer(
   // Alpha Lock, Clipping Mask & Blend Mode
   var isAlphaLocked: Boolean = false,
   var isClippingMask: Boolean = false,
-  var blendMode: LayerBlendMode = LayerBlendMode.NORMAL
+  var blendMode: LayerBlendMode = LayerBlendMode.NORMAL,
+
+  // Phase 2: Pro Layer Tools (groups, color labels, adjustments) & Scanned Sketch Metadata
+  var isGroup: Boolean = false,
+  var parentGroupId: String? = null,
+  var isGroupExpanded: Boolean = true,
+  var labelColorHex: Long? = null,
+  var adjustment: LayerAdjustmentParams = LayerAdjustmentParams(),
+  var isScannedLayer: Boolean = false,
+  var isTracingReference: Boolean = false,
+  var includeRefInExport: Boolean = false,
+  var addedAtMs: Long = 0L
 )
 
 enum class TracingFontStyle(

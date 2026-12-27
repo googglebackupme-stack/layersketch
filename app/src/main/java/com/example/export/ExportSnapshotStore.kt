@@ -32,6 +32,7 @@ import com.example.model.TargetDurationPreset
 import com.example.model.ThumbnailPosition
 import com.example.model.ThumbnailStyle
 import com.example.model.ThumbnailTextConfig
+import com.example.model.TimelineLayerEvent
 import com.example.model.VideoColorGrade
 import com.example.model.VideoResolution
 import com.example.model.WatermarkConfig
@@ -65,7 +66,8 @@ data class ImmutableExportSnapshot(
   val studioEffects: StudioExportEffects,
   val reelConfig: ReelExportPackage,
   val durationLabel: String,
-  val startedAtMs: Long = System.currentTimeMillis()
+  val startedAtMs: Long = System.currentTimeMillis(),
+  val timelineEvents: List<TimelineLayerEvent> = emptyList()
 ) {
   fun toBgLayerList(): List<Layer> = listOf(
     Layer(
@@ -106,7 +108,8 @@ data class ImmutableExportSnapshot(
       cameraMode: ExportCameraMode,
       studioEffects: StudioExportEffects,
       reelConfig: ReelExportPackage,
-      durationLabel: String
+      durationLabel: String,
+      timelineEvents: List<TimelineLayerEvent> = emptyList()
     ): ImmutableExportSnapshot {
       val bgLayer = layers.find { it.type == LayerType.BACKGROUND }
       val resolvedTex = bgLayer?.paperTexture ?: PaperTextureType.COLD_PRESS
@@ -148,7 +151,8 @@ data class ImmutableExportSnapshot(
           thumbnailTextConfig = reelConfig.thumbnailTextConfig.copy()
         ),
         durationLabel = durationLabel,
-        startedAtMs = System.currentTimeMillis()
+        startedAtMs = System.currentTimeMillis(),
+        timelineEvents = timelineEvents.toList()
       )
     }
   }
@@ -272,6 +276,13 @@ object ExportSnapshotStore {
           strokesArr.put(DraftSerializer.encodeStroke(stroke))
         }
         put("strokes", strokesArr)
+        if (snapshot.timelineEvents.isNotEmpty()) {
+          val evArr = JSONArray()
+          for (ev in snapshot.timelineEvents) {
+            evArr.put(DraftSerializer.encodeTimelineEvent(ev))
+          }
+          put("timelineEvents", evArr)
+        }
       }
 
       snapshotFile(context).writeText(root.toString())
@@ -321,6 +332,12 @@ object ExportSnapshotStore {
       for (i in 0 until strokesArr.length()) {
         val sObj = strokesArr.optJSONObject(i) ?: continue
         strokes.add(DraftSerializer.decodeStroke(sObj))
+      }
+      val evArr = root.optJSONArray("timelineEvents") ?: JSONArray()
+      val timelineEvents = ArrayList<TimelineLayerEvent>(evArr.length())
+      for (i in 0 until evArr.length()) {
+        val eObj = evArr.optJSONObject(i) ?: continue
+        DraftSerializer.decodeTimelineEvent(eObj)?.let { timelineEvents.add(it) }
       }
 
       ImmutableExportSnapshot(
@@ -405,7 +422,8 @@ object ExportSnapshotStore {
           )
         ),
         durationLabel = root.optString("durationLabel", ""),
-        startedAtMs = root.optLong("startedAtMs", System.currentTimeMillis())
+        startedAtMs = root.optLong("startedAtMs", System.currentTimeMillis()),
+        timelineEvents = timelineEvents
       )
     } catch (_: Exception) {
       null

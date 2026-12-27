@@ -86,7 +86,14 @@ object SelectionTransformEngine {
     if (polygon.size < 3) return emptySet()
     val result = LinkedHashSet<String>()
     for (stroke in strokes) {
-      if (stroke.isEraser || stroke.points.isEmpty()) continue
+      if (stroke.isEraser) continue
+      if (stroke.isFillOperation) {
+        if (fillOpIntersectsLasso(stroke, polygon)) {
+          result.add(stroke.id)
+        }
+        continue
+      }
+      if (stroke.points.isEmpty()) continue
       var insideCount = 0
       var sumX = 0f
       var sumY = 0f
@@ -107,7 +114,14 @@ object SelectionTransformEngine {
     if (rect.width < 6f || rect.height < 6f) return emptySet()
     val result = LinkedHashSet<String>()
     for (stroke in strokes) {
-      if (stroke.isEraser || stroke.points.isEmpty()) continue
+      if (stroke.isEraser) continue
+      if (stroke.isFillOperation) {
+        if (fillOpIntersectsRect(stroke, rect)) {
+          result.add(stroke.id)
+        }
+        continue
+      }
+      if (stroke.points.isEmpty()) continue
       var insideCount = 0
       var sumX = 0f
       var sumY = 0f
@@ -124,6 +138,56 @@ object SelectionTransformEngine {
     return result
   }
 
+  private fun fillOpBounds(stroke: PencilStroke): Rect? {
+    val fop = stroke.fillOp ?: return null
+    return when (fop.kind) {
+      com.example.model.FillOpKind.LASSO -> {
+        if (fop.clipPolygon.isEmpty()) null else {
+          var minX = Float.POSITIVE_INFINITY
+          var minY = Float.POSITIVE_INFINITY
+          var maxX = Float.NEGATIVE_INFINITY
+          var maxY = Float.NEGATIVE_INFINITY
+          for (p in fop.clipPolygon) {
+            if (p.x < minX) minX = p.x
+            if (p.y < minY) minY = p.y
+            if (p.x > maxX) maxX = p.x
+            if (p.y > maxY) maxY = p.y
+          }
+          Rect(minX, minY, max(maxX, minX + 16f), max(maxY, minY + 16f))
+        }
+      }
+      com.example.model.FillOpKind.FLOOD -> {
+        Rect(0f, 0f, fop.sourceWidth.coerceAtLeast(32f), fop.sourceHeight.coerceAtLeast(32f))
+      }
+      com.example.model.FillOpKind.GRADIENT -> {
+        val minX = min(fop.gradStartX, fop.gradEndX)
+        val minY = min(fop.gradStartY, fop.gradEndY)
+        val maxX = max(fop.gradStartX, fop.gradEndX)
+        val maxY = max(fop.gradStartY, fop.gradEndY)
+        Rect(minX, minY, max(maxX, minX + 24f), max(maxY, minY + 24f))
+      }
+    }
+  }
+
+  private fun fillOpIntersectsRect(stroke: PencilStroke, rect: Rect): Boolean {
+    val fop = stroke.fillOp ?: return false
+    if (rect.contains(Offset(fop.tapX, fop.tapY))) return true
+    val b = fillOpBounds(stroke) ?: return false
+    return b.overlaps(rect)
+  }
+
+  private fun fillOpIntersectsLasso(stroke: PencilStroke, polygon: List<Offset>): Boolean {
+    val fop = stroke.fillOp ?: return false
+    if (isPointInPolygon(Offset(fop.tapX, fop.tapY), polygon)) return true
+    if (fop.clipPolygon.any { isPointInPolygon(it, polygon) }) return true
+    val b = fillOpBounds(stroke) ?: return false
+    return isPointInPolygon(b.center, polygon) ||
+      isPointInPolygon(b.topLeft, polygon) ||
+      isPointInPolygon(b.topRight, polygon) ||
+      isPointInPolygon(b.bottomLeft, polygon) ||
+      isPointInPolygon(b.bottomRight, polygon)
+  }
+
   fun computeBounds(strokes: List<PencilStroke>, selectedIds: Set<String>): Rect? {
     var minX = Float.POSITIVE_INFINITY
     var minY = Float.POSITIVE_INFINITY
@@ -132,6 +196,17 @@ object SelectionTransformEngine {
     var found = false
     for (s in strokes) {
       if (s.id !in selectedIds) continue
+      if (s.isFillOperation) {
+        val fb = fillOpBounds(s)
+        if (fb != null) {
+          found = true
+          if (fb.left < minX) minX = fb.left
+          if (fb.top < minY) minY = fb.top
+          if (fb.right > maxX) maxX = fb.right
+          if (fb.bottom > maxY) maxY = fb.bottom
+        }
+        continue
+      }
       val pad = (s.width * 0.6f).coerceAtLeast(8f)
       for (sp in s.points) {
         found = true
@@ -177,11 +252,78 @@ object SelectionTransformEngine {
         timestampMs = sp.timestampMs
       )
     }
+    val transformedFill = stroke.fillOp?.let { fop ->
+      val newTap = transformPoint(Offset(fop.tapX, fop.tapY), center, session)
+      val newStart = transformPoint(Offset(fop.gradStartX, fop.gradStartY), center, session)
+      val newEnd = transformPoint(Offset(fop.gradEndX, fop.gradEndY), center, session)
+      val newPoly = fop.clipPolygon.map { transformPoint(it, center, session) }
+      val newMask = if (fop.maskPngBase64 != null && session.hasTransformDelta) {
+        com.example.model.SketchClipboard.transformFillMaskBase64(
+          base64 = fop.maskPngBase64,
+          srcW = fop.sourceWidth,
+          srcH = fop.sourceHeight,
+          dstW = fop.sourceWidth,
+          dstH = fop.sourceHeight,
+          dx = session.tx,
+          dy = session.ty,
+          scaleX = if (session.isFlippedH) -session.scaleX else session.scaleX,
+          scaleY = if (session.isFlippedV) -session.scaleY else session.scaleY,
+          rotationDeg = session.rotationDeg,
+          pivotX = center.x,
+          pivotY = center.y
+        )
+      } else {
+        fop.maskPngBase64
+      }
+      fop.copy(
+        tapX = newTap.x,
+        tapY = newTap.y,
+        gradStartX = newStart.x,
+        gradStartY = newStart.y,
+        gradEndX = newEnd.x,
+        gradEndY = newEnd.y,
+        clipPolygon = newPoly,
+        maskPngBase64 = newMask
+      )
+    }
     return stroke.copy(
       id = newId,
       points = transformedPts,
+      fillOp = transformedFill,
       width = (stroke.width * avgScale).coerceIn(1.0f, 180f)
     )
+  }
+
+  /**
+   * Copies currently selected strokes (including any pending transform delta) into the
+   * app-session [com.example.model.SketchClipboard] so paste works across drafts.
+   */
+  fun copySelectionToClipboard(
+    strokes: List<PencilStroke>,
+    session: SelectionSessionState,
+    sourceLayerName: String = ""
+  ): Int {
+    if (!session.hasSelection) return 0
+    val copied = strokes.filter { it.id in session.selectedStrokeIds }
+      .map { transformStroke(it, session, newId = it.id) }
+    if (copied.isEmpty()) return 0
+    val bounds = computeBounds(copied, copied.map { it.id }.toSet()) ?: session.baseBounds ?: return 0
+    com.example.model.SketchClipboard.copy(copied, bounds, sourceLayerName)
+    return copied.size
+  }
+
+  /**
+   * Copies selected strokes to the session clipboard and removes them from the list.
+   */
+  fun cutSelectionToClipboard(
+    strokes: List<PencilStroke>,
+    session: SelectionSessionState,
+    sourceLayerName: String = ""
+  ): Pair<List<PencilStroke>, Int> {
+    val count = copySelectionToClipboard(strokes, session, sourceLayerName)
+    if (count == 0) return strokes to 0
+    val remaining = strokes.filterNot { it.id in session.selectedStrokeIds }
+    return remaining to count
   }
 
   fun duplicateSelectedStrokes(
@@ -197,7 +339,23 @@ object SelectionTransformEngine {
         val dupId = UUID.randomUUID().toString()
         val committed = transformStroke(s, session, newId = dupId)
         val shifted = committed.copy(
-          points = committed.points.map { it.copy(offset = it.offset + Offset(offsetPx, offsetPx)) }
+          points = committed.points.map { it.copy(offset = it.offset + Offset(offsetPx, offsetPx)) },
+          fillOp = committed.fillOp?.let { fop ->
+            fop.copy(
+              tapX = fop.tapX + offsetPx,
+              tapY = fop.tapY + offsetPx,
+              gradStartX = fop.gradStartX + offsetPx,
+              gradStartY = fop.gradStartY + offsetPx,
+              gradEndX = fop.gradEndX + offsetPx,
+              gradEndY = fop.gradEndY + offsetPx,
+              clipPolygon = fop.clipPolygon.map { it + Offset(offsetPx, offsetPx) },
+              maskPngBase64 = fop.maskPngBase64?.let { b64 ->
+                com.example.model.SketchClipboard.transformFillMaskBase64(
+                  b64, fop.sourceWidth, fop.sourceHeight, fop.sourceWidth, fop.sourceHeight, offsetPx, offsetPx
+                )
+              }
+            )
+          }
         )
         result.add(shifted)
         newIds.add(dupId)

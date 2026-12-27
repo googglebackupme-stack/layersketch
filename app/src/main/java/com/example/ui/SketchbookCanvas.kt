@@ -54,6 +54,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -254,7 +255,8 @@ fun drawSingleLayerIsolated(
   isDarkBackground: Boolean = false,
   cachedBitmap: ImageBitmap? = null,
   paperTexture: PaperTextureType = PaperTextureType.COLD_PRESS,
-  selectionSession: SelectionSessionState? = null
+  selectionSession: SelectionSessionState? = null,
+  colorFilterOverride: androidx.compose.ui.graphics.ColorFilter? = null
 ) {
   val anim = calculateLayerAnimatedTransform(layer, timeSeconds)
 
@@ -280,7 +282,8 @@ fun drawSingleLayerIsolated(
                 dstOffset = IntOffset.Zero,
                 dstSize = IntSize(paperWidth.toInt().coerceAtLeast(1), paperHeight.toInt().coerceAtLeast(1)),
                 alpha = layerAlpha,
-                blendMode = layerBlend
+                blendMode = layerBlend,
+                colorFilter = colorFilterOverride
               )
             } else if (layer.isAlphaLocked && layer.strokes.size > 1) {
               // Base stroke drawn normally to define silhouette
@@ -315,11 +318,12 @@ fun drawSingleLayerIsolated(
 
               drawScope.rotate(layer.imageRotation, Offset(centerX, centerY)) {
                 drawScope.drawImage(
-                  image = bmp,
+                  image = cachedBitmap ?: bmp,
                   dstOffset = IntOffset((centerX - targetW / 2f).toInt(), (centerY - targetH / 2f).toInt()),
                   dstSize = IntSize(targetW.toInt(), targetH.toInt()),
                   alpha = layerAlpha,
-                  blendMode = layerBlend
+                  blendMode = layerBlend,
+                  colorFilter = colorFilterOverride
                 )
               }
             }
@@ -653,7 +657,11 @@ fun SketchbookCanvas(
   onGuideStateChange: (PrecisionGuideState) -> Unit = {},
   predictiveStrokeEnabled: Boolean = true,
   onPredictiveStrokeCompleted: (rawOriginal: PencilStroke, cleanShape: PencilStroke) -> Unit = { _, c -> onStrokeCompleted(c) },
-  onPredictiveShapeRecognized: (RecognizedShapeKind) -> Unit = {}
+  onPredictiveShapeRecognized: (RecognizedShapeKind) -> Unit = {},
+  // Phase 2: Clipboard cut/copy/paste & feedback
+  onPasteToNewLayer: (List<PencilStroke>) -> Unit = {},
+  onSelectionMessage: (String) -> Unit = {},
+  onRecordPasteEvent: (layerId: String, strokeIds: List<String>) -> Unit = { _, _ -> }
 ) {
   val paperWidth = canvasSize.width
   val paperHeight = canvasSize.height
@@ -762,6 +770,7 @@ fun SketchbookCanvas(
   val cachedLayerBitmaps: Map<String, ImageBitmap> = remember(
     canvasRevision,
     layers.size,
+    layers.map { "${it.id}_${it.adjustment.hashCode()}" },
     paperWidth.toInt(),
     paperHeight.toInt(),
     cachedEffectivePaperTexture
@@ -773,10 +782,30 @@ fun SketchbookCanvas(
     val bh = (ph * cacheScale).toInt().coerceAtLeast(1)
     val result = HashMap<String, ImageBitmap>()
     for (layer in layers) {
+      if (layer.isGroup) continue
+      if (layer.type == LayerType.IMAGE && layer.imageBitmap != null && !layer.adjustment.isIdentity) {
+        val sig = layer.imageBitmap.hashCode() xor layer.adjustment.hashCode()
+        val existing = layerStrokeCache[layer.id]
+        if (existing != null && existing.signature == sig) {
+          result[layer.id] = existing.bitmap
+        } else {
+          try {
+            val adj = LayerAdjustmentEngine.applyAdjustmentsToBitmap(
+              layer.imageBitmap!!.asAndroidBitmap(),
+              layer.adjustment
+            )
+            val img = adj.asImageBitmap()
+            layerStrokeCache[layer.id] = LayerStrokeCacheEntry(sig, img)
+            result[layer.id] = img
+          } catch (_: Exception) {}
+        }
+        continue
+      }
       if (layer.type != LayerType.DRAWING || layer.isAlphaLocked || layer.strokes.isEmpty()) continue
       val sig = layer.strokes.fold(layer.strokes.size) { acc, s -> acc * 31 + s.id.hashCode() } xor
         (pw * 7919 + ph) xor
-        (cachedEffectivePaperTexture.ordinal * 1000033)
+        (cachedEffectivePaperTexture.ordinal * 1000033) xor
+        layer.adjustment.hashCode()
       val existing = layerStrokeCache[layer.id]
       if (existing != null && existing.signature == sig) {
         result[layer.id] = existing.bitmap
@@ -793,7 +822,12 @@ fun SketchbookCanvas(
             paperTexture = cachedEffectivePaperTexture,
             eraseAsClear = true
           )
-          val img = bmp.asImageBitmap()
+          val finalBmp = if (!layer.adjustment.isIdentity) {
+            val adjusted = LayerAdjustmentEngine.applyAdjustmentsToBitmap(bmp, layer.adjustment)
+            bmp.recycle()
+            adjusted
+          } else bmp
+          val img = finalBmp.asImageBitmap()
           layerStrokeCache[layer.id] = LayerStrokeCacheEntry(sig, img)
           result[layer.id] = img
         } catch (_: Exception) {
@@ -1749,23 +1783,87 @@ fun SketchbookCanvas(
                   selectionSession = if (selectionSession.hasSelection) selectionSession else null
                 )
               } else {
-                for (layer in layers.reversed()) {
-                  if (!layer.visible) continue
-                  val isSelTarget = selectionSession.hasSelection && layer.id == activeLayer?.id
-                  drawSingleLayerIsolated(
-                    this,
-                    layer,
-                    currentTime,
-                    paperWidth,
-                    paperHeight,
-                    tracingTypefaceMap,
-                    textMeasurer,
-                    tracingFontFamilyMap,
-                    isDarkPaper,
-                    cachedBitmap = if (isSelTarget) null else cachedLayerBitmaps[layer.id],
-                    paperTexture = cachedEffectivePaperTexture,
-                    selectionSession = if (isSelTarget) selectionSession else null
-                  )
+                val units = LayerGroupOps.buildBottomToTopRenderUnits(layers, includeHidden = false)
+                for (unit in units) {
+                  when (unit) {
+                    is LayerGroupOps.RenderUnit.Single -> {
+                      val layer = unit.layer
+                      val isSelTarget = selectionSession.hasSelection && layer.id == activeLayer?.id
+                      val cf = if (layer.adjustment.hasColorFilter && layer.type == LayerType.DRAWING && (isSelTarget || layer.isAlphaLocked)) {
+                        androidx.compose.ui.graphics.ColorFilter.colorMatrix(
+                          androidx.compose.ui.graphics.ColorMatrix(LayerAdjustmentEngine.buildColorMatrix(layer.adjustment).array)
+                        )
+                      } else null
+                      drawSingleLayerIsolated(
+                        this,
+                        layer,
+                        currentTime,
+                        paperWidth,
+                        paperHeight,
+                        tracingTypefaceMap,
+                        textMeasurer,
+                        tracingFontFamilyMap,
+                        isDarkPaper,
+                        cachedBitmap = if (isSelTarget) null else cachedLayerBitmaps[layer.id],
+                        paperTexture = cachedEffectivePaperTexture,
+                        selectionSession = if (isSelTarget) selectionSession else null,
+                        colorFilterOverride = cf
+                      )
+                    }
+                    is LayerGroupOps.RenderUnit.Group -> {
+                      val grp = unit.group
+                      val needsLayer = LayerGroupOps.needsOffscreenComposite(grp)
+                      if (needsLayer) {
+                        val grpPaint = androidx.compose.ui.graphics.Paint().apply {
+                          alpha = grp.opacity.coerceIn(0f, 1f)
+                          blendMode = grp.blendMode.composeBlendMode
+                          if (grp.adjustment.hasColorFilter) {
+                            colorFilter = androidx.compose.ui.graphics.ColorFilter.colorMatrix(
+                              androidx.compose.ui.graphics.ColorMatrix(LayerAdjustmentEngine.buildColorMatrix(grp.adjustment).array)
+                            )
+                          }
+                        }
+                        val bounds = androidx.compose.ui.geometry.Rect(0f, 0f, paperWidth, paperHeight)
+                        drawContext.canvas.saveLayer(bounds, grpPaint)
+                        for (child in unit.childrenBottomToTop) {
+                          val isSelTarget = selectionSession.hasSelection && child.id == activeLayer?.id
+                          drawSingleLayerIsolated(
+                            this,
+                            child,
+                            currentTime,
+                            paperWidth,
+                            paperHeight,
+                            tracingTypefaceMap,
+                            textMeasurer,
+                            tracingFontFamilyMap,
+                            isDarkPaper,
+                            cachedBitmap = if (isSelTarget) null else cachedLayerBitmaps[child.id],
+                            paperTexture = cachedEffectivePaperTexture,
+                            selectionSession = if (isSelTarget) selectionSession else null
+                          )
+                        }
+                        drawContext.canvas.restore()
+                      } else {
+                        for (child in unit.childrenBottomToTop) {
+                          val isSelTarget = selectionSession.hasSelection && child.id == activeLayer?.id
+                          drawSingleLayerIsolated(
+                            this,
+                            child,
+                            currentTime,
+                            paperWidth,
+                            paperHeight,
+                            tracingTypefaceMap,
+                            textMeasurer,
+                            tracingFontFamilyMap,
+                            isDarkPaper,
+                            cachedBitmap = if (isSelTarget) null else cachedLayerBitmaps[child.id],
+                            paperTexture = cachedEffectivePaperTexture,
+                            selectionSession = if (isSelTarget) selectionSession else null
+                          )
+                        }
+                      }
+                    }
+                  }
                 }
               }
 
@@ -2513,9 +2611,28 @@ fun SketchbookCanvas(
 
     // 3c. Selection & Transform Floating Top Mode Pill and Bottom Action Bar
     if (selectionMode != SelectionMode.OFF) {
+      val clipboardReady = com.example.model.SketchClipboard.hasContent()
       SelectionModeTopPill(
         selectionMode = selectionMode,
         selectedCount = selectionSession.selectedStrokeIds.size,
+        hasClipboard = clipboardReady,
+        onPaste = if (clipboardReady && activeLayer != null && activeLayer.type == LayerType.DRAWING && !activeLayer.locked) {
+          {
+            val pasted = com.example.model.SketchClipboard.instantiateForPaste(28f)
+            if (!pasted.isNullOrEmpty()) {
+              val before = activeLayer.strokes.toList()
+              val after = before + pasted
+              onApplySelectionBatch(activeLayer.id, before, after)
+              val pastedIds = pasted.map { it.id }.toSet()
+              onRecordPasteEvent(activeLayer.id, pasted.map { it.id })
+              selectionSession = SelectionSessionState(
+                selectedStrokeIds = pastedIds,
+                baseBounds = SelectionTransformEngine.computeBounds(after, pastedIds)
+              )
+              onSelectionMessage("${toBanglaDigits(pasted.size)}টি অংশ বসানো হয়েছে — সরিয়ে প্রয়োগ করুন")
+            }
+          }
+        } else null,
         onSelectMode = { onSelectionModeChange(it) },
         onClose = {
           selectionSession = SelectionSessionState()
@@ -2529,6 +2646,52 @@ fun SketchbookCanvas(
         SelectionTransformBottomBar(
           onFlipH = { selectionSession = selectionSession.copy(isFlippedH = !selectionSession.isFlippedH) },
           onFlipV = { selectionSession = selectionSession.copy(isFlippedV = !selectionSession.isFlippedV) },
+          onCut = {
+            val before = activeLayer.strokes.toList()
+            val (after, cutCount) = SelectionTransformEngine.cutSelectionToClipboard(
+              strokes = before,
+              session = selectionSession,
+              sourceLayerName = activeLayer.name
+            )
+            if (cutCount > 0) {
+              onApplySelectionBatch(activeLayer.id, before, after)
+              onSelectionMessage("${toBanglaDigits(cutCount)}টি অংশ কাটা হয়েছে — অন্য লেয়ার বা ড্রাফটে বসাতে পারবেন")
+            }
+            selectionSession = SelectionSessionState()
+          },
+          onCopy = {
+            val count = SelectionTransformEngine.copySelectionToClipboard(
+              strokes = activeLayer.strokes.toList(),
+              session = selectionSession,
+              sourceLayerName = activeLayer.name
+            )
+            if (count > 0) {
+              onSelectionMessage("${toBanglaDigits(count)}টি অংশ কপি হয়েছে")
+            }
+          },
+          hasClipboard = clipboardReady,
+          onPaste = {
+            val pasted = com.example.model.SketchClipboard.instantiateForPaste(28f)
+            if (!pasted.isNullOrEmpty()) {
+              val before = activeLayer.strokes.toList()
+              val after = before + pasted
+              onApplySelectionBatch(activeLayer.id, before, after)
+              val pastedIds = pasted.map { it.id }.toSet()
+              onRecordPasteEvent(activeLayer.id, pasted.map { it.id })
+              selectionSession = SelectionSessionState(
+                selectedStrokeIds = pastedIds,
+                baseBounds = SelectionTransformEngine.computeBounds(after, pastedIds)
+              )
+            }
+          },
+          onPasteToNewLayer = {
+            val pasted = com.example.model.SketchClipboard.instantiateForPaste(28f)
+            if (!pasted.isNullOrEmpty()) {
+              onPasteToNewLayer(pasted)
+              selectionSession = SelectionSessionState()
+              onSelectionModeChange(SelectionMode.OFF)
+            }
+          },
           onDuplicate = {
             val before = activeLayer.strokes.toList()
             val (after, newSel) = SelectionTransformEngine.duplicateSelectedStrokes(before, selectionSession)

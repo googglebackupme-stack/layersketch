@@ -91,13 +91,24 @@ import com.example.ui.InterruptedExportRecoveryDialog
 import kotlinx.coroutines.delay
 import com.example.model.CanvasPresets
 import com.example.model.CanvasSize
+import com.example.model.CanvasStateSnapshot
 import com.example.model.Layer
+import com.example.model.LayerAdjustmentParams
 import com.example.model.LayerType
 import com.example.model.PencilPalette
 import com.example.model.PencilStroke
+import com.example.model.ScanImportRole
 import com.example.model.StrokePoint
+import com.example.model.TimelineLayerEvent
+import com.example.model.TimelineLayerEventType
 import com.example.model.UndoActionItem
 import com.example.ui.AddShapeDialog
+import com.example.ui.CanvasCropDialog
+import com.example.ui.CanvasCropResizeEngine
+import com.example.ui.CanvasResizeSheet
+import com.example.ui.LayerAdjustmentSheet
+import com.example.ui.LayerGroupOps
+import com.example.ui.SketchScanDialog
 import com.example.ui.AddTextDialog
 import com.example.ui.BrushLibraryDialog
 import com.example.ui.CanvasSizeDialog
@@ -362,6 +373,13 @@ fun SketchbookAppScreen() {
   var recordingElapsedSeconds by remember { mutableIntStateOf(0) }
   var lastDrawActivityMs by remember { mutableLongStateOf(0L) }
   val recordedStrokesForTarget = remember { mutableStateListOf<PencilStroke>() }
+  // Phase 2: timestamped layer/group/adjustment/scan/paste events for faithful video replay & export
+  val timelineEvents = remember { mutableStateListOf<TimelineLayerEvent>() }
+  var adjustmentTargetLayerId by remember { mutableStateOf<String?>(null) }
+  var showCanvasCropDialog by remember { mutableStateOf(false) }
+  var showCanvasResizeSheet by remember { mutableStateOf(false) }
+  var showSketchScanDialog by remember { mutableStateOf(false) }
+  var isApplyingCanvasOp by remember { mutableStateOf(false) }
 
   // Safety & Warning Modals (to prevent accidental recording stop or canvas reset)
   var showRecordStopConfirmDialog by remember { mutableStateOf(false) }
@@ -463,7 +481,8 @@ fun SketchbookAppScreen() {
       cameraMode = req.cameraMode,
       studioEffects = req.studioEffects,
       reelConfig = req.reelConfig,
-      durationLabel = req.durationLabel
+      durationLabel = req.durationLabel,
+      timelineEvents = timelineEvents.toList()
     )
     val started = ExportJobManager.startExport(context, snapshot)
     if (!started) {
@@ -498,25 +517,72 @@ fun SketchbookAppScreen() {
     }
   }
 
+  val captureFullSnapshot: () -> CanvasStateSnapshot = {
+    CanvasStateSnapshot(
+      layers = LayerGroupOps.deepCopyLayers(layers.toList()),
+      activeLayerId = activeLayerId,
+      recordedStrokes = recordedStrokesForTarget.toList(),
+      timelineEvents = timelineEvents.toList(),
+      canvasSize = currentCanvasSize.copy(),
+      guideState = guideState.copy()
+    )
+  }
+
+  val restoreFullSnapshot: (CanvasStateSnapshot) -> Unit = { snap ->
+    val sizeChanged = snap.canvasSize.width != currentCanvasSize.width || snap.canvasSize.height != currentCanvasSize.height
+    layers.clear()
+    layers.addAll(LayerGroupOps.deepCopyLayers(snap.layers))
+    activeLayerId = snap.activeLayerId.takeIf { id -> layers.any { it.id == id } } ?: layers.firstOrNull()?.id.orEmpty()
+    recordedStrokesForTarget.clear()
+    recordedStrokesForTarget.addAll(snap.recordedStrokes)
+    timelineEvents.clear()
+    timelineEvents.addAll(snap.timelineEvents)
+    currentCanvasSize = snap.canvasSize.copy()
+    guideState = snap.guideState.copy()
+    canvasBackgroundImage = layers.find { it.type == LayerType.BACKGROUND }?.backgroundImageBitmap
+    canvasRevision++
+    if (sizeChanged) {
+      fitCanvasToViewport(currentCanvasSize)
+    }
+  }
+
+  val pushFullSnapshotUndo: (CanvasStateSnapshot, CanvasStateSnapshot, String) -> Unit = { before, after, labelBn ->
+    undoStack.add(
+      UndoActionItem(
+        layerId = activeLayerId,
+        snapshotBefore = before,
+        snapshotAfter = after,
+        actionLabelBn = labelBn
+      )
+    )
+    redoStack.clear()
+  }
+
   // Common Undo Handler (আগের সমস্ত হিস্টোরি স্ট্রোক এক এক করে সম্পূর্ণ মুছে ফেলার নিখুঁত সিস্টেম)
   val performUndo: () -> Unit = {
     var undone = false
     if (undoStack.isNotEmpty()) {
       val item = undoStack.removeLast()
-      val targetL = layers.find { it.id == item.layerId }
-      if (targetL != null) {
-        if (item.isBatch && item.batchLayerBefore != null && item.batchLayerAfter != null) {
-          targetL.strokes.clear()
-          targetL.strokes.addAll(item.batchLayerBefore)
-          redoStack.add(
-            UndoActionItem(
-              layerId = item.layerId,
-              batchLayerBefore = item.batchLayerBefore,
-              batchLayerAfter = item.batchLayerAfter
+      if (item.isFullSnapshot && item.snapshotBefore != null && item.snapshotAfter != null) {
+        restoreFullSnapshot(item.snapshotBefore)
+        redoStack.add(item)
+        item.actionLabelBn?.let { Toast.makeText(context, "আনডু: $it", Toast.LENGTH_SHORT).show() }
+        undone = true
+      } else {
+        val targetL = layers.find { it.id == item.layerId }
+        if (targetL != null) {
+          if (item.isBatch && item.batchLayerBefore != null && item.batchLayerAfter != null) {
+            targetL.strokes.clear()
+            targetL.strokes.addAll(item.batchLayerBefore)
+            redoStack.add(
+              UndoActionItem(
+                layerId = item.layerId,
+                batchLayerBefore = item.batchLayerBefore,
+                batchLayerAfter = item.batchLayerAfter
+              )
             )
-          )
-          undone = true
-        } else if (item.stroke != null) {
+            undone = true
+          } else if (item.stroke != null) {
           if (!item.isErased && item.replacedOriginalStroke != null) {
             // Predictive Stroke Undo (Step 1): replace crisp shape with the exact original rough stroke!
             val idx = targetL.strokes.indexOfFirst { it.id == item.stroke.id }
@@ -560,6 +626,7 @@ fun SketchbookAppScreen() {
             }
             undone = true
           }
+        }
         }
       }
     }
@@ -621,6 +688,11 @@ fun SketchbookAppScreen() {
   val performRedo: () -> Unit = {
     if (redoStack.isNotEmpty()) {
       val item = redoStack.removeLast()
+      if (item.isFullSnapshot && item.snapshotBefore != null && item.snapshotAfter != null) {
+        restoreFullSnapshot(item.snapshotAfter)
+        undoStack.add(item)
+        item.actionLabelBn?.let { Toast.makeText(context, "রিডু: $it", Toast.LENGTH_SHORT).show() }
+      } else {
       val targetL = layers.find { it.id == item.layerId }
       if (targetL != null) {
         if (item.isBatch && item.batchLayerBefore != null && item.batchLayerAfter != null) {
@@ -673,6 +745,7 @@ fun SketchbookAppScreen() {
           }
         }
         canvasRevision++
+      }
       }
     }
   }
@@ -875,7 +948,8 @@ fun SketchbookAppScreen() {
         layers = layers.toList(),
         activeLayerId = activeLayerId,
         recTargetLayerId = recTargetLayerId,
-        recordedStrokes = recordedStrokesForTarget.toList()
+        recordedStrokes = recordedStrokesForTarget.toList(),
+        timelineEvents = timelineEvents.toList()
       )
       coroutineScope.launch {
         try {
@@ -909,6 +983,8 @@ fun SketchbookAppScreen() {
         recTargetLayerId = snap.recTargetLayerId.takeIf { id -> layers.any { it.id == id } } ?: layers.firstOrNull()?.id.orEmpty()
         recordedStrokesForTarget.clear()
         recordedStrokesForTarget.addAll(snap.recordedStrokes)
+        timelineEvents.clear()
+        timelineEvents.addAll(snap.timelineEvents)
         undoStack.clear()
         redoStack.clear()
         canvasRevision++
@@ -948,6 +1024,7 @@ fun SketchbookAppScreen() {
     activeLayerId = drawLayer.id
     recTargetLayerId = drawLayer.id
     recordedStrokesForTarget.clear()
+    timelineEvents.clear()
     undoStack.clear()
     redoStack.clear()
     isLiveRecording = false
@@ -982,6 +1059,8 @@ fun SketchbookAppScreen() {
           recTargetLayerId = snap.recTargetLayerId.takeIf { id -> layers.any { it.id == id } } ?: layers.firstOrNull()?.id.orEmpty()
           recordedStrokesForTarget.clear()
           recordedStrokesForTarget.addAll(snap.recordedStrokes)
+          timelineEvents.clear()
+          timelineEvents.addAll(snap.timelineEvents)
           undoStack.clear()
           redoStack.clear()
           canvasRevision++
@@ -1148,6 +1227,9 @@ fun SketchbookAppScreen() {
         },
         onOpenSettings = {
           isSettingsSheetOpen = true
+        },
+        onScanSketch = {
+          showSketchScanDialog = true
         }
       )
     }
@@ -1462,6 +1544,44 @@ fun SketchbookAppScreen() {
           },
           onPredictiveShapeRecognized = { kind ->
             Toast.makeText(context, "নিখুঁত ${kind.labelBn} • আনডু করলে আগের দাগ ফিরবে", Toast.LENGTH_SHORT).show()
+          },
+          onPasteToNewLayer = { pastedStrokes ->
+            val before = captureFullSnapshot()
+            val newL = Layer(
+              name = "পেস্ট লেয়ার ${com.example.ui.toBanglaDigits(layers.size + 1)}",
+              type = LayerType.DRAWING,
+              strokes = androidx.compose.runtime.mutableStateListOf<PencilStroke>().apply { addAll(pastedStrokes) }
+            )
+            layers.add(0, newL)
+            activeLayerId = newL.id
+            if (isLiveRecording) {
+              timelineEvents.add(
+                TimelineLayerEvent(
+                  type = TimelineLayerEventType.PASTE_REVEAL,
+                  layerId = newL.id,
+                  timestampMs = System.currentTimeMillis(),
+                  strokeIds = pastedStrokes.map { it.id }
+                )
+              )
+            }
+            pushFullSnapshotUndo(before, captureFullSnapshot(), "নতুন লেয়ারে বসানো")
+            canvasRevision++
+            Toast.makeText(context, "নতুন লেয়ারে ${com.example.ui.toBanglaDigits(pastedStrokes.size)}টি অংশ বসানো হয়েছে", Toast.LENGTH_SHORT).show()
+          },
+          onSelectionMessage = { msg ->
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+          },
+          onRecordPasteEvent = { layerId, strokeIds ->
+            if (isLiveRecording) {
+              timelineEvents.add(
+                TimelineLayerEvent(
+                  type = TimelineLayerEventType.PASTE_REVEAL,
+                  layerId = layerId,
+                  timestampMs = System.currentTimeMillis(),
+                  strokeIds = strokeIds
+                )
+              )
+            }
           }
         )
 
@@ -1598,219 +1718,35 @@ fun SketchbookAppScreen() {
           }
         }
 
-        // 2. Right-Side Layer Drawer with Backdrop Scrim and Collapse Handle
+        // 2. Right-Side Layer Drawer (extracted to StudioLayerDrawerHost)
         if (isLayerPanelOpen) {
-          Box(modifier = Modifier.fillMaxSize().zIndex(35f)) {
-            Box(
-              modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.25f))
-                .clickable { isLayerPanelOpen = false }
-            )
-
-            Row(
-              modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .fillMaxHeight(),
-              verticalAlignment = Alignment.CenterVertically
-            ) {
-              Box(
-                modifier = Modifier
-                  .clip(RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp))
-                  .shadow(elevation = 4.dp, shape = RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp))
-                  .background(AkibukiColors.LightSurface)
-                  .border(
-                    width = 1.dp,
-                    color = AkibukiColors.LightBorder,
-                    shape = RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp)
-                  )
-                  .clickable { isLayerPanelOpen = false }
-                  .padding(horizontal = 8.dp, vertical = 14.dp),
-                contentAlignment = Alignment.Center
-              ) {
-                Column(
-                  horizontalAlignment = Alignment.CenterHorizontally,
-                  verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                  Text("▶", fontSize = 14.sp, color = AkibukiColors.LightPrimary, fontWeight = FontWeight.Bold)
-                  Text("বন্ধ", fontFamily = HindSiliguri, fontSize = 11.sp, color = AkibukiColors.LightInk, fontWeight = FontWeight.Bold)
-                }
-              }
-
-              // The Layer Panel
-              SketchbookLayerPanel(
-                layers = layers,
-                activeLayerId = activeLayerId,
-                recTargetLayerId = recTargetLayerId,
-                onSelectLayer = { activeLayerId = it },
-                onSetRecTarget = { targetId ->
-                  recTargetLayerId = targetId
-                  layers.forEach { it.isRecTarget = (it.id == targetId) }
-                  recordedStrokesForTarget.clear()
-                  isLiveRecording = true
-                  recordingElapsedSeconds = 0
-                  Toast.makeText(
-                    context,
-                    "রেকর্ডিং শুরু: শুধুমাত্র '${layers.find { it.id == targetId }?.name}' রেকর্ড হবে!",
-                    Toast.LENGTH_SHORT
-                  ).show()
-                },
-                onToggleVisibility = { id ->
-                  val idx = layers.indexOfFirst { it.id == id }
-                  if (idx >= 0) {
-                    layers[idx] = layers[idx].copy(visible = !layers[idx].visible)
-                    canvasRevision++
-                  }
-                },
-                onUpdateOpacity = { id, newOpacity ->
-                  val idx = layers.indexOfFirst { it.id == id }
-                  if (idx >= 0) {
-                    layers[idx] = layers[idx].copy(opacity = newOpacity)
-                    canvasRevision++
-                  }
-                },
-                onSelectBackgroundColor = { color ->
-                  val idx = layers.indexOfFirst { it.type == LayerType.BACKGROUND }
-                  if (idx >= 0) {
-                    layers[idx] = layers[idx].copy(backgroundColor = color)
-                    canvasBackgroundColor = color
-                    canvasRevision++
-                  }
-                },
-                onAddLayer = {
-                  val newL = Layer(name = "Layer ${layers.size + 1}", type = LayerType.DRAWING)
-                  layers.add(0, newL)
-                  activeLayerId = newL.id
-                  canvasRevision++
-                },
-                onAddImageLayer = {
-                  photoPickerLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                  )
-                },
-                onTransformImageLayer = {
-                  isImageEditMode = true
-                },
-                onDeleteLayer = { id ->
-                  if (layers.size > 1) {
-                    layers.removeAll { it.id == id }
-                    if (activeLayerId == id) activeLayerId = layers.first().id
-                    if (recTargetLayerId == id) recTargetLayerId = layers.first().id
-                    canvasRevision++
-                  }
-                },
-                onColorWheelClick = { isColorWheelOpen = true },
-                onToggleAlphaLock = { id ->
-                  val idx = layers.indexOfFirst { it.id == id }
-                  if (idx >= 0) {
-                    val updated = layers[idx].copy(isAlphaLocked = !layers[idx].isAlphaLocked)
-                    layers[idx] = updated
-                    canvasRevision++
-                    Toast.makeText(context, if (updated.isAlphaLocked) "🔒 আলফা লক চালু: শুধুমাত্র আঁকা রেখার ভেতরে রঙ থাকবে" else "🔓 আলফা লক বন্ধ", Toast.LENGTH_SHORT).show()
-                  }
-                },
-                onToggleClippingMask = { id ->
-                  val idx = layers.indexOfFirst { it.id == id }
-                  if (idx >= 0) {
-                    val updated = layers[idx].copy(isClippingMask = !layers[idx].isClippingMask)
-                    layers[idx] = updated
-                    canvasRevision++
-                    Toast.makeText(context, if (updated.isClippingMask) "✂️ ক্লিপিং মাস্ক চালু" else "✂️ ক্লিপিং মাস্ক বন্ধ", Toast.LENGTH_SHORT).show()
-                  }
-                },
-                onMoveLayerUp = { id ->
-                  val idx = layers.indexOfFirst { it.id == id }
-                  if (idx > 0 && layers[idx].type != LayerType.BACKGROUND) {
-                    val item = layers.removeAt(idx)
-                    layers.add(idx - 1, item)
-                    canvasRevision++
-                  }
-                },
-                onMoveLayerDown = { id ->
-                  val idx = layers.indexOfFirst { it.id == id }
-                  if (idx >= 0 && idx + 1 < layers.size &&
-                    layers[idx].type != LayerType.BACKGROUND &&
-                    layers[idx + 1].type != LayerType.BACKGROUND
-                  ) {
-                    val item = layers.removeAt(idx)
-                    layers.add(idx + 1, item)
-                    canvasRevision++
-                  }
-                },
-                onRenameLayer = { id, newName ->
-                  val idx = layers.indexOfFirst { it.id == id }
-                  val trimmed = newName.trim()
-                  if (idx >= 0 && trimmed.isNotEmpty()) {
-                    layers[idx] = layers[idx].copy(name = trimmed)
-                    canvasRevision++
-                    Toast.makeText(context, "নাম পরিবর্তন: '$trimmed'", Toast.LENGTH_SHORT).show()
-                  }
-                },
-                onDuplicateLayer = { id ->
-                  val idx = layers.indexOfFirst { it.id == id }
-                  if (idx >= 0) {
-                    val src = layers[idx]
-                    val copiedStrokes = mutableStateListOf<PencilStroke>().apply {
-                      addAll(src.strokes.map { it.copy(id = UUID.randomUUID().toString()) })
-                    }
-                    val dup = src.copy(
-                      id = UUID.randomUUID().toString(),
-                      name = "${src.name} Copy",
-                      isRecTarget = false,
-                      strokes = copiedStrokes
-                    )
-                    layers.add(idx, dup)
-                    activeLayerId = dup.id
-                    canvasRevision++
-                    Toast.makeText(context, "ডুপ্লিকেট তৈরি: '${dup.name}'", Toast.LENGTH_SHORT).show()
-                  }
-                },
-                onToggleLayerLock = { id ->
-                  val idx = layers.indexOfFirst { it.id == id }
-                  if (idx >= 0) {
-                    val updated = layers[idx].copy(locked = !layers[idx].locked)
-                    layers[idx] = updated
-                    canvasRevision++
-                    Toast.makeText(
-                      context,
-                      if (updated.locked) "🔒 '${updated.name}' লক করা হয়েছে" else "🔓 '${updated.name}' আনলক হয়েছে",
-                      Toast.LENGTH_SHORT
-                    ).show()
-                  }
-                },
-                onMergeLayerDown = { id ->
-                  val idx = layers.indexOfFirst { it.id == id }
-                  if (idx >= 0 && idx + 1 < layers.size) {
-                    val upper = layers[idx]
-                    val lower = layers[idx + 1]
-                    if (upper.type == LayerType.DRAWING && lower.type == LayerType.DRAWING && !lower.locked) {
-                      lower.strokes.addAll(upper.strokes)
-                      layers.removeAt(idx)
-                      activeLayerId = lower.id
-                      if (recTargetLayerId == id) recTargetLayerId = lower.id
-                      canvasRevision++
-                      Toast.makeText(
-                        context,
-                        "'${upper.name}' নিচের '${lower.name}' লেয়ারে মার্জ হয়েছে",
-                        Toast.LENGTH_SHORT
-                      ).show()
-                    } else if (lower.locked) {
-                      Toast.makeText(context, "নিচের লেয়ারটি লক করা আছে!", Toast.LENGTH_SHORT).show()
-                    }
-                  }
-                },
-                onUpdateBlendMode = { id, newMode ->
-                  val idx = layers.indexOfFirst { it.id == id }
-                  if (idx >= 0) {
-                    layers[idx] = layers[idx].copy(blendMode = newMode)
-                    canvasRevision++
-                    Toast.makeText(context, "ব্লেন্ড মোড: ${newMode.label}", Toast.LENGTH_SHORT).show()
-                  }
-                },
-                onClose = { isLayerPanelOpen = false }
+          com.example.ui.StudioLayerDrawerHost(
+            layers = layers,
+            activeLayerId = activeLayerId,
+            recTargetLayerId = recTargetLayerId,
+            isLiveRecording = isLiveRecording,
+            recordedStrokesForTarget = recordedStrokesForTarget,
+            timelineEvents = timelineEvents,
+            captureFullSnapshot = captureFullSnapshot,
+            pushFullSnapshotUndo = pushFullSnapshotUndo,
+            onSetActiveLayerId = { activeLayerId = it },
+            onSetRecTargetLayerId = { recTargetLayerId = it },
+            onStartRecording = {
+              isLiveRecording = true
+              recordingElapsedSeconds = 0
+            },
+            onSetCanvasBackgroundColor = { canvasBackgroundColor = it },
+            onAddImageLayer = {
+              photoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
               )
-            }
-          }
+            },
+            onTransformImageLayer = { isImageEditMode = true },
+            onOpenColorWheel = { isColorWheelOpen = true },
+            onOpenLayerAdjustment = { adjustmentTargetLayerId = it },
+            onCanvasRevisionBump = { canvasRevision++ },
+            onClose = { isLayerPanelOpen = false }
+          )
         }
         // 3. Concept A Floating 6-slot Bottom Dock + tool/size/color pill (fades alpha while drawing)
         StudioToolDock(
@@ -2197,7 +2133,10 @@ fun SketchbookAppScreen() {
         onTogglePredictiveStroke = { enabled ->
           predictiveStrokeEnabled = enabled
           StudioPreferences.savePredictiveStrokeEnabled(context, enabled)
-        }
+        },
+        onOpenCanvasCrop = { showCanvasCropDialog = true },
+        onOpenCanvasResize = { showCanvasResizeSheet = true },
+        onOpenSketchScanner = { showSketchScanDialog = true }
       )
     }
 
@@ -2248,6 +2187,105 @@ fun SketchbookAppScreen() {
         onDismiss = { isGradientSheetOpen = false }
       )
     }
+
+    // Phase 2 Modals Host (extracted to keep SketchbookAppScreen under JVM 64KB limit)
+    com.example.ui.Phase2ModalsHost(
+      layers = layers.toList(),
+      canvasSize = currentCanvasSize,
+      canvasBackgroundColor = canvasBackgroundColor,
+      paperTexture = paperTexture,
+      canvasRevision = canvasRevision,
+      guideState = guideState,
+      recordedStrokes = recordedStrokesForTarget.toList(),
+      timelineEvents = timelineEvents.toList(),
+      isLiveRecording = isLiveRecording,
+      adjustmentTargetLayerId = adjustmentTargetLayerId,
+      showCanvasCropDialog = showCanvasCropDialog,
+      showCanvasResizeSheet = showCanvasResizeSheet,
+      showSketchScanDialog = showSketchScanDialog,
+      isApplyingCanvasOp = isApplyingCanvasOp,
+      coroutineScope = coroutineScope,
+      captureFullSnapshot = captureFullSnapshot,
+      onApplyLayerAdjustment = { targetId, newParams, prevParams, before ->
+        val idx = layers.indexOfFirst { it.id == targetId }
+        if (idx >= 0) {
+          layers[idx] = layers[idx].copy(adjustment = newParams)
+          if (isLiveRecording) {
+            timelineEvents.add(
+              TimelineLayerEvent(
+                type = TimelineLayerEventType.LAYER_ADJUSTMENT,
+                layerId = targetId,
+                timestampMs = System.currentTimeMillis(),
+                durationMs = 400L,
+                adjustment = newParams,
+                previousAdjustment = prevParams
+              )
+            )
+          }
+          pushFullSnapshotUndo(before, captureFullSnapshot(), "লেয়ার সাজানো")
+          canvasRevision++
+        }
+      },
+      onDismissLayerAdjustment = { adjustmentTargetLayerId = null },
+      onSetApplyingCanvasOp = { isApplyingCanvasOp = it },
+      onApplyCanvasTransformResult = { result, before, labelBn, toastBn ->
+        layers.clear()
+        layers.addAll(result.layers)
+        recordedStrokesForTarget.clear()
+        recordedStrokesForTarget.addAll(result.recordedStrokes)
+        timelineEvents.clear()
+        timelineEvents.addAll(result.timelineEvents)
+        currentCanvasSize = result.canvasSize
+        guideState = result.guideState
+        canvasBackgroundImage = layers.find { it.type == LayerType.BACKGROUND }?.backgroundImageBitmap
+        pushFullSnapshotUndo(before, captureFullSnapshot(), labelBn)
+        canvasRevision++
+        fitCanvasToViewport(currentCanvasSize)
+        Toast.makeText(context, toastBn, Toast.LENGTH_SHORT).show()
+      },
+      onDismissCanvasCrop = { showCanvasCropDialog = false },
+      onDismissCanvasResize = { showCanvasResizeSheet = false },
+      onImportScannedLayer = { scannedBmp, layerName, role, before ->
+        val isRef = role == ScanImportRole.TRACING_REFERENCE
+        if (currentDestination == AppDestination.HOME) {
+          currentDestination = AppDestination.DRAW
+        }
+        val newLayer = Layer(
+          name = layerName.trim().ifBlank { "স্ক্যান" },
+          type = LayerType.IMAGE,
+          opacity = if (isRef) 0.55f else 1.0f,
+          imageBitmap = scannedBmp.asImageBitmap(),
+          imageOriginalWidth = scannedBmp.width.toFloat(),
+          imageOriginalHeight = scannedBmp.height.toFloat(),
+          imageScale = 1.0f,
+          isScannedLayer = true,
+          isTracingReference = isRef,
+          includeRefInExport = false,
+          addedAtMs = System.currentTimeMillis()
+        )
+        layers.add(0, newLayer)
+        activeLayerId = newLayer.id
+        isImageEditMode = true
+        isPanMode = false
+        if (isLiveRecording) {
+          timelineEvents.add(
+            TimelineLayerEvent(
+              type = TimelineLayerEventType.SCAN_REVEAL,
+              layerId = newLayer.id,
+              timestampMs = System.currentTimeMillis()
+            )
+          )
+        }
+        pushFullSnapshotUndo(before, captureFullSnapshot(), "স্ক্যান লেয়ার যোগ")
+        canvasRevision++
+        Toast.makeText(
+          context,
+          if (isRef) "ট্রেসিং রেফারেন্স হিসেবে '${newLayer.name}' যোগ হয়েছে" else "স্ক্যান করা '${newLayer.name}' লেয়ার যোগ হয়েছে",
+          Toast.LENGTH_SHORT
+        ).show()
+      },
+      onDismissSketchScanner = { showSketchScanDialog = false }
+    )
 
     // Color Quick Sheet ("রঙ")
     if (isColorQuickSheetOpen) {
@@ -2607,345 +2645,386 @@ fun SketchbookAppScreen() {
       )
     }
 
-    // 1. Safety Modal: Stop / Discard Recording Warning
-    if (showRecordStopConfirmDialog) {
-      AlertDialog(
-        onDismissRequest = { showRecordStopConfirmDialog = false },
-        containerColor = AkibukiColors.LightSurface,
-        shape = AkibukiRadii.Card,
-        title = {
-          Text(
-            text = "রেকর্ডিং নিয়ন্ত্রণ",
-            fontFamily = HindSiliguri,
-            fontWeight = FontWeight.Bold,
-            fontSize = 17.sp,
-            color = AkibukiColors.LightInk
-          )
-        },
-        text = {
-          Text(
-            text = "“${recTargetLayer?.name ?: "লেয়ার"}” লেয়ারের ${com.example.ui.toBanglaDigits(recordedStrokesForTarget.size)}টি স্ট্রোক রেকর্ড করা হয়েছে (${com.example.ui.toBanglaDigits(recordingElapsedSeconds)} সেকেন্ড)।\n\nআপনি কি ভিডিও স্টুডিওতে প্রিভিউ দেখতে চান, আঁকা চালিয়ে যেতে চান, নাকি বাতিল করতে চান?",
-            fontFamily = HindSiliguri,
-            fontSize = 14.sp,
-            color = AkibukiColors.LightSecondary
-          )
-        },
-        confirmButton = {
-          Button(
-            onClick = {
-              showRecordStopConfirmDialog = false
-              currentDestination = AppDestination.CREATOR
-            },
-            colors = ButtonDefaults.buttonColors(containerColor = AkibukiColors.LightPrimary),
-            shape = AkibukiRadii.Button
-          ) {
-            Text("প্রিভিউ ও ভিডিও", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-          }
-        },
-        dismissButton = {
-          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(
-              onClick = {
-                showRecordStopConfirmDialog = false
-                isLiveRecording = false
-                recordedStrokesForTarget.clear()
-                recordingElapsedSeconds = 0
-                Toast.makeText(context, "রেকর্ডিং বাতিল করা হয়েছে", Toast.LENGTH_SHORT).show()
-              },
-              shape = AkibukiRadii.Button
-            ) {
-              Text("বাতিল", fontFamily = HindSiliguri, fontSize = 12.sp, color = AkibukiColors.RecordRed, fontWeight = FontWeight.Bold)
-            }
-            Button(
-              onClick = { showRecordStopConfirmDialog = false },
-              colors = ButtonDefaults.buttonColors(containerColor = AkibukiColors.LightAmber),
-              shape = AkibukiRadii.Button
-            ) {
-              Text("চালিয়ে যান", fontFamily = HindSiliguri, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            }
-          }
+    ConfirmAndHistoryDialogsHost(
+      showRecordStopConfirmDialog = showRecordStopConfirmDialog,
+      recTargetLayerName = recTargetLayer?.name ?: "লেয়ার",
+      recordedStrokesCount = recordedStrokesForTarget.size,
+      recordingElapsedSeconds = recordingElapsedSeconds,
+      onDismissRecordStop = { showRecordStopConfirmDialog = false },
+      onOpenCreatorFromRecordStop = {
+        showRecordStopConfirmDialog = false
+        currentDestination = AppDestination.CREATOR
+      },
+      onDiscardRecording = {
+        showRecordStopConfirmDialog = false
+        isLiveRecording = false
+        recordedStrokesForTarget.clear()
+        recordingElapsedSeconds = 0
+        Toast.makeText(context, "রেকর্ডিং বাতিল করা হয়েছে", Toast.LENGTH_SHORT).show()
+      },
+      showCanvasResetConfirmDialog = showCanvasResetConfirmDialog,
+      onDismissCanvasReset = { showCanvasResetConfirmDialog = false },
+      onConfirmCanvasReset = {
+        showCanvasResetConfirmDialog = false
+        undoStack.clear()
+        redoStack.clear()
+        recordedStrokesForTarget.clear()
+        recordingElapsedSeconds = 0
+        isLiveRecording = false
+        Toast.makeText(context, "ইতিহাস ও রেকর্ডিং রিসেট করা হয়েছে", Toast.LENGTH_SHORT).show()
+      },
+      showClearLayerConfirmDialog = showClearLayerConfirmDialog,
+      activeLayerName = activeLayer?.name ?: "লেয়ার",
+      onDismissClearLayer = { showClearLayerConfirmDialog = false },
+      onConfirmClearLayer = {
+        showClearLayerConfirmDialog = false
+        activeLayer?.strokes?.clear()
+        canvasRevision++
+        Toast.makeText(context, "লেয়ার পরিষ্কার করা হয়েছে", Toast.LENGTH_SHORT).show()
+      },
+      showUndoHistoryDialog = showUndoHistoryDialog,
+      onDismissUndoHistory = { showUndoHistoryDialog = false },
+      onUndoSingle = {
+        performUndo()
+        showUndoHistoryDialog = false
+      },
+      onUndoMultiple = { count ->
+        performUndoMultiple(count)
+        showUndoHistoryDialog = false
+      },
+      onUndoAllActiveLayer = {
+        performUndoAllOnActiveLayer()
+        showUndoHistoryDialog = false
+      },
+      isDraftGalleryOpen = isDraftGalleryOpen,
+      savedDrafts = savedDrafts,
+      currentDraftId = currentDraftId,
+      lastAutoSaveLabel = lastAutoSaveLabel,
+      onSaveDraftNow = { saveCurrentDraft(true) },
+      onNewCanvas = { startFreshCanvas() },
+      onOpenDraft = { draft -> loadDraftIntoStudio(draft.id) },
+      onRenameDraft = { draft, newTitle ->
+        coroutineScope.launch {
+          draftRepository.renameDraft(draft.id, newTitle)
+          if (draft.id == currentDraftId) currentDraftTitle = newTitle.trim().ifBlank { "Sketch Draft" }
         }
-      )
-    }
-
-    // 2. Safety Modal: Canvas & History Reset Warning
-    if (showCanvasResetConfirmDialog) {
-      AlertDialog(
-        onDismissRequest = { showCanvasResetConfirmDialog = false },
-        containerColor = AkibukiColors.LightSurface,
-        shape = AkibukiRadii.Card,
-        title = {
-          Text(
-            text = "ক্যানভাস ও ইতিহাস রিসেট",
-            fontFamily = HindSiliguri,
-            fontWeight = FontWeight.Bold,
-            fontSize = 17.sp,
-            color = AkibukiColors.LightInk
-          )
-        },
-        text = {
-          Text(
-            text = "রিসেট করলে সমস্ত আনডু/রিডু ইতিহাস এবং রেকর্ড করা স্ট্রোক মুছে যাবে। আপনি কি নিশ্চিত?",
-            fontFamily = HindSiliguri,
-            fontSize = 14.sp,
-            color = AkibukiColors.LightSecondary
-          )
-        },
-        confirmButton = {
-          Button(
-            onClick = {
-              showCanvasResetConfirmDialog = false
-              undoStack.clear()
-              redoStack.clear()
-              recordedStrokesForTarget.clear()
-              recordingElapsedSeconds = 0
-              isLiveRecording = false
-              Toast.makeText(context, "ইতিহাস ও রেকর্ডিং রিসেট করা হয়েছে", Toast.LENGTH_SHORT).show()
-            },
-            colors = ButtonDefaults.buttonColors(containerColor = AkibukiColors.RecordRed),
-            shape = AkibukiRadii.Button
-          ) {
-            Text("হ্যাঁ, রিসেট করুন", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-          }
-        },
-        dismissButton = {
-          OutlinedButton(
-            onClick = { showCanvasResetConfirmDialog = false },
-            shape = AkibukiRadii.Button
-          ) {
-            Text("বাতিল", fontFamily = HindSiliguri, fontSize = 13.sp, color = AkibukiColors.LightInk)
-          }
-        }
-      )
-    }
-
-    // 3. Safety Modal: Clear Active Layer Warning
-    if (showClearLayerConfirmDialog) {
-      AlertDialog(
-        onDismissRequest = { showClearLayerConfirmDialog = false },
-        containerColor = AkibukiColors.LightSurface,
-        shape = AkibukiRadii.Card,
-        title = {
-          Text(
-            text = "লেয়ার ড্রয়িং মুছুন",
-            fontFamily = HindSiliguri,
-            fontWeight = FontWeight.Bold,
-            fontSize = 17.sp,
-            color = AkibukiColors.LightInk
-          )
-        },
-        text = {
-          Text(
-            text = "“${activeLayer?.name ?: "লেয়ার"}” লেয়ারের সব দাগ মুছে যাবে। আপনি কি মুছতে চান?",
-            fontFamily = HindSiliguri,
-            fontSize = 14.sp,
-            color = AkibukiColors.LightSecondary
-          )
-        },
-        confirmButton = {
-          Button(
-            onClick = {
-              showClearLayerConfirmDialog = false
-              activeLayer?.strokes?.clear()
-              canvasRevision++
-              Toast.makeText(context, "লেয়ার পরিষ্কার করা হয়েছে", Toast.LENGTH_SHORT).show()
-            },
-            colors = ButtonDefaults.buttonColors(containerColor = AkibukiColors.RecordRed),
-            shape = AkibukiRadii.Button
-          ) {
-            Text("হ্যাঁ, মুছুন", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-          }
-        },
-        dismissButton = {
-          OutlinedButton(
-            onClick = { showClearLayerConfirmDialog = false },
-            shape = AkibukiRadii.Button
-          ) {
-            Text("বাতিল", fontFamily = HindSiliguri, fontSize = 13.sp, color = AkibukiColors.LightInk)
-          }
-        }
-      )
-    }
-
-    // 4. Undo History Dialog: Multi-step Undo
-    if (showUndoHistoryDialog) {
-      AlertDialog(
-        onDismissRequest = { showUndoHistoryDialog = false },
-        containerColor = AkibukiColors.LightSurface,
-        shape = AkibukiRadii.Card,
-        title = {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-          ) {
-            Icon(
-              imageVector = Icons.AutoMirrored.Filled.Undo,
-              contentDescription = "ইতিহাস আনডু",
-              tint = AkibukiColors.LightPrimary
-            )
-            Text(
-              text = "একাধিক ধাপ আনডু",
-              fontFamily = HindSiliguri,
-              fontSize = 17.sp,
-              fontWeight = FontWeight.Bold,
-              color = AkibukiColors.LightInk
-            )
-          }
-        },
-        text = {
-          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-              text = "একসাথে কতটি আগের স্ট্রোক মুছতে চান বেছে নিন:",
-              fontFamily = HindSiliguri,
-              fontSize = 13.sp,
-              color = AkibukiColors.LightSecondary
-            )
-
-            Button(
-              onClick = {
-                performUndo()
-                showUndoHistoryDialog = false
-              },
-              modifier = Modifier.fillMaxWidth(),
-              shape = AkibukiRadii.Button,
-              colors = ButtonDefaults.buttonColors(
-                containerColor = AkibukiColors.LightSurfaceSoft,
-                contentColor = AkibukiColors.LightInk
-              )
-            ) {
-              Text("আগের ১টি স্ট্রোক মুছুন", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            }
-
-            Button(
-              onClick = {
-                performUndoMultiple(3)
-                showUndoHistoryDialog = false
-              },
-              modifier = Modifier.fillMaxWidth(),
-              shape = AkibukiRadii.Button,
-              colors = ButtonDefaults.buttonColors(
-                containerColor = AkibukiColors.LightPrimaryContainer,
-                contentColor = AkibukiColors.LightPrimary
-              )
-            ) {
-              Text("আগের ৩টি স্ট্রোক মুছুন", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            }
-
-            Button(
-              onClick = {
-                performUndoMultiple(5)
-                showUndoHistoryDialog = false
-              },
-              modifier = Modifier.fillMaxWidth(),
-              shape = AkibukiRadii.Button,
-              colors = ButtonDefaults.buttonColors(
-                containerColor = AkibukiColors.LightPrimaryContainer,
-                contentColor = AkibukiColors.LightPrimary
-              )
-            ) {
-              Text("আগের ৫টি স্ট্রোক মুছুন", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            }
-
-            Button(
-              onClick = {
-                performUndoMultiple(10)
-                showUndoHistoryDialog = false
-              },
-              modifier = Modifier.fillMaxWidth(),
-              shape = AkibukiRadii.Button,
-              colors = ButtonDefaults.buttonColors(
-                containerColor = AkibukiColors.LightPrimaryContainer,
-                contentColor = AkibukiColors.LightPrimary
-              )
-            ) {
-              Text("আগের ১০টি স্ট্রোক মুছুন", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            }
-
-            OutlinedButton(
-              onClick = {
-                performUndoAllOnActiveLayer()
-                showUndoHistoryDialog = false
-              },
-              shape = AkibukiRadii.Button,
-              modifier = Modifier.fillMaxWidth()
-            ) {
-              Text(
-                text = "বর্তমান লেয়ারের সব মুছুন",
-                fontFamily = HindSiliguri,
-                color = AkibukiColors.RecordRed,
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp
-              )
-            }
-          }
-        },
-        confirmButton = {},
-        dismissButton = {
-          TextButton(onClick = { showUndoHistoryDialog = false }) {
-            Text("বাতিল", fontFamily = HindSiliguri, fontSize = 13.sp, color = AkibukiColors.LightSecondary)
-          }
-        }
-      )
-    }
-
-    // Local Offline Draft Gallery Modal
-    if (isDraftGalleryOpen) {
-      DraftGalleryDialog(
-        drafts = savedDrafts,
-        currentDraftId = currentDraftId,
-        lastAutoSaveLabel = lastAutoSaveLabel,
-        onSaveNow = { saveCurrentDraft(true) },
-        onNewCanvas = { startFreshCanvas() },
-        onOpenDraft = { draft -> loadDraftIntoStudio(draft.id) },
-        onRenameDraft = { draft, newTitle ->
-          coroutineScope.launch {
-            draftRepository.renameDraft(draft.id, newTitle)
-            if (draft.id == currentDraftId) currentDraftTitle = newTitle.trim().ifBlank { "Sketch Draft" }
-          }
-        },
-        onDuplicateDraft = { draft ->
-          coroutineScope.launch {
-            saveCurrentDraft(false)
-            draftRepository.duplicateDraft(draft.id)
-            Toast.makeText(context, "ড্রাফট কপি হয়েছে / Duplicated", Toast.LENGTH_SHORT).show()
-          }
-        },
-        onDeleteDraft = { draft ->
-          coroutineScope.launch {
-            draftRepository.deleteDraft(draft.id)
-            if (draft.id == currentDraftId) {
-              startFreshCanvas()
-            }
-          }
-        },
-        onDismiss = { isDraftGalleryOpen = false }
-      )
-    }
-
-    // Settings Bottom Sheet ("সেটিংস")
-    if (isSettingsSheetOpen) {
-      SettingsSheet(
-        isLiveSoundEnabled = isLiveCanvasSoundEnabled,
-        currentCanvasSummary = "${currentCanvasSize.name} • ${paperTexture.title}",
-        draftsCount = savedDrafts.size,
-        exportedVideosCount = exportedVideos.size,
-        onToggleLiveSound = { enabled ->
-          isLiveCanvasSoundEnabled = enabled
-          StudioPreferences.saveLiveCanvasSoundEnabled(context, enabled)
-        },
-        onOpenDrafts = {
+      },
+      onDuplicateDraft = { draft ->
+        coroutineScope.launch {
           saveCurrentDraft(false)
-          isDraftGalleryOpen = true
-        },
-        onOpenPaperSettings = {
-          isPaperTextureDialogOpen = true
-        },
-        onOpenCreator = {
-          currentDestination = AppDestination.CREATOR
-        },
-        onDismiss = { isSettingsSheetOpen = false }
-      )
-    }
+          draftRepository.duplicateDraft(draft.id)
+          Toast.makeText(context, "ড্রাফট কপি হয়েছে / Duplicated", Toast.LENGTH_SHORT).show()
+        }
+      },
+      onDeleteDraft = { draft ->
+        coroutineScope.launch {
+          draftRepository.deleteDraft(draft.id)
+          if (draft.id == currentDraftId) {
+            startFreshCanvas()
+          }
+        }
+      },
+      onDismissDraftGallery = { isDraftGalleryOpen = false },
+      isSettingsSheetOpen = isSettingsSheetOpen,
+      isLiveCanvasSoundEnabled = isLiveCanvasSoundEnabled,
+      currentCanvasSummary = "${currentCanvasSize.name} • ${paperTexture.title}",
+      exportedVideosCount = exportedVideos.size,
+      onToggleLiveSound = { enabled ->
+        isLiveCanvasSoundEnabled = enabled
+        StudioPreferences.saveLiveCanvasSoundEnabled(context, enabled)
+      },
+      onOpenDraftsFromSettings = {
+        saveCurrentDraft(false)
+        isDraftGalleryOpen = true
+      },
+      onOpenPaperSettings = { isPaperTextureDialogOpen = true },
+      onOpenCreatorFromSettings = { currentDestination = AppDestination.CREATOR },
+      onDismissSettings = { isSettingsSheetOpen = false }
+    )
   }
+  }
+}
+
+@Composable
+private fun ConfirmAndHistoryDialogsHost(
+  showRecordStopConfirmDialog: Boolean,
+  recTargetLayerName: String,
+  recordedStrokesCount: Int,
+  recordingElapsedSeconds: Int,
+  onDismissRecordStop: () -> Unit,
+  onOpenCreatorFromRecordStop: () -> Unit,
+  onDiscardRecording: () -> Unit,
+  showCanvasResetConfirmDialog: Boolean,
+  onDismissCanvasReset: () -> Unit,
+  onConfirmCanvasReset: () -> Unit,
+  showClearLayerConfirmDialog: Boolean,
+  activeLayerName: String,
+  onDismissClearLayer: () -> Unit,
+  onConfirmClearLayer: () -> Unit,
+  showUndoHistoryDialog: Boolean,
+  onDismissUndoHistory: () -> Unit,
+  onUndoSingle: () -> Unit,
+  onUndoMultiple: (Int) -> Unit,
+  onUndoAllActiveLayer: () -> Unit,
+  isDraftGalleryOpen: Boolean,
+  savedDrafts: List<com.example.data.DraftEntity>,
+  currentDraftId: String,
+  lastAutoSaveLabel: String,
+  onSaveDraftNow: () -> Unit,
+  onNewCanvas: () -> Unit,
+  onOpenDraft: (com.example.data.DraftEntity) -> Unit,
+  onRenameDraft: (com.example.data.DraftEntity, String) -> Unit,
+  onDuplicateDraft: (com.example.data.DraftEntity) -> Unit,
+  onDeleteDraft: (com.example.data.DraftEntity) -> Unit,
+  onDismissDraftGallery: () -> Unit,
+  isSettingsSheetOpen: Boolean,
+  isLiveCanvasSoundEnabled: Boolean,
+  currentCanvasSummary: String,
+  exportedVideosCount: Int,
+  onToggleLiveSound: (Boolean) -> Unit,
+  onOpenDraftsFromSettings: () -> Unit,
+  onOpenPaperSettings: () -> Unit,
+  onOpenCreatorFromSettings: () -> Unit,
+  onDismissSettings: () -> Unit
+) {
+  // 1. Safety Modal: Stop / Discard Recording Warning
+  if (showRecordStopConfirmDialog) {
+    AlertDialog(
+      onDismissRequest = onDismissRecordStop,
+      containerColor = AkibukiColors.LightSurface,
+      shape = AkibukiRadii.Card,
+      title = {
+        Text(
+          text = "রেকর্ডিং নিয়ন্ত্রণ",
+          fontFamily = HindSiliguri,
+          fontWeight = FontWeight.Bold,
+          fontSize = 17.sp,
+          color = AkibukiColors.LightInk
+        )
+      },
+      text = {
+        Text(
+          text = "“$recTargetLayerName” লেয়ারের ${com.example.ui.toBanglaDigits(recordedStrokesCount)}টি স্ট্রোক রেকর্ড করা হয়েছে (${com.example.ui.toBanglaDigits(recordingElapsedSeconds)} সেকেন্ড)।\n\nআপনি কি ভিডিও স্টুডিওতে প্রিভিউ দেখতে চান, আঁকা চালিয়ে যেতে চান, নাকি বাতিল করতে চান?",
+          fontFamily = HindSiliguri,
+          fontSize = 14.sp,
+          color = AkibukiColors.LightSecondary
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = onOpenCreatorFromRecordStop,
+          colors = ButtonDefaults.buttonColors(containerColor = AkibukiColors.LightPrimary),
+          shape = AkibukiRadii.Button
+        ) {
+          Text("প্রিভিউ ও ভিডিও", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        }
+      },
+      dismissButton = {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          OutlinedButton(onClick = onDiscardRecording, shape = AkibukiRadii.Button) {
+            Text("বাতিল", fontFamily = HindSiliguri, fontSize = 12.sp, color = AkibukiColors.RecordRed, fontWeight = FontWeight.Bold)
+          }
+          Button(
+            onClick = onDismissRecordStop,
+            colors = ButtonDefaults.buttonColors(containerColor = AkibukiColors.LightAmber),
+            shape = AkibukiRadii.Button
+          ) {
+            Text("চালিয়ে যান", fontFamily = HindSiliguri, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+          }
+        }
+      }
+    )
+  }
+
+  // 2. Safety Modal: Canvas & History Reset Warning
+  if (showCanvasResetConfirmDialog) {
+    AlertDialog(
+      onDismissRequest = onDismissCanvasReset,
+      containerColor = AkibukiColors.LightSurface,
+      shape = AkibukiRadii.Card,
+      title = {
+        Text(
+          text = "ক্যানভাস ও ইতিহাস রিসেট",
+          fontFamily = HindSiliguri,
+          fontWeight = FontWeight.Bold,
+          fontSize = 17.sp,
+          color = AkibukiColors.LightInk
+        )
+      },
+      text = {
+        Text(
+          text = "রিসেট করলে সমস্ত আনডু/রিডু ইতিহাস এবং রেকর্ড করা স্ট্রোক মুছে যাবে। আপনি কি নিশ্চিত?",
+          fontFamily = HindSiliguri,
+          fontSize = 14.sp,
+          color = AkibukiColors.LightSecondary
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = onConfirmCanvasReset,
+          colors = ButtonDefaults.buttonColors(containerColor = AkibukiColors.RecordRed),
+          shape = AkibukiRadii.Button
+        ) {
+          Text("হ্যাঁ, রিসেট করুন", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        }
+      },
+      dismissButton = {
+        OutlinedButton(onClick = onDismissCanvasReset, shape = AkibukiRadii.Button) {
+          Text("বাতিল", fontFamily = HindSiliguri, fontSize = 13.sp, color = AkibukiColors.LightInk)
+        }
+      }
+    )
+  }
+
+  // 3. Safety Modal: Clear Active Layer Warning
+  if (showClearLayerConfirmDialog) {
+    AlertDialog(
+      onDismissRequest = onDismissClearLayer,
+      containerColor = AkibukiColors.LightSurface,
+      shape = AkibukiRadii.Card,
+      title = {
+        Text(
+          text = "লেয়ার ড্রয়িং মুছুন",
+          fontFamily = HindSiliguri,
+          fontWeight = FontWeight.Bold,
+          fontSize = 17.sp,
+          color = AkibukiColors.LightInk
+        )
+      },
+      text = {
+        Text(
+          text = "“$activeLayerName” লেয়ারের সব দাগ মুছে যাবে। আপনি কি মুছতে চান?",
+          fontFamily = HindSiliguri,
+          fontSize = 14.sp,
+          color = AkibukiColors.LightSecondary
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = onConfirmClearLayer,
+          colors = ButtonDefaults.buttonColors(containerColor = AkibukiColors.RecordRed),
+          shape = AkibukiRadii.Button
+        ) {
+          Text("হ্যাঁ, মুছুন", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        }
+      },
+      dismissButton = {
+        OutlinedButton(onClick = onDismissClearLayer, shape = AkibukiRadii.Button) {
+          Text("বাতিল", fontFamily = HindSiliguri, fontSize = 13.sp, color = AkibukiColors.LightInk)
+        }
+      }
+    )
+  }
+
+  // 4. Undo History Dialog: Multi-step Undo
+  if (showUndoHistoryDialog) {
+    AlertDialog(
+      onDismissRequest = onDismissUndoHistory,
+      containerColor = AkibukiColors.LightSurface,
+      shape = AkibukiRadii.Card,
+      title = {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          Icon(
+            imageVector = Icons.AutoMirrored.Filled.Undo,
+            contentDescription = "ইতিহাস আনডু",
+            tint = AkibukiColors.LightPrimary
+          )
+          Text(
+            text = "একাধিক ধাপ আনডু",
+            fontFamily = HindSiliguri,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Bold,
+            color = AkibukiColors.LightInk
+          )
+        }
+      },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            text = "একসাথে কতটি আগের স্ট্রোক মুছতে চান বেছে নিন:",
+            fontFamily = HindSiliguri,
+            fontSize = 13.sp,
+            color = AkibukiColors.LightSecondary
+          )
+          Button(
+            onClick = onUndoSingle,
+            modifier = Modifier.fillMaxWidth(),
+            shape = AkibukiRadii.Button,
+            colors = ButtonDefaults.buttonColors(
+              containerColor = AkibukiColors.LightSurfaceSoft,
+              contentColor = AkibukiColors.LightInk
+            )
+          ) {
+            Text("আগের ১টি স্ট্রোক মুছুন", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+          }
+          listOf(3, 5, 10).forEach { count ->
+            Button(
+              onClick = { onUndoMultiple(count) },
+              modifier = Modifier.fillMaxWidth(),
+              shape = AkibukiRadii.Button,
+              colors = ButtonDefaults.buttonColors(
+                containerColor = AkibukiColors.LightPrimaryContainer,
+                contentColor = AkibukiColors.LightPrimary
+              )
+            ) {
+              Text("আগের ${com.example.ui.toBanglaDigits(count)}টি স্ট্রোক মুছুন", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+          }
+          OutlinedButton(
+            onClick = onUndoAllActiveLayer,
+            shape = AkibukiRadii.Button,
+            modifier = Modifier.fillMaxWidth()
+          ) {
+            Text(
+              text = "বর্তমান লেয়ারের সব মুছুন",
+              fontFamily = HindSiliguri,
+              color = AkibukiColors.RecordRed,
+              fontWeight = FontWeight.Bold,
+              fontSize = 13.sp
+            )
+          }
+        }
+      },
+      confirmButton = {},
+      dismissButton = {
+        TextButton(onClick = onDismissUndoHistory) {
+          Text("বাতিল", fontFamily = HindSiliguri, fontSize = 13.sp, color = AkibukiColors.LightSecondary)
+        }
+      }
+    )
+  }
+
+  // Local Offline Draft Gallery Modal
+  if (isDraftGalleryOpen) {
+    DraftGalleryDialog(
+      drafts = savedDrafts,
+      currentDraftId = currentDraftId,
+      lastAutoSaveLabel = lastAutoSaveLabel,
+      onSaveNow = onSaveDraftNow,
+      onNewCanvas = onNewCanvas,
+      onOpenDraft = onOpenDraft,
+      onRenameDraft = onRenameDraft,
+      onDuplicateDraft = onDuplicateDraft,
+      onDeleteDraft = onDeleteDraft,
+      onDismiss = onDismissDraftGallery
+    )
+  }
+
+  // Settings Bottom Sheet ("সেটিংস")
+  if (isSettingsSheetOpen) {
+    SettingsSheet(
+      isLiveSoundEnabled = isLiveCanvasSoundEnabled,
+      currentCanvasSummary = currentCanvasSummary,
+      draftsCount = savedDrafts.size,
+      exportedVideosCount = exportedVideosCount,
+      onToggleLiveSound = onToggleLiveSound,
+      onOpenDrafts = onOpenDraftsFromSettings,
+      onOpenPaperSettings = onOpenPaperSettings,
+      onOpenCreator = onOpenCreatorFromSettings,
+      onDismiss = onDismissSettings
+    )
   }
 }

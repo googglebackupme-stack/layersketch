@@ -121,6 +121,7 @@ class VideoExportService : Service() {
           studioEffects = snapshot.studioEffects,
           reelConfig = snapshot.reelConfig,
           showToasts = false,
+          timelineEvents = snapshot.timelineEvents,
           onProgress = { status, frac ->
             val pct = (frac * 100f).roundToInt().coerceIn(0, 100)
             ExportJobManager.updateProgress(frac, status, snapshot.draftTitle)

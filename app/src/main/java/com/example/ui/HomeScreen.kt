@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
@@ -104,6 +105,7 @@ fun HomeScreen(
   onOpenCreatorTab: () -> Unit,
   onOpenDrawTab: () -> Unit,
   onOpenSettings: () -> Unit,
+  onScanSketch: () -> Unit = {},
   modifier: Modifier = Modifier
 ) {
   var renameTarget by remember { mutableStateOf<DraftEntity?>(null) }
@@ -297,6 +299,35 @@ fun HomeScreen(
                 )
               }
             }
+          }
+        }
+
+        // 3b. Offline Paper Sketch Scanner Entry ("কাগজ স্ক্যান করুন")
+        item {
+          OutlinedButton(
+            onClick = onScanSketch,
+            shape = AkibukiRadii.Button,
+            border = BorderStroke(1.dp, AkibukiColors.LightPrimary.copy(alpha = 0.55f)),
+            modifier = Modifier
+              .fillMaxWidth()
+              .widthIn(max = 600.dp)
+              .height(48.dp)
+              .testTag("home_scan_sketch_btn")
+          ) {
+            Icon(
+              imageVector = Icons.Default.DocumentScanner,
+              contentDescription = null,
+              tint = AkibukiColors.LightPrimary,
+              modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+              text = "কাগজ স্ক্যান করুন",
+              fontFamily = HindSiliguri,
+              fontSize = 14.sp,
+              fontWeight = FontWeight.Bold,
+              color = AkibukiColors.LightPrimary
+            )
           }
         }
 

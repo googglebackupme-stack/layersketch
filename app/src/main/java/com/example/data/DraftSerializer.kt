@@ -36,7 +36,8 @@ data class DraftSnapshot(
   val layers: List<Layer>,
   val activeLayerId: String,
   val recTargetLayerId: String,
-  val recordedStrokes: List<PencilStroke>
+  val recordedStrokes: List<PencilStroke>,
+  val timelineEvents: List<com.example.model.TimelineLayerEvent> = emptyList()
 )
 
 /**
@@ -70,12 +71,25 @@ object DraftSerializer {
       obj.put("isAlphaLocked", layer.isAlphaLocked)
       obj.put("isClippingMask", layer.isClippingMask)
       obj.put("blendMode", layer.blendMode.name)
+      // Phase 2 layer metadata
+      obj.put("isGroup", layer.isGroup)
+      layer.parentGroupId?.let { obj.put("parentGroupId", it) }
+      obj.put("isGroupExpanded", layer.isGroupExpanded)
+      layer.labelColorHex?.let { obj.put("labelColorHex", it) }
+      obj.put("isScannedLayer", layer.isScannedLayer)
+      obj.put("isTracingReference", layer.isTracingReference)
+      obj.put("includeRefInExport", layer.includeRefInExport)
+      obj.put("addedAtMs", layer.addedAtMs)
+      if (!layer.adjustment.isIdentity) {
+        obj.put("adj", encodeAdjustment(layer.adjustment))
+      }
 
       // Persist image layer bitmap locally so reopening draft always restores it
       if (layer.type == LayerType.IMAGE && layer.imageBitmap != null) {
-        val imgFile = File(assetsDir, "${snapshot.draftId}_layer_${layer.id}.png")
+        val ext = if (layer.isScannedLayer) "png" else "png"
+        val imgFile = File(assetsDir, "${snapshot.draftId}_layer_${layer.id}.$ext")
         try {
-          if (!imgFile.exists()) {
+          if (!imgFile.exists() || layer.isScannedLayer) {
             FileOutputStream(imgFile).use { out ->
               layer.imageBitmap!!.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 90, out)
             }
@@ -147,7 +161,59 @@ object DraftSerializer {
       recArr.put(encodeStroke(stroke))
     }
     root.put("recordedStrokes", recArr)
+
+    if (snapshot.timelineEvents.isNotEmpty()) {
+      val evArr = JSONArray()
+      for (ev in snapshot.timelineEvents) {
+        evArr.put(encodeTimelineEvent(ev))
+      }
+      root.put("timelineEvents", evArr)
+    }
     return root.toString()
+  }
+
+  fun encodeTimelineEvent(ev: com.example.model.TimelineLayerEvent): JSONObject = JSONObject().apply {
+    put("id", ev.id)
+    put("type", ev.type.name)
+    put("layerId", ev.layerId)
+    put("ts", ev.timestampMs)
+    put("dur", ev.durationMs)
+    ev.adjustment?.let { put("adj", encodeAdjustment(it)) }
+    ev.previousAdjustment?.let { put("prevAdj", encodeAdjustment(it)) }
+    ev.visible?.let { put("vis", it) }
+    ev.opacity?.let { put("op", it.toDouble()) }
+    ev.previousOpacity?.let { put("prevOp", it.toDouble()) }
+    ev.blendMode?.let { put("blend", it.name) }
+    if (ev.strokeIds.isNotEmpty()) {
+      put("sids", JSONArray(ev.strokeIds))
+    }
+  }
+
+  private fun encodeAdjustment(a: com.example.model.LayerAdjustmentParams): JSONObject = JSONObject().apply {
+    put("b", a.brightness.toDouble())
+    put("c", a.contrast.toDouble())
+    put("h", a.hueShiftDeg.toDouble())
+    put("s", a.saturation.toDouble())
+    put("ge", a.grayscaleEnabled)
+    put("ga", a.grayscaleAmount.toDouble())
+    put("inv", a.invert)
+    put("bl", a.blurRadius.toDouble())
+    put("sh", a.sharpenAmount.toDouble())
+  }
+
+  private fun decodeAdjustment(o: JSONObject?): com.example.model.LayerAdjustmentParams {
+    if (o == null) return com.example.model.LayerAdjustmentParams()
+    return com.example.model.LayerAdjustmentParams(
+      brightness = o.optDouble("b", 0.0).toFloat(),
+      contrast = o.optDouble("c", 0.0).toFloat(),
+      hueShiftDeg = o.optDouble("h", 0.0).toFloat(),
+      saturation = o.optDouble("s", 0.0).toFloat(),
+      grayscaleEnabled = o.optBoolean("ge", false),
+      grayscaleAmount = o.optDouble("ga", 1.0).toFloat(),
+      invert = o.optBoolean("inv", false),
+      blurRadius = o.optDouble("bl", 0.0).toFloat(),
+      sharpenAmount = o.optDouble("sh", 0.0).toFloat()
+    ).sanitize()
   }
 
   internal fun encodeStroke(stroke: PencilStroke): JSONObject {
@@ -159,6 +225,8 @@ object DraftSerializer {
     sObj.put("pencilGrade", stroke.pencilGrade)
     sObj.put("isEraser", stroke.isEraser)
     sObj.put("startTimeMs", stroke.startTimeMs)
+    stroke.pasteRevealGroupId?.let { sObj.put("pasteGrp", it) }
+    if (stroke.pasteTimestampMs != 0L) sObj.put("pasteTs", stroke.pasteTimestampMs)
     stroke.taperStartOverride?.let { sObj.put("taperStartOvr", it.toDouble()) }
     stroke.taperEndOverride?.let { sObj.put("taperEndOvr", it.toDouble()) }
     stroke.toothOverride?.let { sObj.put("toothOvr", it.toDouble()) }
@@ -301,7 +369,16 @@ object DraftSerializer {
           )
         } catch (_: Exception) {
           com.example.model.LayerBlendMode.NORMAL
-        }
+        },
+        isGroup = obj.optBoolean("isGroup", false),
+        parentGroupId = if (obj.has("parentGroupId") && !obj.isNull("parentGroupId")) obj.optString("parentGroupId").ifBlank { null } else null,
+        isGroupExpanded = obj.optBoolean("isGroupExpanded", true),
+        labelColorHex = if (obj.has("labelColorHex") && !obj.isNull("labelColorHex")) obj.optLong("labelColorHex") else null,
+        adjustment = decodeAdjustment(obj.optJSONObject("adj")),
+        isScannedLayer = obj.optBoolean("isScannedLayer", false),
+        isTracingReference = obj.optBoolean("isTracingReference", false),
+        includeRefInExport = obj.optBoolean("includeRefInExport", false),
+        addedAtMs = obj.optLong("addedAtMs", 0L)
       )
 
       val localImgPath = obj.optString("localImagePath", "")
@@ -333,6 +410,13 @@ object DraftSerializer {
       recorded.add(decodeStroke(recArr.getJSONObject(i)))
     }
 
+    val evArr = root.optJSONArray("timelineEvents") ?: JSONArray()
+    val events = ArrayList<com.example.model.TimelineLayerEvent>(evArr.length())
+    for (i in 0 until evArr.length()) {
+      val eo = evArr.optJSONObject(i) ?: continue
+      decodeTimelineEvent(eo)?.let { events.add(it) }
+    }
+
     return DraftSnapshot(
       draftId = draftId,
       title = title,
@@ -342,7 +426,8 @@ object DraftSerializer {
       layers = layers,
       activeLayerId = root.optString("activeLayerId", layers.firstOrNull()?.id ?: ""),
       recTargetLayerId = root.optString("recTargetLayerId", layers.firstOrNull()?.id ?: ""),
-      recordedStrokes = recorded
+      recordedStrokes = recorded,
+      timelineEvents = events
     )
   }
 
@@ -367,6 +452,8 @@ object DraftSerializer {
       pencilGrade = sObj.optString("pencilGrade", "2B"),
       isEraser = sObj.optBoolean("isEraser", false),
       startTimeMs = sObj.optLong("startTimeMs", 0L),
+      pasteRevealGroupId = if (sObj.has("pasteGrp") && !sObj.isNull("pasteGrp")) sObj.optString("pasteGrp").ifBlank { null } else null,
+      pasteTimestampMs = sObj.optLong("pasteTs", 0L),
       taperStartOverride = if (sObj.has("taperStartOvr")) sObj.optDouble("taperStartOvr").toFloat() else null,
       taperEndOverride = if (sObj.has("taperEndOvr")) sObj.optDouble("taperEndOvr").toFloat() else null,
       toothOverride = if (sObj.has("toothOvr")) sObj.optDouble("toothOvr").toFloat() else null,
@@ -424,6 +511,39 @@ object DraftSerializer {
     )
   }
 
+  fun decodeTimelineEvent(eo: JSONObject): com.example.model.TimelineLayerEvent? {
+    val evType = try {
+      com.example.model.TimelineLayerEventType.valueOf(eo.optString("type", ""))
+    } catch (_: Exception) {
+      return null
+    }
+    val sidsArr = eo.optJSONArray("sids")
+    val sids = buildList {
+      if (sidsArr != null) {
+        for (k in 0 until sidsArr.length()) add(sidsArr.optString(k))
+      }
+    }
+    val blend = if (eo.has("blend")) {
+      try {
+        com.example.model.LayerBlendMode.valueOf(eo.optString("blend"))
+      } catch (_: Exception) { null }
+    } else null
+    return com.example.model.TimelineLayerEvent(
+      id = eo.optString("id", java.util.UUID.randomUUID().toString()),
+      type = evType,
+      layerId = eo.optString("layerId", ""),
+      timestampMs = eo.optLong("ts", 0L),
+      durationMs = eo.optLong("dur", 400L),
+      adjustment = eo.optJSONObject("adj")?.let(::decodeAdjustment),
+      previousAdjustment = eo.optJSONObject("prevAdj")?.let(::decodeAdjustment),
+      visible = if (eo.has("vis")) eo.optBoolean("vis") else null,
+      opacity = if (eo.has("op")) eo.optDouble("op").toFloat() else null,
+      previousOpacity = if (eo.has("prevOp")) eo.optDouble("prevOp").toFloat() else null,
+      blendMode = blend,
+      strokeIds = sids
+    )
+  }
+
   /**
    * Generates a crisp lightweight composite Bitmap (used for Draft Gallery thumbnails
    * and instant O(1) Eyedropper color sampling).
@@ -475,21 +595,33 @@ object DraftSerializer {
       )
     }
 
-    // Draw layers bottom-to-top (excluding tracing guide text)
-    for (layer in layers.asReversed()) {
-      if (!layer.visible || layer.type == LayerType.BACKGROUND) continue
-      when (layer.type) {
-        LayerType.DRAWING -> {
-          if (layer.strokes.isNotEmpty()) {
-            GalleryExporter.renderStrokesToCanvas(
-              canvas = canvas,
-              strokes = layer.strokes,
-              scale = scale,
-              count = layer.strokes.size,
-              layerAlpha = layer.opacity
-            )
+    // Draw layers bottom-to-top respecting groups & excluding tracing guides / un-exported refs
+    val units = com.example.ui.LayerGroupOps.buildBottomToTopRenderUnits(layers, includeHidden = false)
+    for (unit in units) {
+      val layersInUnit = when (unit) {
+        is com.example.ui.LayerGroupOps.RenderUnit.Single -> listOf(unit.layer)
+        is com.example.ui.LayerGroupOps.RenderUnit.Group -> unit.childrenBottomToTop
+      }
+      val parentOp = when (unit) {
+        is com.example.ui.LayerGroupOps.RenderUnit.Single -> 1f
+        is com.example.ui.LayerGroupOps.RenderUnit.Group -> unit.group.opacity
+      }
+      for (layer in layersInUnit) {
+        if (!layer.visible || layer.type == LayerType.BACKGROUND) continue
+        if (layer.isTracingReference && !layer.includeRefInExport) continue
+        val effectiveAlpha = (layer.opacity * parentOp).coerceIn(0f, 1f)
+        when (layer.type) {
+          LayerType.DRAWING -> {
+            if (layer.strokes.isNotEmpty()) {
+              GalleryExporter.renderStrokesToCanvas(
+                canvas = canvas,
+                strokes = layer.strokes,
+                scale = scale,
+                count = layer.strokes.size,
+                layerAlpha = effectiveAlpha
+              )
+            }
           }
-        }
         LayerType.IMAGE -> {
           layer.imageBitmap?.let { img ->
             val androidImg = img.asAndroidBitmap()
@@ -553,6 +685,7 @@ object DraftSerializer {
           // Tracing guides are excluded from thumbnails unless explicitly non-guide
         }
         LayerType.BACKGROUND -> {}
+        }
       }
     }
     return bitmap

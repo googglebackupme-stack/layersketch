@@ -16,10 +16,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.CropSquare
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.Gesture
+import androidx.compose.material.icons.filled.PostAdd
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -44,7 +47,9 @@ fun SelectionModeTopPill(
   selectedCount: Int,
   onSelectMode: (SelectionMode) -> Unit,
   onClose: () -> Unit,
-  modifier: Modifier = Modifier
+  modifier: Modifier = Modifier,
+  hasClipboard: Boolean = false,
+  onPaste: (() -> Unit)? = null
 ) {
   Surface(
     shape = RoundedCornerShape(24.dp),
@@ -78,6 +83,15 @@ fun SelectionModeTopPill(
           fontWeight = FontWeight.Bold,
           color = AkibukiColors.LightPrimary,
           modifier = Modifier.padding(horizontal = 4.dp)
+        )
+      }
+      if (hasClipboard && onPaste != null) {
+        ActionBtn(
+          label = "বসান",
+          icon = Icons.Default.ContentPaste,
+          bgColor = AkibukiColors.LightPrimaryContainer,
+          fgColor = AkibukiColors.LightPrimary,
+          onClick = onPaste
         )
       }
       Box(
@@ -140,7 +154,12 @@ fun SelectionTransformBottomBar(
   onDelete: () -> Unit,
   onCancel: () -> Unit,
   onApply: () -> Unit,
-  modifier: Modifier = Modifier
+  modifier: Modifier = Modifier,
+  onCut: (() -> Unit)? = null,
+  onCopy: (() -> Unit)? = null,
+  hasClipboard: Boolean = false,
+  onPaste: (() -> Unit)? = null,
+  onPasteToNewLayer: (() -> Unit)? = null
 ) {
   Row(
     modifier = modifier
@@ -153,9 +172,22 @@ fun SelectionTransformBottomBar(
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(4.dp)
   ) {
+    if (onCut != null) {
+      ActionBtn("কাটুন", Icons.Default.ContentCut, AkibukiColors.LightSurfaceSoft, AkibukiColors.LightInk, onCut)
+    }
+    if (onCopy != null) {
+      ActionBtn("কপি", Icons.Default.ContentCopy, AkibukiColors.LightAmberContainer, AkibukiColors.LightAmber, onCopy)
+    } else {
+      ActionBtn("কপি", Icons.Default.ContentCopy, AkibukiColors.LightAmberContainer, AkibukiColors.LightAmber, onDuplicate)
+    }
+    if (hasClipboard && onPaste != null) {
+      ActionBtn("বসান", Icons.Default.ContentPaste, AkibukiColors.LightPrimaryContainer, AkibukiColors.LightPrimary, onPaste)
+    }
+    if (hasClipboard && onPasteToNewLayer != null) {
+      ActionBtn("অন্য লেয়ারে বসান", Icons.Default.PostAdd, AkibukiColors.LightPrimaryContainer, AkibukiColors.LightPrimary, onPasteToNewLayer)
+    }
     ActionBtn("উল্টান", Icons.Default.Flip, AkibukiColors.LightSurfaceSoft, AkibukiColors.LightInk, onFlipH)
     ActionBtn("উপর-নিচ", Icons.Default.SwapVert, AkibukiColors.LightSurfaceSoft, AkibukiColors.LightInk, onFlipV)
-    ActionBtn("কপি", Icons.Default.ContentCopy, AkibukiColors.LightAmberContainer, AkibukiColors.LightAmber, onDuplicate)
     ActionBtn("মুছুন", Icons.Default.Delete, AkibukiColors.RecordRedContainer, AkibukiColors.RecordRed, onDelete)
     ActionBtn("বাতিল", Icons.Default.Close, AkibukiColors.LightSurfaceSoft, AkibukiColors.LightSecondary, onCancel)
     ActionBtn("প্রয়োগ", Icons.Default.Check, AkibukiColors.LightPrimary, Color.White, onApply)

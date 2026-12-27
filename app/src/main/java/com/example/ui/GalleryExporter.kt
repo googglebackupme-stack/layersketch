@@ -26,6 +26,7 @@ import com.example.model.ExportSpeed
 import com.example.model.FinalHoldMotionStyle
 import com.example.model.HookStyle
 import com.example.model.Layer
+import com.example.model.LayerAdjustmentParams
 import com.example.model.LayerType
 import com.example.model.PencilPalette
 import com.example.model.PencilStroke
@@ -35,6 +36,8 @@ import com.example.model.ReelTimingCalculator
 import com.example.model.StudioDeskStyle
 import com.example.model.StudioExportEffects
 import com.example.model.ThumbnailTextConfig
+import com.example.model.TimelineLayerEvent
+import com.example.model.TimelineLayerEventType
 import com.example.model.WatermarkConfig
 import com.example.model.WatermarkPosition
 import kotlinx.coroutines.CancellationException
@@ -99,31 +102,62 @@ object GalleryExporter {
 
       val scale = 1.0f // 1:1 scale for canvas photo export
 
-      // 3. Render all visible layers from bottom to top
-      for (layer in layers.reversed()) {
-        if (!layer.visible) continue
+      // 3. Render all visible layers & groups bottom-to-top, respecting adjustments and tracing-ref exclusion
+      val renderUnits = LayerGroupOps.buildBottomToTopRenderUnits(layers, includeHidden = false)
+      val paperTextureType = bgLayer?.paperTexture ?: com.example.model.PaperTextureType.COLD_PRESS
+      val bgColorArgb = (bgLayer?.backgroundColor ?: Color.White).toArgb()
 
+      fun renderSingleLayerToExportCanvas(target: Canvas, layer: Layer, alphaScale: Float) {
+        if (layer.isTracingReference && !layer.includeRefInExport) return
+        val effAlpha = (layer.opacity * alphaScale).coerceIn(0f, 1f)
+        if (effAlpha <= 0.001f) return
+        val hasAdj = !layer.adjustment.isIdentity
         when (layer.type) {
-          LayerType.BACKGROUND -> {
-            // Already painted base
+          LayerType.BACKGROUND, LayerType.TEXT, LayerType.SHAPE -> {
+            // Handled separately / overlays
           }
           LayerType.DRAWING -> {
-            renderStrokesToCanvas(
-              canvas,
-              layer.strokes,
-              scale,
-              layer.strokes.size,
-              layer.opacity,
-              bgLayer?.paperTexture ?: com.example.model.PaperTextureType.COLD_PRESS,
-              eraseAsClear = false,
-              eraserColor = (bgLayer?.backgroundColor ?: Color.White).toArgb()
-            )
+            if (!hasAdj) {
+              renderStrokesToCanvas(
+                target,
+                layer.strokes,
+                scale,
+                layer.strokes.size,
+                effAlpha,
+                paperTextureType,
+                eraseAsClear = false,
+                eraserColor = bgColorArgb
+              )
+            } else {
+              val rawBmp = Bitmap.createBitmap(paperWidth, paperHeight, Bitmap.Config.ARGB_8888)
+              val rawCanvas = Canvas(rawBmp)
+              renderStrokesToCanvas(
+                rawCanvas,
+                layer.strokes,
+                scale,
+                layer.strokes.size,
+                1.0f,
+                paperTextureType,
+                eraseAsClear = true,
+                eraserColor = bgColorArgb
+              )
+              val adjBmp = LayerAdjustmentEngine.applyAdjustmentsToBitmap(rawBmp, layer.adjustment)
+              val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                alpha = (effAlpha * 255).toInt().coerceIn(0, 255)
+              }
+              target.drawBitmap(adjBmp, 0f, 0f, p)
+              if (adjBmp !== rawBmp) adjBmp.recycle()
+              rawBmp.recycle()
+            }
           }
           LayerType.IMAGE -> {
             layer.imageBitmap?.let { composeBmp ->
-              val androidBmp = composeBmp.asAndroidBitmap()
-              val origW = if (layer.imageOriginalWidth > 0f) layer.imageOriginalWidth else androidBmp.width.toFloat()
-              val origH = if (layer.imageOriginalHeight > 0f) layer.imageOriginalHeight else androidBmp.height.toFloat()
+              val baseAndroidBmp = composeBmp.asAndroidBitmap()
+              val drawAndroidBmp = if (hasAdj) {
+                LayerAdjustmentEngine.applyAdjustmentsToBitmap(baseAndroidBmp, layer.adjustment)
+              } else baseAndroidBmp
+              val origW = if (layer.imageOriginalWidth > 0f) layer.imageOriginalWidth else baseAndroidBmp.width.toFloat()
+              val origH = if (layer.imageOriginalHeight > 0f) layer.imageOriginalHeight else baseAndroidBmp.height.toFloat()
 
               val baseFit = (paperWidth.toFloat() / origW).coerceAtMost(paperHeight.toFloat() / origH)
               val targetW = (origW * baseFit * layer.imageScale).toInt().coerceAtLeast(10)
@@ -132,18 +166,53 @@ object GalleryExporter {
               val centerX = paperWidth / 2f + layer.imageOffsetX
               val centerY = paperHeight / 2f + layer.imageOffsetY
 
-              canvas.save()
-              canvas.rotate(layer.imageRotation, centerX, centerY)
-              val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                alpha = (layer.opacity * 255).toInt().coerceIn(0, 255)
+              target.save()
+              target.rotate(layer.imageRotation, centerX, centerY)
+              val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                alpha = (effAlpha * 255).toInt().coerceIn(0, 255)
               }
-              val scaledBmp = Bitmap.createScaledBitmap(androidBmp, targetW, targetH, true)
-              canvas.drawBitmap(scaledBmp, centerX - targetW / 2f, centerY - targetH / 2f, paint)
-              canvas.restore()
+              val scaledBmp = Bitmap.createScaledBitmap(drawAndroidBmp, targetW, targetH, true)
+              target.drawBitmap(scaledBmp, centerX - targetW / 2f, centerY - targetH / 2f, paint)
+              target.restore()
+              if (scaledBmp !== drawAndroidBmp && scaledBmp !== baseAndroidBmp) scaledBmp.recycle()
+              if (drawAndroidBmp !== baseAndroidBmp) drawAndroidBmp.recycle()
             }
           }
-          LayerType.TEXT, LayerType.SHAPE -> {
-            // Overlays
+        }
+      }
+
+      for (unit in renderUnits) {
+        when (unit) {
+          is LayerGroupOps.RenderUnit.Single -> {
+            renderSingleLayerToExportCanvas(canvas, unit.layer, 1f)
+          }
+          is LayerGroupOps.RenderUnit.Group -> {
+            val grp = unit.group
+            if (!grp.visible || grp.opacity <= 0.001f) continue
+            val visibleChildren = unit.childrenBottomToTop.filter {
+              it.visible && !(it.isTracingReference && !it.includeRefInExport)
+            }
+            if (visibleChildren.isEmpty()) continue
+            if (LayerGroupOps.needsOffscreenComposite(grp)) {
+              val grpBmp = Bitmap.createBitmap(paperWidth, paperHeight, Bitmap.Config.ARGB_8888)
+              val grpCanvas = Canvas(grpBmp)
+              for (child in visibleChildren) {
+                renderSingleLayerToExportCanvas(grpCanvas, child, 1f)
+              }
+              val outGrpBmp = if (!grp.adjustment.isIdentity) {
+                LayerAdjustmentEngine.applyAdjustmentsToBitmap(grpBmp, grp.adjustment)
+              } else grpBmp
+              val grpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                alpha = (grp.opacity * 255).toInt().coerceIn(0, 255)
+              }
+              canvas.drawBitmap(outGrpBmp, 0f, 0f, grpPaint)
+              if (outGrpBmp !== grpBmp) outGrpBmp.recycle()
+              grpBmp.recycle()
+            } else {
+              for (child in visibleChildren) {
+                renderSingleLayerToExportCanvas(canvas, child, grp.opacity)
+              }
+            }
           }
         }
       }
@@ -195,6 +264,7 @@ object GalleryExporter {
       audioConfig = com.example.model.StudioAudioConfig(enableToolSpecificAsmr = includeAsmrAudio)
     ),
     showToasts: Boolean = true,
+    timelineEvents: List<TimelineLayerEvent> = emptyList(),
     onProgress: (status: String, progress: Float) -> Unit = { _, _ -> }
   ): Uri? = withContext(Dispatchers.IO) {
     try {
@@ -261,6 +331,7 @@ object GalleryExporter {
         studioEffects = studioEffects,
         reelConfig = reelConfig,
         showToasts = showToasts,
+        timelineEvents = timelineEvents,
         onProgress = onProgress
       )
 
@@ -449,6 +520,7 @@ object GalleryExporter {
     studioEffects: StudioExportEffects = StudioExportEffects(),
     reelConfig: ReelExportPackage = ReelExportPackage(),
     showToasts: Boolean = true,
+    timelineEvents: List<TimelineLayerEvent> = emptyList(),
     onProgress: (status: String, progress: Float) -> Unit = { _, _ -> }
   ): Uri? {
     val resolver = context.contentResolver
@@ -487,6 +559,7 @@ object GalleryExporter {
         cameraMode = cameraMode,
         studioEffects = studioEffects,
         reelConfig = reelConfig,
+        timelineEvents = timelineEvents,
         onProgress = onProgress
       )
 
@@ -595,6 +668,7 @@ object GalleryExporter {
     cameraMode: ExportCameraMode = ExportCameraMode.FIXED,
     studioEffects: StudioExportEffects = StudioExportEffects(),
     reelConfig: ReelExportPackage = ReelExportPackage(),
+    timelineEvents: List<TimelineLayerEvent> = emptyList(),
     onProgress: (status: String, progress: Float) -> Unit = { _, _ -> }
   ): EncodedVideoInfo {
     val mimeType = "video/avc"
@@ -702,6 +776,9 @@ object GalleryExporter {
     scaledBgBitmap?.let { basePaperCanvas.drawBitmap(it, 0f, 0f, null) }
 
     // Pre-render the finished artwork sheet once (reused for hooks + final showcase)
+    val finalAdjustment = timelineEvents
+      .filter { it.type == TimelineLayerEventType.LAYER_ADJUSTMENT }
+      .lastOrNull()?.adjustment
     val finishedPaperBitmap = Bitmap.createBitmap(paperWInt, paperHInt, Bitmap.Config.ARGB_8888)
     val finishedPaperCanvas = Canvas(finishedPaperBitmap)
     finishedPaperCanvas.drawBitmap(basePaperBitmap, 0f, 0f, null)
@@ -714,6 +791,23 @@ object GalleryExporter {
       paperTexture,
       eraseAsClear = false,
       eraserColor = bgColor
+    )
+    val finalAdjBmp = if (finalAdjustment != null && !finalAdjustment.isIdentity) {
+      LayerAdjustmentEngine.applyAdjustmentsToBitmap(finishedPaperBitmap, finalAdjustment)
+    } else null
+    if (finalAdjBmp != null && finalAdjBmp !== finishedPaperBitmap) {
+      finishedPaperCanvas.drawColor(android.graphics.Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
+      finishedPaperCanvas.drawBitmap(finalAdjBmp, 0f, 0f, null)
+      finalAdjBmp.recycle()
+    }
+    // Normalized adjustment event schedule for smooth ~0.4s replay transitions
+    val adjEventSchedule: List<Pair<Float, TimelineLayerEvent>> = rememberAdjEventSchedule(
+      timelineEvents = timelineEvents,
+      minTs = timeline.strokes.firstOrNull()?.stroke?.startTimeMs ?: 0L,
+      maxTs = maxOf(
+        timeline.strokes.lastOrNull()?.stroke?.startTimeMs ?: 0L,
+        timelineEvents.maxOfOrNull { it.timestampMs } ?: 0L
+      )
     )
 
     // Pre-blur finished artwork once when QUESTION hook is active
@@ -1016,6 +1110,17 @@ object GalleryExporter {
             val currentFrameStrokes = ArrayList<PencilStroke>(sample.completedStrokes.size + 1)
             currentFrameStrokes.addAll(sample.completedStrokes)
             sample.activePartialStroke?.let { currentFrameStrokes.add(it) }
+            val activeAdjParams = computeAnimatedAdjustmentAt(adjEventSchedule, drawProgress, drawDurSec)
+            val adjPaint = if (activeAdjParams != null && activeAdjParams.hasColorFilter) {
+              Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                colorFilter = android.graphics.ColorMatrixColorFilter(
+                  LayerAdjustmentEngine.buildColorMatrix(activeAdjParams)
+                )
+              }
+            } else null
+            if (adjPaint != null) {
+              frameCanvas.saveLayer(0f, 0f, placement.width, placement.height, adjPaint)
+            }
             renderStrokesToCanvas(
               frameCanvas,
               currentFrameStrokes,
@@ -1027,6 +1132,9 @@ object GalleryExporter {
               eraserColor = bgColor,
               lastStrokeReveal = if (sample.activePartialStroke != null) sample.activeStrokeReveal else 1.0f
             )
+            if (adjPaint != null) {
+              frameCanvas.restore()
+            }
 
             if (studioEffects.enableWetInkSheen) {
               StudioSceneRenderer.drawWetInkSheenToCanvas(
@@ -1583,5 +1691,49 @@ object GalleryExporter {
       }
       com.example.model.PaperTextureType.SMOOTH -> {}
     }
+  }
+
+  private fun rememberAdjEventSchedule(
+    timelineEvents: List<TimelineLayerEvent>,
+    minTs: Long,
+    maxTs: Long
+  ): List<Pair<Float, TimelineLayerEvent>> {
+    val adjEvents = timelineEvents
+      .filter { it.type == TimelineLayerEventType.LAYER_ADJUSTMENT && it.adjustment != null }
+      .sortedBy { it.timestampMs }
+    if (adjEvents.isEmpty()) return emptyList()
+    val span = (maxTs - minTs).coerceAtLeast(1L).toFloat()
+    return adjEvents.map { ev ->
+      val p = if (maxTs <= minTs) 0.92f else ((ev.timestampMs - minTs).toFloat() / span).coerceIn(0f, 1f)
+      p to ev
+    }
+  }
+
+  private fun computeAnimatedAdjustmentAt(
+    schedule: List<Pair<Float, TimelineLayerEvent>>,
+    drawProgress: Float,
+    drawDurSec: Float
+  ): LayerAdjustmentParams? {
+    if (schedule.isEmpty()) return null
+    val safeDur = drawDurSec.coerceAtLeast(0.5f)
+    var active: LayerAdjustmentParams? = null
+    for ((startFrac, ev) in schedule) {
+      val target = ev.adjustment ?: continue
+      val prev = ev.previousAdjustment ?: active ?: LayerAdjustmentParams()
+      val transFrac = ((ev.durationMs / 1000f) / safeDur).coerceIn(0.01f, 0.25f)
+      when {
+        drawProgress < startFrac -> break
+        drawProgress < startFrac + transFrac -> {
+          val u = ((drawProgress - startFrac) / transFrac).coerceIn(0f, 1f)
+          val eased = u * u * (3f - 2f * u)
+          active = prev.lerpTo(target, eased)
+          break
+        }
+        else -> {
+          active = target
+        }
+      }
+    }
+    return active?.takeUnless { it.isIdentity }
   }
 }

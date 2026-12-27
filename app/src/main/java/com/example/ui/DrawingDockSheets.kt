@@ -79,6 +79,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.filled.Architecture
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Circle
+import androidx.compose.material.icons.filled.Crop
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.FormatColorFill
 import androidx.compose.material.icons.filled.Gradient
 import androidx.compose.material.icons.filled.LinearScale
@@ -583,7 +585,11 @@ fun MoreToolsBottomSheet(
   onOpenFloodFillSettings: () -> Unit = {},
   onOpenGradientSettings: () -> Unit = {},
   onSelectGuideType: (GuideType) -> Unit = {},
-  onTogglePredictiveStroke: (Boolean) -> Unit = {}
+  onTogglePredictiveStroke: (Boolean) -> Unit = {},
+  // Phase 2: Canvas crop, resize & offline paper sketch scanner
+  onOpenCanvasCrop: () -> Unit = {},
+  onOpenCanvasResize: () -> Unit = {},
+  onOpenSketchScanner: () -> Unit = {}
 ) {
   ModalBottomSheet(
     onDismissRequest = onDismiss,
@@ -745,8 +751,18 @@ fun MoreToolsBottomSheet(
           MoreActionTile("পেপার ও ফ্রেম", Icons.Default.Texture, onClick = { onDismiss(); onOpenPaperTexture() }, tag = "more_paper"),
           MoreActionTile("গ্রিড", Icons.Default.GridOn, isActive = isGridActive, onClick = { onDismiss(); onOpenGrid() }, tag = "more_grid"),
           MoreActionTile("সিমেট্রি", Icons.Default.AutoFixHigh, isActive = symmetryMode != SymmetryMode.OFF, onClick = { onDismiss(); onOpenSymmetry() }, tag = "more_symmetry"),
-          MoreActionTile("ক্যানভাস সাইজ", Icons.Default.AspectRatio, onClick = { onDismiss(); onOpenCanvasSetup() }, tag = "more_canvas_size"),
+          MoreActionTile("কাগজ স্ক্যান", Icons.Default.DocumentScanner, onClick = { onDismiss(); onOpenSketchScanner() }, tag = "more_scan_sketch"),
           MoreActionTile("ভিডিও স্টুডিও", Icons.Default.VideoLibrary, onClick = { onDismiss(); onOpenCreatorStudio() }, tag = "more_creator")
+        )
+      )
+
+      // Group 2b: ক্যানভাস (Phase 2 Crop & Resize)
+      MoreGroupSection(
+        title = "ক্যানভাস",
+        items = listOf(
+          MoreActionTile("ক্যানভাস কাটুন", Icons.Default.Crop, onClick = { onDismiss(); onOpenCanvasCrop() }, tag = "more_canvas_crop"),
+          MoreActionTile("ক্যানভাসের সাইজ", Icons.Default.AspectRatio, onClick = { onDismiss(); onOpenCanvasResize() }, tag = "more_canvas_resize"),
+          MoreActionTile("সেটআপ ও রঙ", Icons.Default.Palette, onClick = { onDismiss(); onOpenCanvasSetup() }, tag = "more_canvas_size")
         )
       )
 
