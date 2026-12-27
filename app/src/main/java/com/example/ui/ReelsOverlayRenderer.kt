@@ -12,7 +12,11 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -30,6 +34,9 @@ import com.example.model.PipCorner
 import com.example.model.ReelHookConfig
 import com.example.model.ReelTimingCalculator
 import com.example.model.ReferencePipConfig
+import com.example.model.ThumbnailPosition
+import com.example.model.ThumbnailStyle
+import com.example.model.ThumbnailTextConfig
 import kotlin.math.max
 import kotlin.math.min
 
@@ -147,6 +154,77 @@ object ReelsOverlayRenderer {
       kotlin.math.sin(e * Math.PI).toFloat() * 0.30f
     } else 0f
     return Triple(artAlpha.coerceIn(0f, 1f), zoom, (startFlash + exitFlash).coerceIn(0f, 0.55f))
+  }
+
+  /**
+   * Returns (dimOverlayAlpha, questionTextAlpha, revealBlankAlpha) for the ~2s QUESTION hook.
+   * Shows softly blurred/dimmed finished art with centered Bangla question inside the safe zone,
+   * then smoothly transitions to blank paper for drawing.
+   */
+  fun hookQuestionState(hookFrac: Float): Triple<Float, Float, Float> {
+    val u = hookFrac.coerceIn(0f, 1f)
+    val dimAlpha = when {
+      u < 0.14f -> 0.30f + 0.24f * easeOutCubic(u / 0.14f)
+      u > 0.72f -> 0.54f * (1f - smoothStep((u - 0.72f) / 0.28f))
+      else -> 0.54f
+    }
+    val textAlpha = when {
+      u < 0.16f -> easeOutCubic(u / 0.16f)
+      u > 0.68f -> 1f - smoothStep((u - 0.68f) / 0.24f)
+      else -> 1f
+    }
+    val blankReveal = if (u > 0.72f) smoothStep((u - 0.72f) / 0.28f) else 0f
+    return Triple(dimAlpha.coerceIn(0f, 0.65f), textAlpha.coerceIn(0f, 1f), blankReveal.coerceIn(0f, 1f))
+  }
+
+  /**
+   * Returns (splitFraction, labelAlpha, fadeToBlankAlpha) for the ~2s BEFORE_AFTER hook.
+   * Left side = blank paper ("আগে"), right side = finished artwork ("পরে").
+   * Smoothly wipes across then transitions to blank paper.
+   */
+  fun hookBeforeAfterState(hookFrac: Float): Triple<Float, Float, Float> {
+    val u = hookFrac.coerceIn(0f, 1f)
+    val split = when {
+      u < 0.18f -> 0.50f
+      u < 0.44f -> 0.50f - 0.28f * smoothStep((u - 0.18f) / 0.26f)
+      u < 0.74f -> 0.22f + 0.58f * smoothStep((u - 0.44f) / 0.30f)
+      else -> 0.80f + 0.20f * smoothStep((u - 0.74f) / 0.26f)
+    }
+    val labelAlpha = when {
+      u < 0.12f -> easeOutCubic(u / 0.12f)
+      u > 0.72f -> 1f - smoothStep((u - 0.72f) / 0.22f)
+      else -> 1f
+    }
+    val fadeToBlank = if (u > 0.78f) smoothStep((u - 0.78f) / 0.22f) else 0f
+    return Triple(split.coerceIn(0.05f, 1.0f), labelAlpha.coerceIn(0f, 1f), fadeToBlank.coerceIn(0f, 1f))
+  }
+
+  /**
+   * Returns (crossfadeToFirstFrameAlpha, gentleZoom) for the ~0.8s seamless loop ending.
+   */
+  fun loopTransitionState(loopFrac: Float): Pair<Float, Float> {
+    val u = loopFrac.coerceIn(0f, 1f)
+    val alpha = smoothStep(u)
+    val zoom = 1.0f + 0.03f * kotlin.math.sin(u * Math.PI).toFloat()
+    return alpha to zoom
+  }
+
+  /**
+   * Fast cross-API software blur (downscale + box pass + upscale) safe for API 24-36.
+   */
+  fun createSoftBlurredBitmap(source: Bitmap): Bitmap {
+    return try {
+      val smallW = (source.width / 10).coerceAtLeast(16)
+      val smallH = (source.height / 10).coerceAtLeast(16)
+      val tiny = Bitmap.createScaledBitmap(source, smallW, smallH, true)
+      val softer = Bitmap.createScaledBitmap(tiny, (smallW / 2).coerceAtLeast(10), (smallH / 2).coerceAtLeast(10), true)
+      val blurred = Bitmap.createScaledBitmap(softer, source.width, source.height, true)
+      if (softer !== tiny && softer !== blurred) softer.recycle()
+      if (tiny !== blurred) tiny.recycle()
+      blurred
+    } catch (_: Exception) {
+      source
+    }
   }
 
   /**
@@ -554,6 +632,261 @@ object ReelsOverlayRenderer {
       val fm = ctaTextPaint.fontMetrics
       val ctaBaseY = ctaRect.centerY() - (fm.ascent + fm.descent) / 2f
       canvas.drawText(cta, ctaRect.centerX(), ctaBaseY, ctaTextPaint)
+    }
+  }
+
+  /**
+   * Draws centered multi-line Bangla question text inside the Reels safe zone
+   * for the QUESTION opening hook. Used identically by live preview and MP4 export.
+   */
+  fun drawQuestionHookToCanvas(
+    context: Context,
+    canvas: Canvas,
+    frameW: Int,
+    frameH: Int,
+    questionText: String,
+    textAlpha: Float,
+    fontStyle: OverlayFontStyle = OverlayFontStyle.HIND_SILIGURI
+  ) {
+    val clean = questionText.trim().ifBlank { "শেষে কী হবে, দেখুন!" }
+    val alpha = textAlpha.coerceIn(0f, 1f)
+    if (alpha <= 0.01f) return
+
+    // Reels safe zone keeps right 16% and bottom 19% clear of UI icons/captions
+    val safeW = frameW * 0.80f
+    val safeH = frameH * 0.78f
+    val safeCenterX = (frameW * 0.84f) * 0.5f
+    val safeCenterY = safeH * 0.5f
+    val maxTextW = (safeW * 0.84f).toInt().coerceAtLeast(120)
+
+    val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = android.graphics.Color.argb((alpha * 255).toInt(), 243, 239, 230)
+      textSize = (frameW * 0.082f).coerceIn(22f, 76f)
+      typeface = Typeface.create(getTypeface(context, fontStyle), Typeface.BOLD)
+      setShadowLayer(10f, 0f, 4f, android.graphics.Color.argb((alpha * 165).toInt(), 0, 0, 0))
+    }
+
+    val layout = buildStaticLayout(clean, textPaint, maxTextW)
+    val padH = (frameW * 0.055f).coerceAtLeast(14f)
+    val padV = (frameW * 0.040f).coerceAtLeast(10f)
+    val cardW = (maxTextW + padH * 2f).coerceAtMost(safeW)
+    val cardH = layout.height + padV * 2f
+    val left = (safeCenterX - cardW / 2f).coerceAtLeast(frameW * 0.04f)
+    val top = (safeCenterY - cardH / 2f).coerceAtLeast(frameH * 0.08f)
+    val rect = RectF(left, top, left + cardW, top + cardH)
+    val radius = (frameW * 0.036f).coerceIn(12f, 34f)
+
+    // Subtle dark-forest translucent backdrop so Bangla text stays crisp on any artwork
+    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = android.graphics.Color.argb((alpha * 175).toInt(), 16, 20, 16)
+    }
+    canvas.drawRoundRect(rect, radius, radius, bgPaint)
+
+    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.STROKE
+      strokeWidth = (frameW * 0.0035f).coerceAtLeast(1.6f)
+      color = android.graphics.Color.argb((alpha * 190).toInt(), 245, 158, 11)
+    }
+    canvas.drawRoundRect(rect, radius, radius, borderPaint)
+
+    canvas.save()
+    canvas.translate(rect.left + (cardW - layout.width) / 2f, rect.top + padV)
+    layout.draw(canvas)
+    canvas.restore()
+  }
+
+  /**
+   * Draws the animated split-screen divider line and "আগে" / "পরে" Bangla labels
+   * for the BEFORE_AFTER hook. Used identically by live preview and MP4 export.
+   */
+  fun drawBeforeAfterDividerAndLabelsToCanvas(
+    context: Context,
+    canvas: Canvas,
+    frameW: Int,
+    frameH: Int,
+    dividerX: Float,
+    labelAlpha: Float
+  ) {
+    val alpha = labelAlpha.coerceIn(0f, 1f)
+    if (alpha <= 0.01f) return
+
+    // Vertical luminous divider line
+    val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = android.graphics.Color.argb((alpha * 95).toInt(), 0, 0, 0)
+      strokeWidth = (frameW * 0.014f).coerceIn(4f, 12f)
+    }
+    canvas.drawLine(dividerX, 0f, dividerX, frameH.toFloat(), glowPaint)
+
+    val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = android.graphics.Color.argb((alpha * 255).toInt(), 245, 158, 11)
+      strokeWidth = (frameW * 0.0055f).coerceIn(2f, 5f)
+    }
+    canvas.drawLine(dividerX, 0f, dividerX, frameH.toFloat(), linePaint)
+
+    // Center handle knob
+    val knobR = (frameW * 0.036f).coerceIn(10f, 34f)
+    val knobCy = frameH * 0.44f
+    val knobShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = android.graphics.Color.argb((alpha * 110).toInt(), 0, 0, 0)
+    }
+    canvas.drawCircle(dividerX, knobCy + 3f, knobR, knobShadow)
+    val knobBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = android.graphics.Color.argb((alpha * 245).toInt(), 27, 33, 28)
+    }
+    canvas.drawCircle(dividerX, knobCy, knobR, knobBg)
+    val knobRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.STROKE
+      strokeWidth = (frameW * 0.0038f).coerceAtLeast(1.5f)
+      color = android.graphics.Color.argb((alpha * 255).toInt(), 245, 158, 11)
+    }
+    canvas.drawCircle(dividerX, knobCy, knobR, knobRing)
+
+    // Left / right chevron arrows inside handle
+    val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.STROKE
+      strokeCap = Paint.Cap.ROUND
+      strokeJoin = Paint.Join.ROUND
+      strokeWidth = (knobR * 0.14f).coerceAtLeast(1.5f)
+      color = android.graphics.Color.argb((alpha * 255).toInt(), 243, 239, 230)
+    }
+    val aw = knobR * 0.24f
+    val ah = knobR * 0.26f
+    val leftArrow = Path().apply {
+      moveTo(dividerX - aw * 0.55f, knobCy - ah)
+      lineTo(dividerX - aw * 1.45f, knobCy)
+      lineTo(dividerX - aw * 0.55f, knobCy + ah)
+    }
+    val rightArrow = Path().apply {
+      moveTo(dividerX + aw * 0.55f, knobCy - ah)
+      lineTo(dividerX + aw * 1.45f, knobCy)
+      lineTo(dividerX + aw * 0.55f, knobCy + ah)
+    }
+    canvas.drawPath(leftArrow, arrowPaint)
+    canvas.drawPath(rightArrow, arrowPaint)
+
+    // "আগে" (left blank paper) & "পরে" (right finished art) badges inside top safe zone
+    val badgeTop = frameH * 0.09f
+    val textSize = (frameW * 0.044f).coerceIn(14f, 40f)
+    val tf = Typeface.create(getTypeface(context, OverlayFontStyle.HIND_SILIGURI), Typeface.BOLD)
+    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      this.textSize = textSize
+      typeface = tf
+      textAlign = Paint.Align.CENTER
+    }
+    val fm = textPaint.fontMetrics
+    val badgeH = (fm.descent - fm.ascent) + textSize * 0.72f
+    val padH = textSize * 0.85f
+
+    if (dividerX > frameW * 0.18f) {
+      val label = "আগে"
+      val bw = textPaint.measureText(label) + padH * 2f
+      val left = (dividerX - bw - frameW * 0.03f).coerceAtLeast(frameW * 0.04f)
+      val r = RectF(left, badgeTop, left + bw, badgeTop + badgeH)
+      val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.argb((alpha * 225).toInt(), 250, 246, 239)
+      }
+      canvas.drawRoundRect(r, badgeH / 2f, badgeH / 2f, bg)
+      textPaint.color = android.graphics.Color.argb((alpha * 255).toInt(), 23, 53, 43)
+      canvas.drawText(label, r.centerX(), r.centerY() - (fm.ascent + fm.descent) / 2f, textPaint)
+    }
+
+    if (dividerX < frameW * 0.82f) {
+      val label = "পরে"
+      val bw = textPaint.measureText(label) + padH * 2f
+      val rightLimit = frameW * 0.84f
+      val left = (dividerX + frameW * 0.03f).coerceAtMost(rightLimit - bw)
+      if (left + bw <= frameW - frameW * 0.03f) {
+        val r = RectF(left, badgeTop, left + bw, badgeTop + badgeH)
+        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+          color = android.graphics.Color.argb((alpha * 235).toInt(), 14, 107, 79)
+        }
+        canvas.drawRoundRect(r, badgeH / 2f, badgeH / 2f, bg)
+        textPaint.color = android.graphics.Color.argb((alpha * 255).toInt(), 255, 255, 255)
+        canvas.drawText(label, r.centerX(), r.centerY() - (fm.ascent + fm.descent) / 2f, textPaint)
+      }
+    }
+  }
+
+  /**
+   * Renders bold Bangla thumbnail text overlay inside the Reels safe zone.
+   * Used both when saving a cover PNG in GalleryExporter and for live preview.
+   */
+  fun drawThumbnailTextOverlayToCanvas(
+    context: Context,
+    canvas: Canvas,
+    frameW: Int,
+    frameH: Int,
+    config: ThumbnailTextConfig
+  ) {
+    if (!config.enabled || config.text.isBlank()) return
+    val text = config.text.trim()
+    val isDarkStyle = config.style == ThumbnailStyle.DARK
+
+    val safeW = frameW * 0.80f
+    val maxTextW = (safeW * 0.86f).toInt().coerceAtLeast(100)
+    val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = if (isDarkStyle) {
+        android.graphics.Color.rgb(243, 239, 230)
+      } else {
+        android.graphics.Color.rgb(23, 53, 43)
+      }
+      textSize = (frameW * 0.088f).coerceIn(24f, 84f)
+      typeface = Typeface.create(getTypeface(context, OverlayFontStyle.HIND_SILIGURI), Typeface.BOLD)
+      if (isDarkStyle) {
+        setShadowLayer(8f, 0f, 3f, android.graphics.Color.argb(150, 0, 0, 0))
+      }
+    }
+
+    val layout = buildStaticLayout(text, textPaint, maxTextW)
+    val padH = (frameW * 0.052f).coerceAtLeast(14f)
+    val padV = (frameW * 0.036f).coerceAtLeast(10f)
+    val cardW = (maxTextW + padH * 2f).coerceAtMost(safeW)
+    val cardH = layout.height + padV * 2f
+    val centerX = (frameW * 0.84f) * 0.5f
+    val left = (centerX - cardW / 2f).coerceAtLeast(frameW * 0.04f)
+    val top = when (config.position) {
+      ThumbnailPosition.TOP -> frameH * 0.10f
+      ThumbnailPosition.BOTTOM -> (frameH * 0.78f - cardH).coerceAtLeast(frameH * 0.14f)
+    }
+    val rect = RectF(left, top, left + cardW, top + cardH)
+    val radius = (frameW * 0.032f).coerceIn(10f, 28f)
+
+    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = if (isDarkStyle) {
+        android.graphics.Color.argb(218, 16, 20, 16)
+      } else {
+        android.graphics.Color.argb(236, 250, 246, 239)
+      }
+    }
+    canvas.drawRoundRect(rect, radius, radius, bgPaint)
+
+    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.STROKE
+      strokeWidth = (frameW * 0.004f).coerceAtLeast(1.8f)
+      color = if (isDarkStyle) {
+        android.graphics.Color.argb(220, 245, 158, 11)
+      } else {
+        android.graphics.Color.argb(200, 14, 107, 79)
+      }
+    }
+    canvas.drawRoundRect(rect, radius, radius, borderPaint)
+
+    canvas.save()
+    canvas.translate(rect.left + (cardW - layout.width) / 2f, rect.top + padV)
+    layout.draw(canvas)
+    canvas.restore()
+  }
+
+  @Suppress("DEPRECATION")
+  private fun buildStaticLayout(text: String, paint: TextPaint, maxWidth: Int): StaticLayout {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      StaticLayout.Builder.obtain(text, 0, text.length, paint, maxWidth)
+        .setAlignment(Layout.Alignment.ALIGN_CENTER)
+        .setLineSpacing(0f, 1.15f)
+        .setIncludePad(false)
+        .build()
+    } else {
+      StaticLayout(text, paint, maxWidth, Layout.Alignment.ALIGN_CENTER, 1.15f, 0f, false)
     }
   }
 

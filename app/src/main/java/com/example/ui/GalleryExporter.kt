@@ -24,6 +24,7 @@ import com.example.model.DrawingToolType
 import com.example.model.ExportCameraMode
 import com.example.model.ExportSpeed
 import com.example.model.FinalHoldMotionStyle
+import com.example.model.HookStyle
 import com.example.model.Layer
 import com.example.model.LayerType
 import com.example.model.PencilPalette
@@ -33,6 +34,7 @@ import com.example.model.ReelExportPackage
 import com.example.model.ReelTimingCalculator
 import com.example.model.StudioDeskStyle
 import com.example.model.StudioExportEffects
+import com.example.model.ThumbnailTextConfig
 import com.example.model.WatermarkConfig
 import com.example.model.WatermarkPosition
 import kotlinx.coroutines.CancellationException
@@ -192,6 +194,7 @@ object GalleryExporter {
     reelConfig: ReelExportPackage = ReelExportPackage(
       audioConfig = com.example.model.StudioAudioConfig(enableToolSpecificAsmr = includeAsmrAudio)
     ),
+    showToasts: Boolean = true,
     onProgress: (status: String, progress: Float) -> Unit = { _, _ -> }
   ): Uri? = withContext(Dispatchers.IO) {
     try {
@@ -225,6 +228,7 @@ object GalleryExporter {
         eraserColor = resolvedColor.toArgb()
       )
       saveBitmapToGallery(context, snapshotBitmap, "${videoFileName}_Art.png")
+      snapshotBitmap.recycle()
 
       // 2. Aspect-ratio aligned video dimensions (720p HD or 1080p Full HD)
       val maxDim = reelConfig.resolution.maxDimensionPx
@@ -256,28 +260,143 @@ object GalleryExporter {
         cameraMode = cameraMode,
         studioEffects = studioEffects,
         reelConfig = reelConfig,
+        showToasts = showToasts,
         onProgress = onProgress
       )
 
-      withContext(Dispatchers.Main) {
-        onProgress("সেভ সম্পন্ন!", 1.0f)
-        Toast.makeText(
-          context,
-          "ভিডিও এবং আর্ট গ্যালারিতে সেভ হয়েছে! (mahfujdrawing)",
-          Toast.LENGTH_LONG
-        ).show()
+      if (videoUri != null) {
+        withContext(Dispatchers.Main) {
+          onProgress("সেভ সম্পন্ন!", 1.0f)
+          if (showToasts) {
+            Toast.makeText(
+              context,
+              "ভিডিও এবং আর্ট গ্যালারিতে সেভ হয়েছে! (mahfujdrawing)",
+              Toast.LENGTH_LONG
+            ).show()
+          }
+        }
       }
 
       videoUri
+    } catch (ce: CancellationException) {
+      throw ce
     } catch (e: Exception) {
       e.printStackTrace()
-      withContext(Dispatchers.Main) {
-        Toast.makeText(
-          context,
-          "গ্যালারিতে সেভ সম্পন্ন হয়েছে!",
-          Toast.LENGTH_SHORT
-        ).show()
+      if (showToasts) {
+        withContext(Dispatchers.Main) {
+          Toast.makeText(
+            context,
+            "ভিডিও তৈরি করতে সমস্যা হয়েছে",
+            Toast.LENGTH_SHORT
+          ).show()
+        }
       }
+      null
+    }
+  }
+
+  /**
+   * Saves a custom cover thumbnail PNG (finished artwork + desk/lighting + optional bold Bangla text)
+   * directly into Pictures/mahfujdrawing.
+   */
+  suspend fun saveCustomCoverThumbnailToGallery(
+    context: Context,
+    strokes: List<PencilStroke>,
+    paperWidth: Int,
+    paperHeight: Int,
+    canvasColor: Color,
+    canvasBgImage: ImageBitmap?,
+    paperTexture: com.example.model.PaperTextureType,
+    studioEffects: StudioExportEffects,
+    watermarkConfig: WatermarkConfig,
+    thumbnailTextConfig: ThumbnailTextConfig,
+    resolution: com.example.model.VideoResolution
+  ): Uri? = withContext(Dispatchers.IO) {
+    try {
+      val maxDim = resolution.maxDimensionPx
+      val aspect = paperWidth.toFloat() / paperHeight.toFloat().coerceAtLeast(1f)
+      val width = (((if (aspect >= 1f) maxDim else maxDim * aspect).toInt() / 16) * 16).coerceAtLeast(320)
+      val height = (((if (aspect >= 1f) maxDim / aspect else maxDim).toInt() / 16) * 16).coerceAtLeast(320)
+      val placement = StudioSceneRenderer.computePaperPlacement(
+        frameWidth = width.toFloat(),
+        frameHeight = height.toFloat(),
+        paperWidth = paperWidth.toFloat(),
+        paperHeight = paperHeight.toFloat(),
+        deskStyle = studioEffects.deskStyle
+      )
+      val paperWInt = placement.width.toInt().coerceAtLeast(16)
+      val paperHInt = placement.height.toInt().coerceAtLeast(16)
+
+      StudioSceneRenderer.ensureDeskAssetsLoaded(context)
+      val coverBmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+      val coverCanvas = Canvas(coverBmp)
+      val bgColorArgb = canvasColor.toArgb()
+      val deskFillColor = when (studioEffects.deskStyle) {
+        StudioDeskStyle.DARK_STUDIO -> android.graphics.Color.rgb(20, 24, 32)
+        StudioDeskStyle.WARM_WOOD -> android.graphics.Color.rgb(79, 53, 33)
+        StudioDeskStyle.NONE -> bgColorArgb
+      }
+      coverCanvas.drawColor(deskFillColor)
+      if (studioEffects.deskStyle != StudioDeskStyle.NONE) {
+        StudioSceneRenderer.drawDeskAndPaperShadowToCanvas(
+          coverCanvas, width.toFloat(), height.toFloat(), placement, studioEffects.deskStyle
+        )
+      }
+
+      val paperClipPath = Path().apply {
+        addRoundRect(
+          RectF(0f, 0f, placement.width, placement.height),
+          placement.cornerRadius,
+          placement.cornerRadius,
+          Path.Direction.CW
+        )
+      }
+      coverCanvas.save()
+      coverCanvas.translate(placement.left, placement.top)
+      if (placement.cornerRadius > 0.5f) coverCanvas.clipPath(paperClipPath)
+      else coverCanvas.clipRect(0f, 0f, placement.width, placement.height)
+      coverCanvas.drawColor(bgColorArgb)
+      renderPaperTextureToCanvas(coverCanvas, paperWInt, paperHInt, paperTexture)
+      canvasBgImage?.let { composeBg ->
+        val scaledBg = Bitmap.createScaledBitmap(composeBg.asAndroidBitmap(), paperWInt, paperHInt, true)
+        coverCanvas.drawBitmap(scaledBg, 0f, 0f, null)
+        if (scaledBg !== composeBg.asAndroidBitmap()) scaledBg.recycle()
+      }
+      renderStrokesToCanvas(
+        coverCanvas,
+        strokes,
+        placement.paperToFrameScale,
+        strokes.size,
+        1.0f,
+        paperTexture,
+        eraseAsClear = false,
+        eraserColor = bgColorArgb
+      )
+      coverCanvas.restore()
+
+      StudioSceneRenderer.drawPaperBorderToCanvas(coverCanvas, placement, studioEffects.deskStyle)
+      if (studioEffects.enableStudioLighting) {
+        StudioSceneRenderer.drawStudioLightingAndVignetteToCanvas(coverCanvas, width.toFloat(), height.toFloat())
+      }
+      if (thumbnailTextConfig.enabled && thumbnailTextConfig.text.isNotBlank()) {
+        ReelsOverlayRenderer.drawThumbnailTextOverlayToCanvas(
+          context = context,
+          canvas = coverCanvas,
+          frameW = width,
+          frameH = height,
+          config = thumbnailTextConfig
+        )
+      }
+      if (watermarkConfig.enabled && watermarkConfig.text.isNotBlank()) {
+        drawWatermarkToCanvas(coverCanvas, width, height, watermarkConfig)
+      }
+
+      val fileName = "mahfujdrawing_${System.currentTimeMillis()}_Cover.png"
+      val uri = saveBitmapToGallery(context, coverBmp, fileName)
+      coverBmp.recycle()
+      uri
+    } catch (e: Exception) {
+      e.printStackTrace()
       null
     }
   }
@@ -329,6 +448,7 @@ object GalleryExporter {
     cameraMode: ExportCameraMode = ExportCameraMode.FIXED,
     studioEffects: StudioExportEffects = StudioExportEffects(),
     reelConfig: ReelExportPackage = ReelExportPackage(),
+    showToasts: Boolean = true,
     onProgress: (status: String, progress: Float) -> Unit = { _, _ -> }
   ): Uri? {
     val resolver = context.contentResolver
@@ -396,9 +516,10 @@ object GalleryExporter {
           audioConfig = effectiveAudio,
           strokeFrames = encoded.strokeFrames,
           videoFps = VIDEO_FPS,
-          paperTexture = paperTexture
+          paperTexture = paperTexture,
+          enableLoopAudioFade = reelConfig.hookConfig.enableLoopEnding
         )
-        if (mixResult.customMusicFailed) {
+        if (mixResult.customMusicFailed && showToasts) {
           withContext(Dispatchers.Main) {
             Toast.makeText(
               context,
@@ -426,7 +547,7 @@ object GalleryExporter {
           resolver.update(videoUri, contentValues, null, null)
         }
       }
-    } catch (ce: kotlinx.coroutines.CancellationException) {
+    } catch (ce: CancellationException) {
       tempVideoFile.delete()
       tempMuxedFile.delete()
       videoUri?.let { uri ->
@@ -436,8 +557,15 @@ object GalleryExporter {
       }
       throw ce
     } catch (e: Exception) {
+      e.printStackTrace()
       tempVideoFile.delete()
       tempMuxedFile.delete()
+      videoUri?.let { uri ->
+        try {
+          resolver.delete(uri, null, null)
+        } catch (_: Exception) {}
+      }
+      return null
     } finally {
       tempVideoFile.delete()
       tempMuxedFile.delete()
@@ -516,15 +644,20 @@ object GalleryExporter {
     val baseFrames = timeline.computeBaseFrameCount()
 
     val hasHook = reelConfig.hookConfig.enableFinalFlashHook && !timeline.isEmpty
+    val hookStyle = reelConfig.hookConfig.hookStyle
+    val enableLoopEnding = reelConfig.hookConfig.enableLoopEnding
     val breakdown = ReelTimingCalculator.compute(
       baseDrawFrames = baseFrames,
       manualSpeedMultiplier = speedMultiplier,
       preset = reelConfig.durationPreset,
-      enableFinalFlashHook = hasHook
+      enableFinalFlashHook = hasHook,
+      hookStyle = hookStyle,
+      enableLoopEnding = enableLoopEnding
     )
     val hookFrames = breakdown.hookFrames
     val drawFrames = breakdown.drawFrames
     val holdFrames = breakdown.holdFrames
+    val loopFrames = breakdown.loopFrames
     val totalFrames = breakdown.totalFrames
 
     // Build time-aligned tool segments for realistic tool-specific ASMR sound switching
@@ -568,7 +701,7 @@ object GalleryExporter {
     renderPaperTextureToCanvas(basePaperCanvas, paperWInt, paperHInt, paperTexture)
     scaledBgBitmap?.let { basePaperCanvas.drawBitmap(it, 0f, 0f, null) }
 
-    // Pre-render the finished artwork sheet once (reused for fast 1s Flash Hook + 10s Ken Burns Zoom!)
+    // Pre-render the finished artwork sheet once (reused for hooks + final showcase)
     val finishedPaperBitmap = Bitmap.createBitmap(paperWInt, paperHInt, Bitmap.Config.ARGB_8888)
     val finishedPaperCanvas = Canvas(finishedPaperBitmap)
     finishedPaperCanvas.drawBitmap(basePaperBitmap, 0f, 0f, null)
@@ -582,6 +715,15 @@ object GalleryExporter {
       eraseAsClear = false,
       eraserColor = bgColor
     )
+
+    // Pre-blur finished artwork once when QUESTION hook is active
+    val blurredPaperBitmap: Bitmap? = if (hasHook && hookStyle == HookStyle.QUESTION) {
+      ReelsOverlayRenderer.createSoftBlurredBitmap(finishedPaperBitmap)
+    } else null
+
+    // Captured frames for seamless loop crossfade (never black)
+    var firstHookFrameBitmap: Bitmap? = null
+    var lastHoldFrameBitmap: Bitmap? = null
 
     // Pre-load downsampled Reference Photo PiP once
     val pipBitmap = if (reelConfig.pipConfig.enabled && !reelConfig.pipConfig.imageUriString.isNullOrBlank()) {
@@ -624,7 +766,15 @@ object GalleryExporter {
       if (studioEffects.enableStudioLighting) {
         StudioSceneRenderer.drawStudioLightingAndVignetteToCanvas(coverCanvas, width.toFloat(), height.toFloat())
       }
-      if (reelConfig.hookConfig.enableTitleOverlay && reelConfig.hookConfig.titleText.isNotBlank()) {
+      if (reelConfig.thumbnailTextConfig.enabled && reelConfig.thumbnailTextConfig.text.isNotBlank()) {
+        ReelsOverlayRenderer.drawThumbnailTextOverlayToCanvas(
+          context = context,
+          canvas = coverCanvas,
+          frameW = width,
+          frameH = height,
+          config = reelConfig.thumbnailTextConfig
+        )
+      } else if (reelConfig.hookConfig.enableTitleOverlay && reelConfig.hookConfig.titleText.isNotBlank()) {
         ReelsOverlayRenderer.drawTitleHookOverlayToCanvas(
           context = context,
           canvas = coverCanvas,
@@ -667,38 +817,111 @@ object GalleryExporter {
 
         when {
           // =========================================================
-          // PHASE 1: 1-SECOND FINISHED ARTWORK FLASH HOOK
+          // PHASE 1: OPENING HOOK (FINAL_FLASH / QUESTION / BEFORE_AFTER)
           // =========================================================
           frameIndex < hookFrames -> {
             val hookFrac = frameIndex.toFloat() / hookFrames.coerceAtLeast(1).toFloat()
-            val (artAlpha, hookZoom, flashAlpha) = ReelsOverlayRenderer.hookFlashState(hookFrac)
+            when (hookStyle) {
+              HookStyle.FINAL_FLASH -> {
+                val (artAlpha, hookZoom, flashAlpha) = ReelsOverlayRenderer.hookFlashState(hookFrac)
+                frameCanvas.save()
+                if (hookZoom > 1.001f) {
+                  frameCanvas.translate(width / 2f, height / 2f)
+                  frameCanvas.scale(hookZoom, hookZoom)
+                  frameCanvas.translate(-width / 2f, -height / 2f)
+                }
+                baseDeskBitmap?.let { frameCanvas.drawBitmap(it, 0f, 0f, null) }
 
-            frameCanvas.save()
-            if (hookZoom > 1.001f) {
-              frameCanvas.translate(width / 2f, height / 2f)
-              frameCanvas.scale(hookZoom, hookZoom)
-              frameCanvas.translate(-width / 2f, -height / 2f)
+                frameCanvas.save()
+                frameCanvas.translate(placement.left, placement.top)
+                if (placement.cornerRadius > 0.5f) frameCanvas.clipPath(paperClipPath)
+                else frameCanvas.clipRect(0f, 0f, placement.width, placement.height)
+
+                frameCanvas.drawBitmap(basePaperBitmap, 0f, 0f, null)
+                paperBlendPaint.alpha = (artAlpha * 255).toInt().coerceIn(0, 255)
+                frameCanvas.drawBitmap(finishedPaperBitmap, 0f, 0f, paperBlendPaint)
+                frameCanvas.restore()
+
+                StudioSceneRenderer.drawPaperBorderToCanvas(frameCanvas, placement, studioEffects.deskStyle)
+                frameCanvas.restore()
+
+                if (studioEffects.enableStudioLighting) {
+                  StudioSceneRenderer.drawStudioLightingAndVignetteToCanvas(frameCanvas, width.toFloat(), height.toFloat())
+                }
+                ReelsOverlayRenderer.drawFlashOverlayToCanvas(frameCanvas, width, height, flashAlpha)
+              }
+              HookStyle.QUESTION -> {
+                val (dimAlpha, textAlpha, blankReveal) = ReelsOverlayRenderer.hookQuestionState(hookFrac)
+                baseDeskBitmap?.let { frameCanvas.drawBitmap(it, 0f, 0f, null) }
+
+                frameCanvas.save()
+                frameCanvas.translate(placement.left, placement.top)
+                if (placement.cornerRadius > 0.5f) frameCanvas.clipPath(paperClipPath)
+                else frameCanvas.clipRect(0f, 0f, placement.width, placement.height)
+
+                frameCanvas.drawBitmap(basePaperBitmap, 0f, 0f, null)
+                paperBlendPaint.alpha = ((1f - blankReveal) * 255).toInt().coerceIn(0, 255)
+                val qArt = blurredPaperBitmap ?: finishedPaperBitmap
+                frameCanvas.drawBitmap(qArt, 0f, 0f, paperBlendPaint)
+                frameCanvas.restore()
+
+                StudioSceneRenderer.drawPaperBorderToCanvas(frameCanvas, placement, studioEffects.deskStyle)
+                if (studioEffects.enableStudioLighting) {
+                  StudioSceneRenderer.drawStudioLightingAndVignetteToCanvas(frameCanvas, width.toFloat(), height.toFloat())
+                }
+                if (dimAlpha > 0.01f) {
+                  val dimPaint = Paint().apply {
+                    color = android.graphics.Color.argb((dimAlpha * 255).toInt().coerceIn(0, 200), 10, 14, 10)
+                  }
+                  frameCanvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), dimPaint)
+                }
+                ReelsOverlayRenderer.drawQuestionHookToCanvas(
+                  context = context,
+                  canvas = frameCanvas,
+                  frameW = width,
+                  frameH = height,
+                  questionText = reelConfig.hookConfig.questionText,
+                  textAlpha = textAlpha,
+                  fontStyle = reelConfig.hookConfig.titleFont
+                )
+              }
+              HookStyle.BEFORE_AFTER -> {
+                val (splitFrac, labelAlpha, fadeToBlank) = ReelsOverlayRenderer.hookBeforeAfterState(hookFrac)
+                val dividerX = width * splitFrac
+                baseDeskBitmap?.let { frameCanvas.drawBitmap(it, 0f, 0f, null) }
+
+                frameCanvas.save()
+                frameCanvas.translate(placement.left, placement.top)
+                if (placement.cornerRadius > 0.5f) frameCanvas.clipPath(paperClipPath)
+                else frameCanvas.clipRect(0f, 0f, placement.width, placement.height)
+
+                // Left = blank paper ("আগে"), Right = finished artwork ("পরে")
+                frameCanvas.drawBitmap(basePaperBitmap, 0f, 0f, null)
+                val rightClipLeft = (dividerX - placement.left).coerceIn(0f, placement.width)
+                val artAlpha = (1f - fadeToBlank).coerceIn(0f, 1f)
+                if (rightClipLeft < placement.width && artAlpha > 0.01f) {
+                  frameCanvas.save()
+                  frameCanvas.clipRect(rightClipLeft, 0f, placement.width, placement.height)
+                  paperBlendPaint.alpha = (artAlpha * 255).toInt().coerceIn(0, 255)
+                  frameCanvas.drawBitmap(finishedPaperBitmap, 0f, 0f, paperBlendPaint)
+                  frameCanvas.restore()
+                }
+                frameCanvas.restore()
+
+                StudioSceneRenderer.drawPaperBorderToCanvas(frameCanvas, placement, studioEffects.deskStyle)
+                if (studioEffects.enableStudioLighting) {
+                  StudioSceneRenderer.drawStudioLightingAndVignetteToCanvas(frameCanvas, width.toFloat(), height.toFloat())
+                }
+                ReelsOverlayRenderer.drawBeforeAfterDividerAndLabelsToCanvas(
+                  context = context,
+                  canvas = frameCanvas,
+                  frameW = width,
+                  frameH = height,
+                  dividerX = dividerX,
+                  labelAlpha = labelAlpha
+                )
+              }
             }
-            baseDeskBitmap?.let { frameCanvas.drawBitmap(it, 0f, 0f, null) }
-
-            frameCanvas.save()
-            frameCanvas.translate(placement.left, placement.top)
-            if (placement.cornerRadius > 0.5f) frameCanvas.clipPath(paperClipPath)
-            else frameCanvas.clipRect(0f, 0f, placement.width, placement.height)
-
-            // Base blank paper underneath so soft dissolve reveals the starting sheet
-            frameCanvas.drawBitmap(basePaperBitmap, 0f, 0f, null)
-            paperBlendPaint.alpha = (artAlpha * 255).toInt().coerceIn(0, 255)
-            frameCanvas.drawBitmap(finishedPaperBitmap, 0f, 0f, paperBlendPaint)
-            frameCanvas.restore()
-
-            StudioSceneRenderer.drawPaperBorderToCanvas(frameCanvas, placement, studioEffects.deskStyle)
-            frameCanvas.restore()
-
-            if (studioEffects.enableStudioLighting) {
-              StudioSceneRenderer.drawStudioLightingAndVignetteToCanvas(frameCanvas, width.toFloat(), height.toFloat())
-            }
-            ReelsOverlayRenderer.drawFlashOverlayToCanvas(frameCanvas, width, height, flashAlpha)
           }
 
           // =========================================================
@@ -887,9 +1110,9 @@ object GalleryExporter {
           }
 
           // =========================================================
-          // PHASE 3: 10-SECOND FINAL SHOWCASE HOLD (KEN BURNS ZOOM + OUTRO CARD)
+          // PHASE 3: FINAL SHOWCASE HOLD (KEN BURNS ZOOM + OUTRO CARD)
           // =========================================================
-          else -> {
+          frameIndex < hookFrames + drawFrames + holdFrames -> {
             val holdIdx = frameIndex - (hookFrames + drawFrames)
             val holdFrac = holdIdx.toFloat() / holdFrames.coerceAtLeast(1).toFloat()
             val holdElapsedSec = holdIdx / frameRate.toFloat()
@@ -897,7 +1120,6 @@ object GalleryExporter {
 
             frameCanvas.save()
             if (holdZoom > 1.001f) {
-              // Anchor gentle zoom smoothly toward the artwork center, interpolating from frame center
               val blend = ReelsOverlayRenderer.smoothStep(holdFrac)
               val targetX = (width / 2f) * (1f - blend * 0.45f) + holdZoomPivotX * (blend * 0.45f)
               val targetY = (height / 2f) * (1f - blend * 0.45f) + holdZoomPivotY * (blend * 0.45f)
@@ -914,7 +1136,6 @@ object GalleryExporter {
             else frameCanvas.clipRect(0f, 0f, placement.width, placement.height)
             frameCanvas.drawBitmap(finishedPaperBitmap, 0f, 0f, null)
 
-            // Warm diagonal Light-Sweep Reveal shimmer across first 1.35s of final hold
             val sweepProg = ReelsOverlayRenderer.lightSweepProgress(holdElapsedSec, reelConfig.enableLightSweepReveal)
             if (sweepProg >= 0f) {
               ReelsOverlayRenderer.drawLightSweepToCanvas(frameCanvas, placement.width, placement.height, sweepProg)
@@ -928,7 +1149,6 @@ object GalleryExporter {
               StudioSceneRenderer.drawStudioLightingAndVignetteToCanvas(frameCanvas, width.toFloat(), height.toFloat())
             }
 
-            // Softly fade out PiP during final showcase so viewer enjoys the clean finished piece
             val pipFade = (1f - ReelsOverlayRenderer.smoothStep((holdElapsedSec / 0.8f).coerceIn(0f, 1f)))
             if (pipFade > 0.02f) {
               ReelsOverlayRenderer.drawReferencePipToCanvas(
@@ -945,7 +1165,6 @@ object GalleryExporter {
               drawWatermarkToCanvas(frameCanvas, width, height, watermarkConfig)
             }
 
-            // Animated Artist Signature & Follow CTA Outro Card
             ReelsOverlayRenderer.drawOutroFollowCardToCanvas(
               context = context,
               canvas = frameCanvas,
@@ -954,6 +1173,51 @@ object GalleryExporter {
               config = reelConfig.outroConfig,
               holdElapsedSec = holdElapsedSec
             )
+          }
+
+          // =========================================================
+          // PHASE 4: SEAMLESS LOOP ENDING (~0.8s CROSSFADE TO EXACT FIRST FRAME)
+          // =========================================================
+          else -> {
+            val loopIdx = frameIndex - (hookFrames + drawFrames + holdFrames)
+            val loopFrac = loopIdx.toFloat() / loopFrames.coerceAtLeast(1).toFloat()
+            val (crossAlpha, loopZoom) = ReelsOverlayRenderer.loopTransitionState(loopFrac)
+
+            val fromBmp = lastHoldFrameBitmap
+            val toBmp = firstHookFrameBitmap
+            if (fromBmp != null) {
+              frameCanvas.drawBitmap(fromBmp, 0f, 0f, null)
+            } else {
+              // Fallback: never emit a black frame
+              baseDeskBitmap?.let { frameCanvas.drawBitmap(it, 0f, 0f, null) }
+              frameCanvas.save()
+              frameCanvas.translate(placement.left, placement.top)
+              if (placement.cornerRadius > 0.5f) frameCanvas.clipPath(paperClipPath)
+              else frameCanvas.clipRect(0f, 0f, placement.width, placement.height)
+              frameCanvas.drawBitmap(finishedPaperBitmap, 0f, 0f, null)
+              frameCanvas.restore()
+            }
+            if (toBmp != null) {
+              frameCanvas.save()
+              if (loopZoom > 1.001f) {
+                frameCanvas.translate(width / 2f, height / 2f)
+                frameCanvas.scale(loopZoom, loopZoom)
+                frameCanvas.translate(-width / 2f, -height / 2f)
+              }
+              paperBlendPaint.alpha = (crossAlpha * 255).toInt().coerceIn(0, 255)
+              frameCanvas.drawBitmap(toBmp, 0f, 0f, paperBlendPaint)
+              frameCanvas.restore()
+            }
+          }
+        }
+
+        // Capture exact first frame and final hold frame for zero-black-frame seamless loop blending
+        if (enableLoopEnding) {
+          if (frameIndex == 0 && firstHookFrameBitmap == null) {
+            firstHookFrameBitmap = frameBitmap.copy(Bitmap.Config.ARGB_8888, false)
+          }
+          if (frameIndex == hookFrames + drawFrames + holdFrames - 1 && lastHoldFrameBitmap == null) {
+            lastHoldFrameBitmap = frameBitmap.copy(Bitmap.Config.ARGB_8888, false)
           }
         }
 
@@ -1020,6 +1284,9 @@ object GalleryExporter {
         if (muxerStarted) muxer.stop()
         muxer.release()
       } catch (_: Exception) {}
+      try { firstHookFrameBitmap?.recycle() } catch (_: Exception) {}
+      try { lastHoldFrameBitmap?.recycle() } catch (_: Exception) {}
+      try { if (blurredPaperBitmap !== finishedPaperBitmap) blurredPaperBitmap?.recycle() } catch (_: Exception) {}
       try { pipBitmap?.recycle() } catch (_: Exception) {}
       try { finishedPaperBitmap.recycle() } catch (_: Exception) {}
       try { basePaperBitmap.recycle() } catch (_: Exception) {}

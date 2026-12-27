@@ -1114,7 +1114,8 @@ object AsmrSketchAudioGenerator {
     audioConfig: StudioAudioConfig,
     strokeFrames: List<StrokeAudioFrame> = emptyList(),
     videoFps: Int = 30,
-    paperTexture: PaperTextureType = PaperTextureType.COLD_PRESS
+    paperTexture: PaperTextureType = PaperTextureType.COLD_PRESS,
+    enableLoopAudioFade: Boolean = false
   ): MixResult {
     val hasCustomMusic = !audioConfig.customMusicUriString.isNullOrBlank()
     val wantAsmr = audioConfig.enableToolSpecificAsmr && audioConfig.asmrVolume > 0.01f
@@ -1199,9 +1200,11 @@ object AsmrSketchAudioGenerator {
         return MixResult(success = false, customMusicMixed = false, customMusicFailed = customMusicFailed)
       }
 
-      // 3. Combine both tracks with soft clipping protection + 1.5s ending music fade-out
+      // 3. Combine both tracks with soft clipping protection + fade-out (+ loop boundary fade-in/out)
       val pcmBytes = ByteArray(totalSamples * 2)
-      val musicFadeSamples = (SAMPLE_RATE * 1.5f).toInt().coerceAtLeast(1)
+      val musicFadeSamples = (SAMPLE_RATE * (if (enableLoopAudioFade) 0.8f else 1.5f)).toInt().coerceAtLeast(1)
+      val loopFadeInSamples = (SAMPLE_RATE * 0.25f).toInt().coerceAtLeast(1)
+      val loopFadeOutSamples = (SAMPLE_RATE * 0.8f).toInt().coerceAtLeast(1)
       val asmrVol = audioConfig.asmrVolume.coerceIn(0f, 1f)
       val musicVol = audioConfig.musicVolume.coerceIn(0f, 1f)
 
@@ -1212,10 +1215,29 @@ object AsmrSketchAudioGenerator {
         }
         if (musicPcm != null && musicPcm.isNotEmpty()) {
           val mSample = musicPcm[i % musicPcm.size]
-          val endFade = if (audioConfig.enableMusicFadeOut && i > totalSamples - musicFadeSamples) {
-            ((totalSamples - i).toFloat() / musicFadeSamples).coerceIn(0f, 1f)
+          val endFade = if ((audioConfig.enableMusicFadeOut || enableLoopAudioFade) && i > totalSamples - musicFadeSamples) {
+            val u = ((totalSamples - i).toFloat() / musicFadeSamples).coerceIn(0f, 1f)
+            0.5f - 0.5f * kotlin.math.cos(u * Math.PI).toFloat()
           } else 1f
-          mixed += mSample * musicVol * endFade
+          val startFade = if (enableLoopAudioFade && i < loopFadeInSamples) {
+            val u = (i.toFloat() / loopFadeInSamples).coerceIn(0f, 1f)
+            0.5f - 0.5f * kotlin.math.cos(u * Math.PI).toFloat()
+          } else 1f
+          mixed += mSample * musicVol * endFade * startFade
+        }
+        if (enableLoopAudioFade) {
+          val masterFade = when {
+            i < loopFadeInSamples -> {
+              val u = (i.toFloat() / loopFadeInSamples).coerceIn(0f, 1f)
+              0.5f - 0.5f * kotlin.math.cos(u * Math.PI).toFloat()
+            }
+            i > totalSamples - loopFadeOutSamples -> {
+              val u = ((totalSamples - i).toFloat() / loopFadeOutSamples).coerceIn(0f, 1f)
+              0.5f - 0.5f * kotlin.math.cos(u * Math.PI).toFloat()
+            }
+            else -> 1f
+          }
+          mixed *= masterFade
         }
         val clamped = mixed.toInt().coerceIn(-32767, 32767).toShort()
         val bi = i * 2

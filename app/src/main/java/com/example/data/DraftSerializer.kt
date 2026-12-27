@@ -150,7 +150,7 @@ object DraftSerializer {
     return root.toString()
   }
 
-  private fun encodeStroke(stroke: PencilStroke): JSONObject {
+  internal fun encodeStroke(stroke: PencilStroke): JSONObject {
     val sObj = JSONObject()
     sObj.put("id", stroke.id)
     sObj.put("color", stroke.color.toArgb())
@@ -308,7 +308,7 @@ object DraftSerializer {
     )
   }
 
-  private fun decodeStroke(sObj: JSONObject): PencilStroke {
+  internal fun decodeStroke(sObj: JSONObject): PencilStroke {
     val ptsArr = sObj.optJSONArray("pts") ?: JSONArray()
     val points = ArrayList<StrokePoint>(ptsArr.length() / 4)
     var idx = 0

@@ -43,7 +43,8 @@ data class SavedStudioSettings(
   val enableAnimatedDeskProps: Boolean = true,
   val videoResolution: com.example.model.VideoResolution = com.example.model.VideoResolution.FULL_HD_1080P,
   val videoColorGrade: com.example.model.VideoColorGrade = com.example.model.VideoColorGrade.ORIGINAL,
-  val watermarkConfig: WatermarkConfig = WatermarkConfig()
+  val watermarkConfig: WatermarkConfig = WatermarkConfig(),
+  val thumbnailTextConfig: com.example.model.ThumbnailTextConfig = com.example.model.ThumbnailTextConfig()
 )
 
 object StudioPreferences {
@@ -84,6 +85,7 @@ object StudioPreferences {
     val defaultOutro = OutroCardConfig()
     val defaultAudio = StudioAudioConfig()
     val defaultWm = WatermarkConfig()
+    val defaultThumb = com.example.model.ThumbnailTextConfig()
 
     return SavedStudioSettings(
       durationPreset = enumOrDefault(p.getString("duration_preset", null), TargetDurationPreset.REEL_30S),
@@ -98,7 +100,10 @@ object StudioPreferences {
         enableFinalFlashHook = p.getBoolean("hook_flash", defaultHook.enableFinalFlashHook),
         enableTitleOverlay = p.getBoolean("hook_title_enabled", defaultHook.enableTitleOverlay),
         titleText = p.getString("hook_title_text", defaultHook.titleText) ?: defaultHook.titleText,
-        titleFont = enumOrDefault(p.getString("hook_title_font", null), defaultHook.titleFont)
+        titleFont = enumOrDefault(p.getString("hook_title_font", null), defaultHook.titleFont),
+        hookStyle = enumOrDefault(p.getString("hook_style", null), defaultHook.hookStyle),
+        questionText = p.getString("hook_question_text", defaultHook.questionText) ?: defaultHook.questionText,
+        enableLoopEnding = p.getBoolean("hook_loop_ending", defaultHook.enableLoopEnding)
       ),
       outroConfig = OutroCardConfig(
         enabled = p.getBoolean("outro_enabled", defaultOutro.enabled),
@@ -133,6 +138,12 @@ object StudioPreferences {
         text = p.getString("wm_text", defaultWm.text) ?: defaultWm.text,
         position = enumOrDefault(p.getString("wm_position", null), defaultWm.position),
         opacity = p.getFloat("wm_opacity", defaultWm.opacity)
+      ),
+      thumbnailTextConfig = com.example.model.ThumbnailTextConfig(
+        enabled = p.getBoolean("thumb_text_enabled", defaultThumb.enabled),
+        text = p.getString("thumb_text_value", defaultThumb.text) ?: defaultThumb.text,
+        position = enumOrDefault(p.getString("thumb_text_pos", null), defaultThumb.position),
+        style = enumOrDefault(p.getString("thumb_text_style", null), defaultThumb.style)
       )
     )
   }
@@ -151,6 +162,9 @@ object StudioPreferences {
       putBoolean("hook_title_enabled", s.hookConfig.enableTitleOverlay)
       putString("hook_title_text", s.hookConfig.titleText)
       putString("hook_title_font", s.hookConfig.titleFont.name)
+      putString("hook_style", s.hookConfig.hookStyle.name)
+      putString("hook_question_text", s.hookConfig.questionText)
+      putBoolean("hook_loop_ending", s.hookConfig.enableLoopEnding)
       putBoolean("outro_enabled", s.outroConfig.enabled)
       putString("outro_artist_name", s.outroConfig.artistName)
       putString("outro_handle", s.outroConfig.socialHandle)
@@ -179,7 +193,25 @@ object StudioPreferences {
       putString("wm_text", s.watermarkConfig.text)
       putString("wm_position", s.watermarkConfig.position.name)
       putFloat("wm_opacity", s.watermarkConfig.opacity)
+      putBoolean("thumb_text_enabled", s.thumbnailTextConfig.enabled)
+      putString("thumb_text_value", s.thumbnailTextConfig.text)
+      putString("thumb_text_pos", s.thumbnailTextConfig.position.name)
+      putString("thumb_text_style", s.thumbnailTextConfig.style.name)
     }.apply()
+  }
+
+  /**
+   * Persists offline post-text generator state per draft ID (falling back to global key if blank)
+   * so reopening Creator Studio restores user's topic, category, and edited outputs.
+   */
+  fun savePostTextPackJson(context: Context, draftKey: String, json: String) {
+    val safeKey = draftKey.ifBlank { "default" }
+    prefs(context).edit().putString("post_text_pack_$safeKey", json).apply()
+  }
+
+  fun loadPostTextPackJson(context: Context, draftKey: String): String? {
+    val safeKey = draftKey.ifBlank { "default" }
+    return prefs(context).getString("post_text_pack_$safeKey", null)
   }
 
   /**

@@ -375,17 +375,61 @@ enum class PipSize(val label: String, val widthFraction: Float) {
 }
 
 /**
- * Opening retention hooks: 1-second finished art flash + first 2-second animated title.
+ * Selectable opening hook styles shared identically between live preview and MP4 export.
+ */
+enum class HookStyle(
+  val id: String,
+  val label: String,
+  val durationSec: Float
+) {
+  FINAL_FLASH("final_flash", "শেষ ছবির ঝলক", 1.0f),
+  QUESTION("question", "প্রশ্ন", 2.0f),
+  BEFORE_AFTER("before_after", "আগে-পরে", 2.0f)
+}
+
+/**
+ * Vertical placement for custom cover thumbnail text overlay.
+ */
+enum class ThumbnailPosition(val label: String) {
+  TOP("উপরে"),
+  BOTTOM("নিচে")
+}
+
+/**
+ * Contrast style for custom cover thumbnail text overlay.
+ */
+enum class ThumbnailStyle(val label: String) {
+  DARK("ডার্ক"),
+  LIGHT("লাইট")
+}
+
+/**
+ * Optional cover thumbnail text overlay configuration.
+ * When disabled or text is blank, automatic cover saving behaves identically to before.
+ */
+data class ThumbnailTextConfig(
+  val enabled: Boolean = false,
+  val text: String = "",
+  val position: ThumbnailPosition = ThumbnailPosition.BOTTOM,
+  val style: ThumbnailStyle = ThumbnailStyle.DARK
+)
+
+/**
+ * Opening retention hooks + optional seamless loop ending.
+ * All new fields have defaults matching the previous behavior.
  */
 data class ReelHookConfig(
   val enableFinalFlashHook: Boolean = true,
   val enableTitleOverlay: Boolean = false,
   val titleText: String = "শেষ পর্যন্ত দেখুন ✨",
-  val titleFont: OverlayFontStyle = OverlayFontStyle.HIND_SILIGURI
+  val titleFont: OverlayFontStyle = OverlayFontStyle.HIND_SILIGURI,
+  val hookStyle: HookStyle = HookStyle.FINAL_FLASH,
+  val questionText: String = "শেষে কী হবে, দেখুন!",
+  val enableLoopEnding: Boolean = false
 )
 
 /**
- * Outro artist signature & Follow CTA card displayed during the final 10-second showcase hold.
+ * Outro artist signature & Follow CTA card displayed during the final showcase hold.
  */
 data class OutroCardConfig(
   val enabled: Boolean = true,
@@ -418,7 +462,7 @@ data class StudioAudioConfig(
 )
 
 /**
- * Motion behavior during the final 10-second canvas showcase hold.
+ * Motion behavior during the final canvas showcase hold.
  */
 enum class FinalHoldMotionStyle(val label: String) {
   CINEMATIC_ZOOM_IN("সিনেমাটিক জুম"),
@@ -439,29 +483,36 @@ data class ReelExportPackage(
   val enableLightSweepReveal: Boolean = true,
   val saveCoverThumbnail: Boolean = true,
   val showSafeZoneGuide: Boolean = false,
-  val resolution: VideoResolution = VideoResolution.FULL_HD_1080P
+  val resolution: VideoResolution = VideoResolution.FULL_HD_1080P,
+  val thumbnailTextConfig: ThumbnailTextConfig = ThumbnailTextConfig()
 )
 
 /**
  * Shared math to compute exact drawing frames for both manual speed and 15/30/60s auto-fit presets.
+ * Hook duration and optional 0.8s loop ending are included inside target presets, never added on top.
  */
 object ReelTimingCalculator {
   const val VIDEO_FPS = 30
   const val HOOK_FLASH_SECONDS = 1.0f
+  const val HOOK_QUESTION_SECONDS = 2.0f
+  const val HOOK_BEFORE_AFTER_SECONDS = 2.0f
   const val TITLE_OVERLAY_SECONDS = 2.0f
   const val FINAL_HOLD_SECONDS = 10
+  const val LOOP_ENDING_SECONDS = 0.8f
   const val LIGHT_SWEEP_SECONDS = 1.35f
 
   data class Breakdown(
     val hookFrames: Int,
     val drawFrames: Int,
     val holdFrames: Int,
-    val effectiveSpeedMultiplier: Float
+    val effectiveSpeedMultiplier: Float,
+    val loopFrames: Int = 0
   ) {
-    val totalFrames: Int get() = hookFrames + drawFrames + holdFrames
+    val totalFrames: Int get() = hookFrames + drawFrames + holdFrames + loopFrames
     val hookSec: Float get() = hookFrames / VIDEO_FPS.toFloat()
     val drawSec: Float get() = drawFrames / VIDEO_FPS.toFloat()
     val holdSec: Float get() = holdFrames / VIDEO_FPS.toFloat()
+    val loopSec: Float get() = loopFrames / VIDEO_FPS.toFloat()
     val totalSec: Float get() = totalFrames / VIDEO_FPS.toFloat()
   }
 
@@ -472,9 +523,6 @@ object ReelTimingCalculator {
   fun applySpeedRamp(linearProgress: Float, enabled: Boolean): Float {
     val u = linearProgress.coerceIn(0f, 1f)
     if (!enabled) return u
-    // Integral of rate curve: 0.55 + 0.90 * sin^2(pi*u) = 1.0 - 0.45*cos(2*pi*u)
-    // Exact normalized integral from 0 to u: u - (0.45 / (2*pi)) * sin(2*pi*u)
-    // Always strictly monotonic because min rate = 0.55 > 0, exact 0 at 0 and 1 at 1!
     val amp = 0.45f / (2f * Math.PI.toFloat())
     return (u - amp * kotlin.math.sin(2f * Math.PI * u).toFloat()).coerceIn(0f, 1f)
   }
@@ -483,23 +531,37 @@ object ReelTimingCalculator {
     baseDrawFrames: Int,
     manualSpeedMultiplier: Float,
     preset: TargetDurationPreset,
-    enableFinalFlashHook: Boolean
+    enableFinalFlashHook: Boolean,
+    hookStyle: HookStyle = HookStyle.FINAL_FLASH,
+    enableLoopEnding: Boolean = false
   ): Breakdown {
-    val hookFrames = if (enableFinalFlashHook) (VIDEO_FPS * HOOK_FLASH_SECONDS).toInt() else 0
-    val holdFrames = VIDEO_FPS * FINAL_HOLD_SECONDS
+    val hookDurSec = if (enableFinalFlashHook) {
+      when (hookStyle) {
+        HookStyle.FINAL_FLASH -> HOOK_FLASH_SECONDS
+        HookStyle.QUESTION -> HOOK_QUESTION_SECONDS
+        HookStyle.BEFORE_AFTER -> HOOK_BEFORE_AFTER_SECONDS
+      }
+    } else 0f
+    val hookFrames = (VIDEO_FPS * hookDurSec).toInt()
+    val loopFrames = if (enableLoopEnding) (VIDEO_FPS * LOOP_ENDING_SECONDS).toInt() else 0
     val safeBase = baseDrawFrames.coerceAtLeast(30)
     val targetTotal = preset.targetTotalSeconds
 
     return if (targetTotal != null) {
-      val desiredDrawSec = (targetTotal - (hookFrames / VIDEO_FPS.toFloat()) - FINAL_HOLD_SECONDS)
-        .coerceAtLeast(4.0f)
-      val drawFrames = (desiredDrawSec * VIDEO_FPS).toInt().coerceIn(VIDEO_FPS * 4, 2400)
+      val targetFrames = targetTotal * VIDEO_FPS
+      val minDrawFrames = VIDEO_FPS * 4
+      val defaultHoldFrames = VIDEO_FPS * FINAL_HOLD_SECONDS
+      // Reserve hook + loop inside target preset; if 15s gets tight, gently shorten hold to keep drawing visible
+      val availableForDrawAndHold = (targetFrames - hookFrames - loopFrames).coerceAtLeast(minDrawFrames + VIDEO_FPS)
+      val holdFrames = defaultHoldFrames.coerceAtMost((availableForDrawAndHold - minDrawFrames).coerceAtLeast(VIDEO_FPS * 2))
+      val drawFrames = (availableForDrawAndHold - holdFrames).coerceIn(minDrawFrames, 2400)
       val effectiveSpeed = (safeBase.toFloat() / drawFrames.toFloat()).coerceIn(0.15f, 20.0f)
-      Breakdown(hookFrames, drawFrames, holdFrames, effectiveSpeed)
+      Breakdown(hookFrames, drawFrames, holdFrames, effectiveSpeed, loopFrames)
     } else {
+      val holdFrames = VIDEO_FPS * FINAL_HOLD_SECONDS
       val clampedSpeed = manualSpeedMultiplier.coerceIn(0.15f, 15.0f)
       val drawFrames = (safeBase.toFloat() / clampedSpeed).toInt().coerceIn(30, 2400)
-      Breakdown(hookFrames, drawFrames, holdFrames, clampedSpeed)
+      Breakdown(hookFrames, drawFrames, holdFrames, clampedSpeed, loopFrames)
     }
   }
 }

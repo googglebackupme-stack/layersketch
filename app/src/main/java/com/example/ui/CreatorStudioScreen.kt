@@ -1,7 +1,9 @@
 package com.example.ui
 
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -75,6 +77,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -89,6 +92,7 @@ import com.example.data.SavedStudioSettings
 import com.example.data.StudioPreferences
 import com.example.model.CanvasSize
 import com.example.model.FinalHoldMotionStyle
+import com.example.model.HookStyle
 import com.example.model.Layer
 import com.example.model.LayerType
 import com.example.model.OverlayFontStyle
@@ -97,6 +101,7 @@ import com.example.model.PenStyle
 import com.example.model.PencilPalette
 import com.example.model.PencilStroke
 import com.example.model.PipCorner
+import com.example.model.PostTextPackState
 import com.example.model.ReelExportPackage
 import com.example.model.ReelTimingCalculator
 import com.example.model.ReelsExportPreset
@@ -146,6 +151,7 @@ data class CreatorExportRequest(
  */
 @Composable
 fun CreatorStudioScreen(
+  draftId: String = "default",
   draftTitle: String,
   canvasSize: CanvasSize,
   layerName: String,
@@ -209,6 +215,18 @@ fun CreatorStudioScreen(
   var videoColorGrade by remember { mutableStateOf(savedSettings.videoColorGrade) }
   var selectedReelsPreset by remember { mutableStateOf<ReelsExportPreset?>(null) }
   var watermarkConfig by remember { mutableStateOf(savedSettings.watermarkConfig) }
+  var thumbnailTextConfig by remember { mutableStateOf(savedSettings.thumbnailTextConfig) }
+  var isSavingCover by remember { mutableStateOf(false) }
+
+  // Persisted offline post-text generator state per draft
+  var postTextPack by remember(draftId) {
+    mutableStateOf(
+      PostTextPackState.fromJson(StudioPreferences.loadPostTextPackJson(context, draftId))
+    )
+  }
+  LaunchedEffect(draftId, postTextPack) {
+    StudioPreferences.savePostTextPackJson(context, draftId, postTextPack.toJson())
+  }
 
   val resolvedPaperTexture = remember(layers) {
     layers.find { it.type == LayerType.BACKGROUND }?.paperTexture ?: PaperTextureType.COLD_PRESS
@@ -219,7 +237,7 @@ fun CreatorStudioScreen(
     StudioDeskPropsRenderer.ensureAssetsLoaded(context)
   }
 
-  // Persist Studio settings seamlessly (unchanged SharedPreferences keys)
+  // Persist Studio settings seamlessly (unchanged SharedPreferences keys + new defaults)
   LaunchedEffect(
     durationPreset, selectedSpeed, selectedCameraMode, finalHoldMotion,
     enableSpeedRamp, enableLightSweepReveal, saveCoverThumbnail, showSafeZoneGuide,
@@ -227,7 +245,7 @@ fun CreatorStudioScreen(
     isPenAnimationEnabled, selectedPenStyle, autoMatchBrushTool, penScale, penAngle,
     selectedDeskStyle, isStudioLightingEnabled, isWetInkSheenEnabled,
     enableDynamicHandShadow, enablePaperParallax, enableAnimatedDeskProps,
-    videoResolution, videoColorGrade, watermarkConfig
+    videoResolution, videoColorGrade, watermarkConfig, thumbnailTextConfig
   ) {
     StudioPreferences.saveStudioSettings(
       context,
@@ -256,7 +274,8 @@ fun CreatorStudioScreen(
         enableAnimatedDeskProps = enableAnimatedDeskProps,
         videoResolution = videoResolution,
         videoColorGrade = videoColorGrade,
-        watermarkConfig = watermarkConfig
+        watermarkConfig = watermarkConfig,
+        thumbnailTextConfig = thumbnailTextConfig
       )
     )
   }
@@ -315,18 +334,27 @@ fun CreatorStudioScreen(
     ExportCameraEngine.buildCameraTrack(timeline, selectedCameraMode)
   }
   val baseFrames = remember(timeline) { timeline.computeBaseFrameCount() }
-  val timingBreakdown = remember(baseFrames, selectedSpeed, durationPreset, hookConfig.enableFinalFlashHook, timeline.isEmpty) {
+  val timingBreakdown = remember(
+    baseFrames, selectedSpeed, durationPreset,
+    hookConfig.enableFinalFlashHook, hookConfig.hookStyle, hookConfig.enableLoopEnding,
+    timeline.isEmpty
+  ) {
     ReelTimingCalculator.compute(
       baseDrawFrames = baseFrames,
       manualSpeedMultiplier = selectedSpeed.multiplier,
       preset = durationPreset,
-      enableFinalFlashHook = hookConfig.enableFinalFlashHook && !timeline.isEmpty
+      enableFinalFlashHook = hookConfig.enableFinalFlashHook && !timeline.isEmpty,
+      hookStyle = hookConfig.hookStyle,
+      enableLoopEnding = hookConfig.enableLoopEnding
     )
   }
   val totalSec = timingBreakdown.totalSec.coerceAtLeast(1f)
   val hookSec = timingBreakdown.hookSec
   val drawSec = timingBreakdown.drawSec
+  val holdSec = timingBreakdown.holdSec
+  val loopSec = timingBreakdown.loopSec
   val holdStartSec = hookSec + drawSec
+  val loopStartSec = holdStartSec + holdSec
 
   LaunchedEffect(totalSec) {
     if (elapsedSeconds > totalSec) elapsedSeconds = totalSec
@@ -334,13 +362,39 @@ fun CreatorStudioScreen(
 
   val inHookPhase = hookSec > 0f && elapsedSeconds < hookSec
   val inDrawPhase = elapsedSeconds >= hookSec && elapsedSeconds < holdStartSec
-  val inHoldPhase = elapsedSeconds >= holdStartSec
+  val inHoldPhase = elapsedSeconds >= holdStartSec && elapsedSeconds < loopStartSec
+  val inLoopPhase = loopSec > 0f && elapsedSeconds >= loopStartSec
   val hookFrac = if (hookSec > 0f) (elapsedSeconds / hookSec).coerceIn(0f, 1f) else 1f
   val drawElapsedSec = (elapsedSeconds - hookSec).coerceAtLeast(0f)
   val linearDrawProgress = if (drawSec > 0f) (drawElapsedSec / drawSec).coerceIn(0f, 1f) else 1f
   val drawProgress = ReelTimingCalculator.applySpeedRamp(linearDrawProgress, enableSpeedRamp)
   val holdElapsedSec = (elapsedSeconds - holdStartSec).coerceAtLeast(0f)
-  val holdFrac = (holdElapsedSec / ReelTimingCalculator.FINAL_HOLD_SECONDS.toFloat()).coerceIn(0f, 1f)
+  val holdFrac = if (holdSec > 0f) (holdElapsedSec / holdSec).coerceIn(0f, 1f) else 1f
+  val loopFrac = if (loopSec > 0f) ((elapsedSeconds - loopStartSec) / loopSec).coerceIn(0f, 1f) else 0f
+
+  // Softly blurred artwork preview bitmap for QUESTION hook (matches MP4 blur identically)
+  val blurredHookPreviewBitmap = remember(effectiveStrokes, canvasColor, resolvedPaperTexture, hookConfig.hookStyle) {
+    if (hookConfig.hookStyle != HookStyle.QUESTION || effectiveStrokes.isEmpty()) null
+    else {
+      try {
+        val pw = 240
+        val ph = (240f * (canvasSize.height / canvasSize.width.coerceAtLeast(1f))).toInt().coerceIn(120, 480)
+        val bmp = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bmp)
+        c.drawColor(canvasColor.toArgb())
+        GalleryExporter.renderStrokesToCanvas(
+          c, effectiveStrokes, pw / canvasSize.width.coerceAtLeast(1f),
+          effectiveStrokes.size, 1.0f, resolvedPaperTexture, eraseAsClear = false,
+          eraserColor = canvasColor.toArgb()
+        )
+        val blurred = ReelsOverlayRenderer.createSoftBlurredBitmap(bmp)
+        if (blurred !== bmp) bmp.recycle()
+        blurred.asImageBitmap()
+      } catch (_: Exception) {
+        null
+      }
+    }
+  }
 
   LaunchedEffect(
     isPlaying, totalSec, enableSpeedRamp, resolvedPaperTexture,
@@ -416,62 +470,11 @@ fun CreatorStudioScreen(
         .fillMaxSize()
         .background(AkibukiColors.DarkBackground)
     ) {
-      // Pinned top progress bar — visible ONLY while real export Job is running
-      if (isExporting) {
-        Surface(
-          color = AkibukiColors.DarkSurface,
-          border = BorderStroke(1.dp, AkibukiColors.DarkBorder),
-          modifier = Modifier
-            .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.statusBars)
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .testTag("creator_export_progress_bar")
-        ) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-          ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-              Text(
-                text = "ভিডিও তৈরি হচ্ছে ${toBanglaDigits((exportProgress * 100).roundToInt())}%",
-                fontFamily = HindSiliguri,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                color = AkibukiColors.DarkText,
-                maxLines = 1
-              )
-              LinearProgressIndicator(
-                progress = { exportProgress.coerceIn(0f, 1f) },
-                color = AkibukiColors.DarkAmber,
-                trackColor = AkibukiColors.DarkSurfaceElevated,
-                modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp))
-              )
-            }
-            TextButton(
-              onClick = onCancelExport,
-              modifier = Modifier.testTag("creator_cancel_export_btn")
-            ) {
-              Text(
-                text = "বাতিল",
-                fontFamily = HindSiliguri,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                color = AkibukiColors.RecordRed
-              )
-            }
-          }
-        }
-      }
-
       LazyColumn(
         modifier = Modifier
           .weight(1f)
           .fillMaxWidth()
-          .then(if (!isExporting) Modifier.windowInsetsPadding(WindowInsets.statusBars) else Modifier),
+          .windowInsetsPadding(WindowInsets.statusBars),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -592,12 +595,87 @@ fun CreatorStudioScreen(
                         )
                         when {
                           inHookPhase -> {
-                            val (artAlpha, hookZoom, flashAlpha) = ReelsOverlayRenderer.hookFlashState(hookFrac)
-                            translate(
-                              left = size.width / 2f * (1f - hookZoom),
-                              top = size.height / 2f * (1f - hookZoom)
-                            ) {
-                              scale(hookZoom, pivot = Offset.Zero) {
+                            when (hookConfig.hookStyle) {
+                              HookStyle.FINAL_FLASH -> {
+                                val (artAlpha, hookZoom, flashAlpha) = ReelsOverlayRenderer.hookFlashState(hookFrac)
+                                translate(
+                                  left = size.width / 2f * (1f - hookZoom),
+                                  top = size.height / 2f * (1f - hookZoom)
+                                ) {
+                                  scale(hookZoom, pivot = Offset.Zero) {
+                                    StudioSceneRenderer.drawDeskAndPaperShadowToDrawScope(this, size.width, size.height, placement, selectedDeskStyle)
+                                    translate(left = placement.left, top = placement.top) {
+                                      clipRect(0f, 0f, placement.width, placement.height) {
+                                        scale(paperScale, pivot = Offset.Zero) {
+                                          drawRect(color = canvasColor, size = Size(canvasSize.width, canvasSize.height))
+                                          canvasBgImage?.let { bg ->
+                                            drawImage(bg, dstOffset = IntOffset.Zero, dstSize = IntSize(canvasSize.width.toInt(), canvasSize.height.toInt()))
+                                          }
+                                          if (artAlpha > 0.02f) {
+                                            for (ps in timeline.strokes) {
+                                              val s = if (ps.stroke.isEraser) ps.stroke.copy(color = canvasColor) else ps.stroke.copy(opacity = ps.stroke.opacity * artAlpha)
+                                              drawSharpPencilStroke(this, s, 1.0f)
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                    StudioSceneRenderer.drawPaperBorderToDrawScope(this, placement, selectedDeskStyle)
+                                  }
+                                }
+                                if (isStudioLightingEnabled) {
+                                  StudioSceneRenderer.drawStudioLightingAndVignetteToDrawScope(this, size.width, size.height)
+                                }
+                                if (flashAlpha > 0.01f) {
+                                  drawRect(color = Color(0xFFFFFCF5).copy(alpha = flashAlpha))
+                                }
+                              }
+                              HookStyle.QUESTION -> {
+                                val (dimAlpha, textAlpha, blankReveal) = ReelsOverlayRenderer.hookQuestionState(hookFrac)
+                                StudioSceneRenderer.drawDeskAndPaperShadowToDrawScope(this, size.width, size.height, placement, selectedDeskStyle)
+                                translate(left = placement.left, top = placement.top) {
+                                  clipRect(0f, 0f, placement.width, placement.height) {
+                                    scale(paperScale, pivot = Offset.Zero) {
+                                      drawRect(color = canvasColor, size = Size(canvasSize.width, canvasSize.height))
+                                      val artA = (1f - blankReveal).coerceIn(0f, 1f)
+                                      if (artA > 0.02f) {
+                                        if (blurredHookPreviewBitmap != null) {
+                                          drawImage(
+                                            blurredHookPreviewBitmap,
+                                            dstOffset = IntOffset.Zero,
+                                            dstSize = IntSize(canvasSize.width.toInt(), canvasSize.height.toInt()),
+                                            alpha = artA
+                                          )
+                                        } else {
+                                          for (ps in timeline.strokes) {
+                                            val s = if (ps.stroke.isEraser) ps.stroke.copy(color = canvasColor) else ps.stroke.copy(opacity = ps.stroke.opacity * artA)
+                                            drawSharpPencilStroke(this, s, 1.0f)
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                                StudioSceneRenderer.drawPaperBorderToDrawScope(this, placement, selectedDeskStyle)
+                                if (isStudioLightingEnabled) {
+                                  StudioSceneRenderer.drawStudioLightingAndVignetteToDrawScope(this, size.width, size.height)
+                                }
+                                if (dimAlpha > 0.01f) {
+                                  drawRect(color = Color(0xFF0A0E0A).copy(alpha = dimAlpha))
+                                }
+                                ReelsOverlayRenderer.drawQuestionHookToCanvas(
+                                  context = context,
+                                  canvas = nativeCanvas,
+                                  frameW = size.width.toInt(),
+                                  frameH = size.height.toInt(),
+                                  questionText = hookConfig.questionText,
+                                  textAlpha = textAlpha,
+                                  fontStyle = hookConfig.titleFont
+                                )
+                              }
+                              HookStyle.BEFORE_AFTER -> {
+                                val (splitFrac, labelAlpha, fadeToBlank) = ReelsOverlayRenderer.hookBeforeAfterState(hookFrac)
+                                val dividerX = size.width * splitFrac
                                 StudioSceneRenderer.drawDeskAndPaperShadowToDrawScope(this, size.width, size.height, placement, selectedDeskStyle)
                                 translate(left = placement.left, top = placement.top) {
                                   clipRect(0f, 0f, placement.width, placement.height) {
@@ -606,23 +684,34 @@ fun CreatorStudioScreen(
                                       canvasBgImage?.let { bg ->
                                         drawImage(bg, dstOffset = IntOffset.Zero, dstSize = IntSize(canvasSize.width.toInt(), canvasSize.height.toInt()))
                                       }
-                                      if (artAlpha > 0.02f) {
-                                        for (ps in timeline.strokes) {
-                                          val s = if (ps.stroke.isEraser) ps.stroke.copy(color = canvasColor) else ps.stroke.copy(opacity = ps.stroke.opacity * artAlpha)
-                                          drawSharpPencilStroke(this, s, 1.0f)
+                                    }
+                                    val rightClipLeft = (dividerX - placement.left).coerceIn(0f, placement.width)
+                                    val artA = (1f - fadeToBlank).coerceIn(0f, 1f)
+                                    if (rightClipLeft < placement.width && artA > 0.02f) {
+                                      clipRect(rightClipLeft, 0f, placement.width, placement.height) {
+                                        scale(paperScale, pivot = Offset.Zero) {
+                                          for (ps in timeline.strokes) {
+                                            val s = if (ps.stroke.isEraser) ps.stroke.copy(color = canvasColor) else ps.stroke.copy(opacity = ps.stroke.opacity * artA)
+                                            drawSharpPencilStroke(this, s, 1.0f)
+                                          }
                                         }
                                       }
                                     }
                                   }
                                 }
                                 StudioSceneRenderer.drawPaperBorderToDrawScope(this, placement, selectedDeskStyle)
+                                if (isStudioLightingEnabled) {
+                                  StudioSceneRenderer.drawStudioLightingAndVignetteToDrawScope(this, size.width, size.height)
+                                }
+                                ReelsOverlayRenderer.drawBeforeAfterDividerAndLabelsToCanvas(
+                                  context = context,
+                                  canvas = nativeCanvas,
+                                  frameW = size.width.toInt(),
+                                  frameH = size.height.toInt(),
+                                  dividerX = dividerX,
+                                  labelAlpha = labelAlpha
+                                )
                               }
-                            }
-                            if (isStudioLightingEnabled) {
-                              StudioSceneRenderer.drawStudioLightingAndVignetteToDrawScope(this, size.width, size.height)
-                            }
-                            if (flashAlpha > 0.01f) {
-                              drawRect(color = Color(0xFFFFFCF5).copy(alpha = flashAlpha))
                             }
                           }
                           inDrawPhase -> {
@@ -740,6 +829,59 @@ fun CreatorStudioScreen(
                               StudioSceneRenderer.drawStudioLightingAndVignetteToDrawScope(this, size.width, size.height)
                             }
                           }
+                          inLoopPhase -> {
+                            val (crossAlpha, loopZoom) = ReelsOverlayRenderer.loopTransitionState(loopFrac)
+                            // Never black: base shows finished artwork crossfading smoothly into opening hook visual
+                            StudioSceneRenderer.drawDeskAndPaperShadowToDrawScope(this, size.width, size.height, placement, selectedDeskStyle)
+                            translate(left = placement.left, top = placement.top) {
+                              clipRect(0f, 0f, placement.width, placement.height) {
+                                scale(paperScale, pivot = Offset.Zero) {
+                                  drawRect(color = canvasColor, size = Size(canvasSize.width, canvasSize.height))
+                                  canvasBgImage?.let { bg ->
+                                    drawImage(bg, dstOffset = IntOffset.Zero, dstSize = IntSize(canvasSize.width.toInt(), canvasSize.height.toInt()))
+                                  }
+                                  val finishAlpha = if (hookConfig.enableFinalFlashHook && hookConfig.hookStyle == HookStyle.BEFORE_AFTER) {
+                                    (1f - crossAlpha * 0.5f).coerceIn(0f, 1f)
+                                  } else 1f
+                                  for (ps in timeline.strokes) {
+                                    val s = if (ps.stroke.isEraser) ps.stroke.copy(color = canvasColor) else ps.stroke.copy(opacity = ps.stroke.opacity * finishAlpha)
+                                    drawSharpPencilStroke(this, s, 1.0f)
+                                  }
+                                }
+                              }
+                            }
+                            StudioSceneRenderer.drawPaperBorderToDrawScope(this, placement, selectedDeskStyle)
+                            if (isStudioLightingEnabled) {
+                              StudioSceneRenderer.drawStudioLightingAndVignetteToDrawScope(this, size.width, size.height)
+                            }
+                            if (hookConfig.enableFinalFlashHook && hookConfig.hookStyle == HookStyle.QUESTION) {
+                              val (dimA, textA, _) = ReelsOverlayRenderer.hookQuestionState(0.25f)
+                              drawRect(color = Color(0xFF0A0E0A).copy(alpha = dimA * crossAlpha))
+                              ReelsOverlayRenderer.drawQuestionHookToCanvas(
+                                context = context,
+                                canvas = nativeCanvas,
+                                frameW = size.width.toInt(),
+                                frameH = size.height.toInt(),
+                                questionText = hookConfig.questionText,
+                                textAlpha = textA * crossAlpha,
+                                fontStyle = hookConfig.titleFont
+                              )
+                            } else if (hookConfig.enableFinalFlashHook && hookConfig.hookStyle == HookStyle.BEFORE_AFTER) {
+                              ReelsOverlayRenderer.drawBeforeAfterDividerAndLabelsToCanvas(
+                                context = context,
+                                canvas = nativeCanvas,
+                                frameW = size.width.toInt(),
+                                frameH = size.height.toInt(),
+                                dividerX = size.width * 0.5f,
+                                labelAlpha = crossAlpha
+                              )
+                            } else {
+                              val zoomDelta = (loopZoom - 1f) * crossAlpha
+                              if (zoomDelta > 0.005f) {
+                                drawRect(color = Color(0xFFFFFCF5).copy(alpha = zoomDelta * 2.5f))
+                              }
+                            }
+                          }
                           else -> {
                             val enableZoom = finalHoldMotion == FinalHoldMotionStyle.CINEMATIC_ZOOM_IN
                             val holdZoom = ReelsOverlayRenderer.finalHoldKenBurnsZoom(holdFrac, enableZoom)
@@ -778,6 +920,17 @@ fun CreatorStudioScreen(
                               StudioSceneRenderer.drawStudioLightingAndVignetteToDrawScope(this, size.width, size.height)
                             }
                           }
+                        }
+
+                        // Live cover thumbnail text overlay preview while editing "পোস্টের লেখা" tab
+                        if (selectedTab == 1 && thumbnailTextConfig.enabled && thumbnailTextConfig.text.isNotBlank()) {
+                          ReelsOverlayRenderer.drawThumbnailTextOverlayToCanvas(
+                            context = context,
+                            canvas = nativeCanvas,
+                            frameW = size.width.toInt(),
+                            frameH = size.height.toInt(),
+                            config = thumbnailTextConfig
+                          )
                         }
                       } finally {
                         if (saveCount != -1) nativeCanvas.restoreToCount(saveCount)
@@ -1021,7 +1174,46 @@ fun CreatorStudioScreen(
                 outroConfig = outroConfig,
                 onOutroChange = { outroConfig = it },
                 watermarkConfig = watermarkConfig,
-                onWatermarkChange = { watermarkConfig = it }
+                onWatermarkChange = { watermarkConfig = it },
+                postTextPack = postTextPack,
+                onPostTextPackChange = { postTextPack = it },
+                thumbnailTextConfig = thumbnailTextConfig,
+                onThumbnailTextConfigChange = { thumbnailTextConfig = it },
+                isSavingCover = isSavingCover,
+                onSaveCustomCover = {
+                  if (!isSavingCover) {
+                    isSavingCover = true
+                    coroutineScope.launch {
+                      val savedUri = GalleryExporter.saveCustomCoverThumbnailToGallery(
+                        context = context,
+                        strokes = effectiveStrokes,
+                        paperWidth = canvasSize.width.toInt(),
+                        paperHeight = canvasSize.height.toInt(),
+                        canvasColor = canvasColor,
+                        canvasBgImage = canvasBgImage,
+                        paperTexture = resolvedPaperTexture,
+                        studioEffects = StudioExportEffects(
+                          deskStyle = selectedDeskStyle,
+                          enableStudioLighting = isStudioLightingEnabled,
+                          enableWetInkSheen = isWetInkSheenEnabled,
+                          enableDynamicHandShadow = enableDynamicHandShadow,
+                          enablePaperParallax = enablePaperParallax,
+                          enableAnimatedDeskProps = enableAnimatedDeskProps,
+                          colorGrade = videoColorGrade
+                        ),
+                        watermarkConfig = watermarkConfig,
+                        thumbnailTextConfig = thumbnailTextConfig,
+                        resolution = videoResolution
+                      )
+                      isSavingCover = false
+                      Toast.makeText(
+                        context,
+                        if (savedUri != null) "কভার PNG গ্যালারিতে সেভ হয়েছে (mahfujdrawing)" else "কভার ছবি সেভ করতে সমস্যা হয়েছে",
+                        Toast.LENGTH_SHORT
+                      ).show()
+                    }
+                  }
+                }
               )
               else -> CreatorExportTab(
                 durationPreset = durationPreset,
@@ -1144,7 +1336,8 @@ fun CreatorStudioScreen(
                         enableLightSweepReveal = enableLightSweepReveal,
                         saveCoverThumbnail = saveCoverThumbnail,
                         showSafeZoneGuide = showSafeZoneGuide,
-                        resolution = videoResolution
+                        resolution = videoResolution,
+                        thumbnailTextConfig = thumbnailTextConfig
                       ),
                       durationLabel = formatMmSs(totalSec)
                     )

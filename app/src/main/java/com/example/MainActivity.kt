@@ -1,8 +1,11 @@
 package com.example
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -19,12 +22,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -67,13 +74,20 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.DraftRepository
 import com.example.data.DraftSnapshot
 import com.example.data.StudioPreferences
+import com.example.export.ExportJobManager
+import com.example.export.ExportUiState
+import com.example.export.ImmutableExportSnapshot
+import com.example.export.InterruptedExportInfo
 import com.example.ui.DraftGalleryDialog
+import com.example.ui.GlobalExportProgressBar
+import com.example.ui.InterruptedExportRecoveryDialog
 import kotlinx.coroutines.delay
 import com.example.model.CanvasPresets
 import com.example.model.CanvasSize
@@ -113,8 +127,6 @@ import com.example.ui.theme.AkibukiColors
 import com.example.ui.theme.AkibukiRadii
 import com.example.ui.theme.HindSiliguri
 import com.example.ui.theme.MyApplicationTheme
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -133,11 +145,13 @@ class MainActivity : ComponentActivity() {
 
   override fun onDestroy() {
     super.onDestroy()
-    // Wipe history & temp cache completely when exiting app
-    try {
-      cacheDir.listFiles()?.forEach { it.deleteRecursively() }
-    } catch (e: Exception) {
-      e.printStackTrace()
+    // Preserve temp/recovery files while background VideoExportService is running
+    if (!ExportJobManager.isRunning) {
+      try {
+        cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+      } catch (e: Exception) {
+        e.printStackTrace()
+      }
     }
   }
 }
@@ -307,76 +321,82 @@ fun SketchbookAppScreen() {
     }
   }
 
-  // Hoisted real video export job so switching tabs preserves live progress & cancellation
-  var activeExportJob by remember { mutableStateOf<Job?>(null) }
-  var isExportingVideo by remember { mutableStateOf(false) }
-  var exportVideoProgress by remember { mutableFloatStateOf(0f) }
-  var exportVideoStatus by remember { mutableStateOf("") }
-  var lastExportedVideoUri by remember { mutableStateOf<Uri?>(null) }
+  // Background Foreground-Service video export state shared across ALL screens
+  val exportUiState by ExportJobManager.state.collectAsStateWithLifecycle()
+  val exportedVideosVersion by ExportJobManager.exportedVideosVersion.collectAsStateWithLifecycle()
+  var lastExportedVideoUriFallback by remember { mutableStateOf<Uri?>(null) }
+  var interruptedExport by remember { mutableStateOf<InterruptedExportInfo?>(null) }
+
+  LaunchedEffect(exportedVideosVersion) {
+    refreshExportedVideos()
+  }
+
+  LaunchedEffect(exportUiState) {
+    val successState = exportUiState as? ExportUiState.Success
+    if (successState != null) {
+      lastExportedVideoUriFallback = successState.videoUri
+    }
+  }
+
+  LaunchedEffect(Unit) {
+    interruptedExport = ExportJobManager.checkInterruptedExport(context)
+  }
+
+  val notificationPermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission()
+  ) { _ ->
+    // Export already proceeds gracefully whether notification permission is granted or denied
+  }
+
+  val isExportingVideo = exportUiState is ExportUiState.Running
+  val exportVideoProgress = (exportUiState as? ExportUiState.Running)?.progress ?: 0f
+  val exportVideoStatus = (exportUiState as? ExportUiState.Running)?.statusText ?: ""
+  val lastExportedVideoUri = (exportUiState as? ExportUiState.Success)?.videoUri
+    ?: lastExportedVideoUriFallback
 
   val startCreatorExport: (CreatorExportRequest) -> Unit = { req ->
-    if (!isExportingVideo) {
-      isExportingVideo = true
-      exportVideoProgress = 0.02f
-      exportVideoStatus = "শুরু হচ্ছে..."
-      activeExportJob = coroutineScope.launch {
-        try {
-          val uri = GalleryExporter.saveLayerRecordingToGallery(
-            context = context,
-            layerName = req.layerName,
-            strokes = req.strokes,
-            paperWidth = req.canvasSize.width.toInt(),
-            paperHeight = req.canvasSize.height.toInt(),
-            layers = req.layers,
-            canvasColor = req.canvasColor,
-            canvasBgImage = req.canvasBgImage,
-            includePenAnimation = req.includePenAnimation,
-            penScale = req.penScale,
-            penAngle = req.penAngle,
-            penStyle = req.penStyle,
-            autoMatchBrushTool = req.autoMatchBrushTool,
-            speedMultiplier = req.speedMultiplier,
-            includeAsmrAudio = req.includeAsmrAudio,
-            watermarkConfig = req.watermarkConfig,
-            cameraMode = req.cameraMode,
-            studioEffects = req.studioEffects,
-            reelConfig = req.reelConfig,
-            onProgress = { status, frac ->
-              exportVideoStatus = status
-              exportVideoProgress = frac
-            }
-          )
-          lastExportedVideoUri = uri
-          if (uri != null) {
-            StudioPreferences.addExportedVideo(
-              context,
-              ExportedVideoItem(
-                uriString = uri.toString(),
-                title = currentDraftTitle,
-                timestampMs = System.currentTimeMillis(),
-                resolutionLabel = req.reelConfig.resolution.label,
-                durationLabel = req.durationLabel
-              )
-            )
-            refreshExportedVideos()
-            Toast.makeText(context, "ভিডিও গ্যালারিতে সংরক্ষিত হয়েছে", Toast.LENGTH_SHORT).show()
-          }
-        } catch (_: CancellationException) {
-          Toast.makeText(context, "ভিডিও তৈরি বাতিল করা হয়েছে", Toast.LENGTH_SHORT).show()
-        } finally {
-          isExportingVideo = false
-          activeExportJob = null
-        }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      val granted = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.POST_NOTIFICATIONS
+      ) == PackageManager.PERMISSION_GRANTED
+      if (!granted) {
+        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
       }
+    }
+    val snapshot = ImmutableExportSnapshot.from(
+      draftTitle = currentDraftTitle,
+      layerName = req.layerName,
+      strokes = req.strokes,
+      canvasSize = req.canvasSize,
+      canvasColor = req.canvasColor,
+      canvasBgImage = req.canvasBgImage,
+      layers = req.layers,
+      includePenAnimation = req.includePenAnimation,
+      penScale = req.penScale,
+      penAngle = req.penAngle,
+      penStyle = req.penStyle,
+      autoMatchBrushTool = req.autoMatchBrushTool,
+      speedMultiplier = req.speedMultiplier,
+      includeAsmrAudio = req.includeAsmrAudio,
+      watermarkConfig = req.watermarkConfig,
+      cameraMode = req.cameraMode,
+      studioEffects = req.studioEffects,
+      reelConfig = req.reelConfig,
+      durationLabel = req.durationLabel
+    )
+    val started = ExportJobManager.startExport(context, snapshot)
+    if (!started) {
+      Toast.makeText(
+        context,
+        "আগে থেকে একটি ভিডিও তৈরি হচ্ছে, শেষ হলে আবার চেষ্টা করুন",
+        Toast.LENGTH_SHORT
+      ).show()
     }
   }
 
   val cancelCreatorExport: () -> Unit = {
-    activeExportJob?.cancel()
-    activeExportJob = null
-    isExportingVideo = false
-    exportVideoProgress = 0f
-    exportVideoStatus = ""
+    ExportJobManager.cancelExport(context)
   }
 
   // Stroke Undo / Redo History & Invalidation Counter
@@ -384,15 +404,17 @@ fun SketchbookAppScreen() {
   val undoStack = remember { mutableStateListOf<UndoActionItem>() }
   val redoStack = remember { mutableStateListOf<UndoActionItem>() }
 
-  // Wipe history on disposal/exit
+  // Wipe history on disposal/exit (keep cache intact while VideoExportService runs)
   DisposableEffect(Unit) {
     onDispose {
       undoStack.clear()
       redoStack.clear()
       recordedStrokesForTarget.clear()
-      try {
-        context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
-      } catch (e: Exception) {}
+      if (!ExportJobManager.isRunning) {
+        try {
+          context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+        } catch (_: Exception) {}
+      }
     }
   }
 
@@ -912,12 +934,41 @@ fun SketchbookAppScreen() {
     else -> AkibukiColors.LightBackground
   }
 
-  Box(
+  val showGlobalExportBar = exportUiState !is ExportUiState.Idle
+
+  Column(
     modifier = Modifier
       .fillMaxSize()
       .background(rootBgColor)
       .testTag("sketchbook_studio_root")
   ) {
+    if (showGlobalExportBar) {
+      GlobalExportProgressBar(
+        state = exportUiState,
+        isDarkSurface = currentDestination == AppDestination.CREATOR,
+        onOpenCreator = { currentDestination = AppDestination.CREATOR },
+        onCancel = cancelCreatorExport,
+        onShare = { uri, title -> shareVideoUri(uri, title) },
+        onDismiss = { ExportJobManager.dismissBanner() },
+        modifier = Modifier
+          .fillMaxWidth()
+          .windowInsetsPadding(WindowInsets.statusBars)
+          .zIndex(50f)
+      )
+    }
+
+    Box(
+      modifier = Modifier
+        .weight(1f)
+        .fillMaxWidth()
+        .then(
+          if (showGlobalExportBar) {
+            Modifier.consumeWindowInsets(WindowInsets.statusBars)
+          } else {
+            Modifier
+          }
+        )
+    ) {
     if (currentDestination == AppDestination.HOME) {
       HomeScreen(
         drafts = savedDrafts,
@@ -1492,6 +1543,7 @@ fun SketchbookAppScreen() {
         com.example.ui.AsmrSketchAudioGenerator.pausePreviewSound()
       }
       CreatorStudioScreen(
+        draftId = currentDraftId,
         draftTitle = currentDraftTitle,
         canvasSize = currentCanvasSize,
         layerName = recTargetLayer?.name ?: "লেয়ার",
@@ -1516,6 +1568,33 @@ fun SketchbookAppScreen() {
         },
         onOpenSettings = {
           isSettingsSheetOpen = true
+        }
+      )
+    }
+
+    // Interrupted background export recovery prompt on relaunch
+    interruptedExport?.let { info ->
+      InterruptedExportRecoveryDialog(
+        draftTitle = info.draftTitle,
+        canRestart = info.snapshot != null,
+        onRestart = {
+          val snap = info.snapshot
+          ExportJobManager.clearInterruptedMarker(context)
+          interruptedExport = null
+          if (snap != null) {
+            val started = ExportJobManager.startExport(context, snap)
+            if (!started) {
+              Toast.makeText(
+                context,
+                "আগে থেকে একটি ভিডিও তৈরি হচ্ছে",
+                Toast.LENGTH_SHORT
+              ).show()
+            }
+          }
+        },
+        onDismiss = {
+          ExportJobManager.clearInterruptedMarker(context)
+          interruptedExport = null
         }
       )
     }
@@ -2330,5 +2409,6 @@ fun SketchbookAppScreen() {
         onDismiss = { isSettingsSheetOpen = false }
       )
     }
+  }
   }
 }

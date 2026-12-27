@@ -70,14 +70,17 @@ import androidx.compose.ui.unit.sp
 import com.example.model.ExportCameraMode
 import com.example.model.ExportSpeed
 import com.example.model.FinalHoldMotionStyle
+import com.example.model.HookStyle
 import com.example.model.OutroCardConfig
 import com.example.model.OverlayFontStyle
 import com.example.model.PenStyle
 import com.example.model.PipCorner
 import com.example.model.PipSize
+import com.example.model.PostTextPackState
 import com.example.model.ReelHookConfig
 import com.example.model.ReelsExportPreset
 import com.example.model.ReferencePipConfig
+import com.example.model.ThumbnailTextConfig
 import com.example.model.StudioAudioConfig
 import com.example.model.StudioDeskStyle
 import com.example.model.TargetDurationPreset
@@ -136,7 +139,7 @@ fun CreatorHookTab(
       )
     }
 
-    // 3 Hook Cards Row
+    // 3 Hook Cards Row ("শেষ ছবির ঝলক" / "প্রশ্ন" / "আগে-পরে") — all 3 fully enabled
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -145,11 +148,17 @@ fun CreatorHookTab(
         icon = Icons.Default.Visibility,
         title = "শেষ ছবির\nঝলক",
         subtitle = "শুরুতে চমক দেখান",
-        isSelected = hookConfig.enableFinalFlashHook,
+        isSelected = hookConfig.enableFinalFlashHook && hookConfig.hookStyle == HookStyle.FINAL_FLASH,
         isEnabled = true,
         badgeText = null,
         onClick = {
-          onHookChange(hookConfig.copy(enableFinalFlashHook = !hookConfig.enableFinalFlashHook))
+          val togglingOff = hookConfig.enableFinalFlashHook && hookConfig.hookStyle == HookStyle.FINAL_FLASH
+          onHookChange(
+            hookConfig.copy(
+              enableFinalFlashHook = !togglingOff,
+              hookStyle = HookStyle.FINAL_FLASH
+            )
+          )
         },
         modifier = Modifier.weight(1f).testTag("creator_hook_flash")
       )
@@ -157,11 +166,17 @@ fun CreatorHookTab(
         icon = Icons.Default.HelpOutline,
         title = "প্রশ্ন",
         subtitle = "দর্শককে ভাবান",
-        isSelected = hookConfig.enableTitleOverlay,
+        isSelected = hookConfig.enableFinalFlashHook && hookConfig.hookStyle == HookStyle.QUESTION,
         isEnabled = true,
         badgeText = null,
         onClick = {
-          onHookChange(hookConfig.copy(enableTitleOverlay = !hookConfig.enableTitleOverlay))
+          val togglingOff = hookConfig.enableFinalFlashHook && hookConfig.hookStyle == HookStyle.QUESTION
+          onHookChange(
+            hookConfig.copy(
+              enableFinalFlashHook = !togglingOff,
+              hookStyle = HookStyle.QUESTION
+            )
+          )
         },
         modifier = Modifier.weight(1f).testTag("creator_hook_question")
       )
@@ -169,35 +184,43 @@ fun CreatorHookTab(
         icon = Icons.Default.Compare,
         title = "আগে-পরে",
         subtitle = "পার্থক্য দেখান",
-        isSelected = false,
-        isEnabled = false,
-        badgeText = "শীঘ্রই আসছে",
-        onClick = {},
+        isSelected = hookConfig.enableFinalFlashHook && hookConfig.hookStyle == HookStyle.BEFORE_AFTER,
+        isEnabled = true,
+        badgeText = null,
+        onClick = {
+          val togglingOff = hookConfig.enableFinalFlashHook && hookConfig.hookStyle == HookStyle.BEFORE_AFTER
+          onHookChange(
+            hookConfig.copy(
+              enableFinalFlashHook = !togglingOff,
+              hookStyle = HookStyle.BEFORE_AFTER
+            )
+          )
+        },
         modifier = Modifier.weight(1f).testTag("creator_hook_before_after")
       )
     }
 
-    // Editable Title / Question text when "প্রশ্ন" hook is active
-    AnimatedVisibility(visible = hookConfig.enableTitleOverlay) {
+    // Editable Bangla Question text when QUESTION hook is active
+    AnimatedVisibility(visible = hookConfig.enableFinalFlashHook && hookConfig.hookStyle == HookStyle.QUESTION) {
       DarkCard {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Text(
-            text = "হুকের প্রশ্ন বা শিরোনাম",
+            text = "হুকের প্রশ্ন লিখুন",
             fontFamily = HindSiliguri,
             fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold,
             color = AkibukiColors.DarkText
           )
           DarkTextField(
-            value = hookConfig.titleText,
-            onValueChange = { onHookChange(hookConfig.copy(titleText = it)) },
-            placeholder = "যেমন: এটা কীভাবে আঁকলো?"
+            value = hookConfig.questionText,
+            onValueChange = { onHookChange(hookConfig.copy(questionText = it)) },
+            placeholder = "যেমন: শেষে কী হবে, দেখুন!"
           )
         }
       }
     }
 
-    // Honest "লুপ এন্ডিং" row (not yet encoded in video muxer -> disabled with clear caption)
+    // Seamless Loop Ending toggle (enabled for real)
     DarkCard {
       Row(
         modifier = Modifier.fillMaxWidth(),
@@ -219,31 +242,13 @@ fun CreatorHookTab(
           )
         }
         Column(modifier = Modifier.weight(1f)) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-          ) {
-            Text(
-              text = "লুপ এন্ডিং",
-              fontFamily = HindSiliguri,
-              fontSize = 14.sp,
-              fontWeight = FontWeight.Bold,
-              color = AkibukiColors.DarkText
-            )
-            Box(
-              modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(AkibukiColors.DarkSurfaceElevated)
-                .padding(horizontal = 6.dp, vertical = 2.dp)
-            ) {
-              Text(
-                text = "শীঘ্রই আসছে",
-                fontFamily = HindSiliguri,
-                fontSize = 11.sp,
-                color = AkibukiColors.DarkAmber
-              )
-            }
-          }
+          Text(
+            text = "লুপ এন্ডিং",
+            fontFamily = HindSiliguri,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            color = AkibukiColors.DarkText
+          )
           Text(
             text = "শেষ ফ্রেম আবার শুরুতে মিলবে",
             fontFamily = HindSiliguri,
@@ -252,13 +257,15 @@ fun CreatorHookTab(
           )
         }
         Switch(
-          checked = false,
-          onCheckedChange = null,
-          enabled = false,
+          checked = hookConfig.enableLoopEnding,
+          onCheckedChange = { onHookChange(hookConfig.copy(enableLoopEnding = it)) },
           colors = SwitchDefaults.colors(
-            disabledUncheckedThumbColor = AkibukiColors.DarkSecondary,
-            disabledUncheckedTrackColor = AkibukiColors.DarkSurfaceElevated
-          )
+            checkedThumbColor = AkibukiColors.DarkBackground,
+            checkedTrackColor = AkibukiColors.DarkAmber,
+            uncheckedThumbColor = AkibukiColors.DarkSecondary,
+            uncheckedTrackColor = AkibukiColors.DarkSurfaceElevated
+          ),
+          modifier = Modifier.testTag("creator_loop_ending_switch")
         )
       }
     }
@@ -379,7 +386,13 @@ fun CreatorPostTextTab(
   outroConfig: OutroCardConfig,
   onOutroChange: (OutroCardConfig) -> Unit,
   watermarkConfig: WatermarkConfig,
-  onWatermarkChange: (WatermarkConfig) -> Unit
+  onWatermarkChange: (WatermarkConfig) -> Unit,
+  postTextPack: PostTextPackState,
+  onPostTextPackChange: (PostTextPackState) -> Unit,
+  thumbnailTextConfig: ThumbnailTextConfig,
+  onThumbnailTextConfigChange: (ThumbnailTextConfig) -> Unit,
+  isSavingCover: Boolean,
+  onSaveCustomCover: () -> Unit
 ) {
   Column(
     modifier = Modifier.fillMaxWidth(),
@@ -486,6 +499,27 @@ fun CreatorPostTextTab(
         }
       }
     }
+
+    // 4. Offline Post-Text Pack Generator (Update 2)
+    PostTextGeneratorCard(
+      state = postTextPack,
+      onStateChange = onPostTextPackChange,
+      onApplyThumbnailText = { text ->
+        if (text.isNotBlank()) {
+          onThumbnailTextConfigChange(
+            thumbnailTextConfig.copy(enabled = true, text = text)
+          )
+        }
+      }
+    )
+
+    // 5. Cover Thumbnail Text Overlay Card (Update 2)
+    ThumbnailOverlayCard(
+      config = thumbnailTextConfig,
+      onConfigChange = onThumbnailTextConfigChange,
+      isSavingCover = isSavingCover,
+      onSaveCoverClick = onSaveCustomCover
+    )
   }
 }
 
