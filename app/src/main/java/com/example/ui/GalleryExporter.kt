@@ -35,7 +35,10 @@ import com.example.model.StudioDeskStyle
 import com.example.model.StudioExportEffects
 import com.example.model.WatermarkConfig
 import com.example.model.WatermarkPosition
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -423,6 +426,15 @@ object GalleryExporter {
           resolver.update(videoUri, contentValues, null, null)
         }
       }
+    } catch (ce: kotlinx.coroutines.CancellationException) {
+      tempVideoFile.delete()
+      tempMuxedFile.delete()
+      videoUri?.let { uri ->
+        try {
+          resolver.delete(uri, null, null)
+        } catch (_: Exception) {}
+      }
+      throw ce
     } catch (e: Exception) {
       tempVideoFile.delete()
       tempMuxedFile.delete()
@@ -640,6 +652,7 @@ object GalleryExporter {
 
     try {
       for (frameIndex in 0 until totalFrames) {
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
         if (frameIndex % progressStep == 0) {
           val frac = 0.08f + (frameIndex.toFloat() / totalFrames.toFloat()) * 0.74f
           val statusLabel = when {

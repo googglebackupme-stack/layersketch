@@ -630,7 +630,8 @@ fun SketchbookCanvas(
   isCanvasFlipped: Boolean = false,
   selectionMode: SelectionMode = SelectionMode.OFF,
   onSelectionModeChange: (SelectionMode) -> Unit = {},
-  onApplySelectionBatch: (layerId: String, before: List<PencilStroke>, after: List<PencilStroke>) -> Unit = { _, _, _ -> }
+  onApplySelectionBatch: (layerId: String, before: List<PencilStroke>, after: List<PencilStroke>) -> Unit = { _, _, _ -> },
+  onDrawingActiveChange: (Boolean) -> Unit = {}
 ) {
   val paperWidth = canvasSize.width
   val paperHeight = canvasSize.height
@@ -640,6 +641,14 @@ fun SketchbookCanvas(
   val currentOnColorPicked by rememberUpdatedState(onColorPicked)
   val currentCanvasFlipped by rememberUpdatedState(isCanvasFlipped)
   val currentSelectionMode by rememberUpdatedState(selectionMode)
+  val currentOnDrawingActiveChange by rememberUpdatedState(onDrawingActiveChange)
+  var lastReportedDrawingActive by remember { mutableStateOf(false) }
+  val notifyDrawingActive: (Boolean) -> Unit = { active ->
+    if (lastReportedDrawingActive != active) {
+      lastReportedDrawingActive = active
+      currentOnDrawingActiveChange(active)
+    }
+  }
   var selectionSession by remember { mutableStateOf(SelectionSessionState()) }
   var selectionDragHandle by remember { mutableStateOf(SelectionDragHandle.NONE) }
   var selDragStartCanvas by remember { mutableStateOf(Offset.Zero) }
@@ -1114,6 +1123,7 @@ fun SketchbookCanvas(
 
                 if (isEraser) {
                   if (change.pressed) {
+                    notifyDrawingActive(true)
                     eraseStrokesUnderPoint(
                       layer = activeLayer,
                       point = canvasPos,
@@ -1132,8 +1142,11 @@ fun SketchbookCanvas(
                         holdMs = 150L
                       )
                     }
-                  } else if (currentLiveSoundEnabled) {
-                    AsmrSketchAudioGenerator.pausePreviewSound()
+                  } else {
+                    notifyDrawingActive(false)
+                    if (currentLiveSoundEnabled) {
+                      AsmrSketchAudioGenerator.pausePreviewSound()
+                    }
                   }
                   change.consume()
                 } else {
@@ -1142,6 +1155,7 @@ fun SketchbookCanvas(
                   val stylusPressure = change.pressure.coerceIn(0.12f, 1.0f)
 
                   if (change.pressed) {
+                    notifyDrawingActive(true)
                     if (activeStrokePoints.isEmpty()) {
                       strokeStartTimeMs = nowMs
                       lastPointTimeMs = nowMs
@@ -1281,6 +1295,7 @@ fun SketchbookCanvas(
               }
 
               if (!change.pressed) {
+                notifyDrawingActive(false)
                 isMultiTouch = false
                 prevDist = 0f
                 prevCentroid = Offset.Zero
@@ -1293,6 +1308,7 @@ fun SketchbookCanvas(
                 lastRecordedPos = Offset.Zero
               }
             } else {
+              notifyDrawingActive(false)
               isMultiTouch = false
               prevDist = 0f
               prevCentroid = Offset.Zero
@@ -1367,43 +1383,43 @@ fun SketchbookCanvas(
               com.example.model.SymmetryMode.VERTICAL -> {
                 val midX = paperWidth / 2f
                 drawLine(
-                  color = Color(0x990284C7),
+                  color = Color(0x990E6B4F),
                   start = Offset(midX, 0f),
                   end = Offset(midX, paperHeight),
                   strokeWidth = 1.8f / zoomScale,
                   pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(12f / zoomScale, 8f / zoomScale))
                 )
-                drawCircle(color = Color(0xFF0284C7), radius = 4.5f / zoomScale, center = Offset(midX, paperHeight / 2f))
+                drawCircle(color = Color(0xFF0E6B4F), radius = 4.5f / zoomScale, center = Offset(midX, paperHeight / 2f))
               }
               com.example.model.SymmetryMode.HORIZONTAL -> {
                 val midY = paperHeight / 2f
                 drawLine(
-                  color = Color(0x990284C7),
+                  color = Color(0x990E6B4F),
                   start = Offset(0f, midY),
                   end = Offset(paperWidth, midY),
                   strokeWidth = 1.8f / zoomScale,
                   pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(12f / zoomScale, 8f / zoomScale))
                 )
-                drawCircle(color = Color(0xFF0284C7), radius = 4.5f / zoomScale, center = Offset(paperWidth / 2f, midY))
+                drawCircle(color = Color(0xFF0E6B4F), radius = 4.5f / zoomScale, center = Offset(paperWidth / 2f, midY))
               }
               com.example.model.SymmetryMode.QUAD -> {
                 val midX = paperWidth / 2f
                 val midY = paperHeight / 2f
                 drawLine(
-                  color = Color(0x990284C7),
+                  color = Color(0x990E6B4F),
                   start = Offset(midX, 0f),
                   end = Offset(midX, paperHeight),
                   strokeWidth = 1.8f / zoomScale,
                   pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(12f / zoomScale, 8f / zoomScale))
                 )
                 drawLine(
-                  color = Color(0x990284C7),
+                  color = Color(0x990E6B4F),
                   start = Offset(0f, midY),
                   end = Offset(paperWidth, midY),
                   strokeWidth = 1.8f / zoomScale,
                   pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(12f / zoomScale, 8f / zoomScale))
                 )
-                drawCircle(color = Color(0xFF0284C7), radius = 5f / zoomScale, center = Offset(midX, midY))
+                drawCircle(color = Color(0xFF0E6B4F), radius = 5f / zoomScale, center = Offset(midX, midY))
               }
               com.example.model.SymmetryMode.RADIAL_8 -> {
                 val midX = paperWidth / 2f
@@ -1411,7 +1427,7 @@ fun SketchbookCanvas(
                 for (angleDeg in listOf(0f, 45f, 90f, 135f)) {
                   rotate(angleDeg, Offset(midX, midY)) {
                     drawLine(
-                      color = Color(0x887C3AED),
+                      color = Color(0x88D97706),
                       start = Offset(midX, -paperHeight),
                       end = Offset(midX, paperHeight * 2f),
                       strokeWidth = 1.4f / zoomScale,
@@ -1420,12 +1436,12 @@ fun SketchbookCanvas(
                   }
                 }
                 drawCircle(
-                  color = Color(0x887C3AED),
+                  color = Color(0x88D97706),
                   radius = (paperWidth * 0.16f).coerceAtLeast(30f),
                   center = Offset(midX, midY),
                   style = Stroke(width = 1.2f / zoomScale, pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(8f / zoomScale, 6f / zoomScale)))
                 )
-                drawCircle(color = Color(0xFF7C3AED), radius = 5f / zoomScale, center = Offset(midX, midY))
+                drawCircle(color = Color(0xFFD97706), radius = 5f / zoomScale, center = Offset(midX, midY))
               }
               com.example.model.SymmetryMode.OFF -> {}
             }
@@ -1547,7 +1563,7 @@ fun SketchbookCanvas(
               rotate(activeLayer.imageRotation, Offset(centerX, centerY)) {
                 // Bounding rect
                 drawRect(
-                  color = Color(0xFF007ACC),
+                  color = Color(0xFF0E6B4F),
                   topLeft = Offset(centerX - targetW / 2f, centerY - targetH / 2f),
                   size = Size(targetW, targetH),
                   style = Stroke(width = 2.5f / zoomScale)
@@ -1556,12 +1572,12 @@ fun SketchbookCanvas(
                 // Rotation Stick & Handle at top
                 val rotStickY = centerY - targetH / 2f - 40f / zoomScale
                 drawLine(
-                  color = Color(0xFF007ACC),
+                  color = Color(0xFF0E6B4F),
                   start = Offset(centerX, centerY - targetH / 2f),
                   end = Offset(centerX, rotStickY),
                   strokeWidth = 2f / zoomScale
                 )
-                drawCircle(color = Color(0xFF007ACC), radius = 10f / zoomScale, center = Offset(centerX, rotStickY))
+                drawCircle(color = Color(0xFF0E6B4F), radius = 10f / zoomScale, center = Offset(centerX, rotStickY))
                 drawCircle(color = Color.White, radius = 6f / zoomScale, center = Offset(centerX, rotStickY))
 
                 // 4 Interactive Corner Handles
@@ -1572,20 +1588,20 @@ fun SketchbookCanvas(
                   Offset(centerX + targetW / 2f, centerY + targetH / 2f)
                 )
                 corners.forEach { corner ->
-                  drawCircle(color = Color(0xFF007ACC), radius = 10f / zoomScale, center = corner)
+                  drawCircle(color = Color(0xFF0E6B4F), radius = 10f / zoomScale, center = corner)
                   drawCircle(color = Color.White, radius = 7f / zoomScale, center = corner)
-                  drawCircle(color = Color(0xFF007ACC), radius = 3.5f / zoomScale, center = corner)
+                  drawCircle(color = Color(0xFF0E6B4F), radius = 3.5f / zoomScale, center = corner)
                 }
 
                 // Center crosshair
                 drawLine(
-                  color = Color(0x88007ACC),
+                  color = Color(0x880E6B4F),
                   start = Offset(centerX - 10f / zoomScale, centerY),
                   end = Offset(centerX + 10f / zoomScale, centerY),
                   strokeWidth = 1.5f / zoomScale
                 )
                 drawLine(
-                  color = Color(0x88007ACC),
+                  color = Color(0x880E6B4F),
                   start = Offset(centerX, centerY - 10f / zoomScale),
                   end = Offset(centerX, centerY + 10f / zoomScale),
                   strokeWidth = 1.5f / zoomScale
@@ -1949,7 +1965,7 @@ fun SketchbookCanvas(
         Icon(
           Icons.Default.History,
           contentDescription = "Undo History",
-          tint = if (canUndo) Color(0xFF0284C7) else Color(0xFFCBD5E1),
+          tint = if (canUndo) Color(0xFF0E6B4F) else Color(0xFFE5DDD0),
           modifier = Modifier.size(19.dp)
         )
       }
@@ -1962,131 +1978,129 @@ fun SketchbookCanvas(
           .align(Alignment.TopCenter)
           .padding(top = 8.dp)
           .clip(RoundedCornerShape(16.dp))
-          .background(Color(0xF20F172A))
-          .border(1.dp, Color(0xFF007ACC), RoundedCornerShape(16.dp))
-          .padding(horizontal = 10.dp, vertical = 6.dp),
+          .background(Color(0xF5FFFFFF))
+          .border(1.dp, Color(0xFF0E6B4F), RoundedCornerShape(16.dp))
+          .padding(horizontal = 10.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
       ) {
-        // Status & Hint Row
         Row(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
           Text(
-            "ছবি রিসাইজ: কোণ ধরে টানুন বা বাটনে চাপুন",
+            "কোণ ধরে টানুন বা বাটনে চাপুন",
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
-            color = Color(0xFF38BDF8)
+            color = Color(0xFF17352B)
           )
           Text(
             "${(activeLayer.imageScale * 100).toInt()}%",
             fontSize = 11.sp,
-            fontWeight = FontWeight.ExtraBold,
+            fontWeight = FontWeight.Bold,
             color = Color.White,
             modifier = Modifier
-              .background(Color(0xFF007ACC), RoundedCornerShape(4.dp))
-              .padding(horizontal = 6.dp, vertical = 1.dp)
+              .background(Color(0xFF0E6B4F), RoundedCornerShape(6.dp))
+              .padding(horizontal = 6.dp, vertical = 2.dp)
           )
         }
 
-        // Quick Touch Buttons: Zoom In/Out, Rotate, Fit, Slider, Done
         Row(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-          // Scale Down (- 10%)
           Box(
             modifier = Modifier
-              .clip(RoundedCornerShape(8.dp))
-              .background(Color(0xFF334155))
+              .minimumInteractiveComponentSize()
+              .clip(RoundedCornerShape(10.dp))
+              .background(Color(0xFFF3EEE3))
               .clickable {
                 val newS = (activeLayer.imageScale * 0.90f).coerceIn(0.1f, 6.0f)
                 onUpdateImageTransform(activeLayer.imageOffsetX, activeLayer.imageOffsetY, newS, activeLayer.imageRotation)
               }
-              .padding(horizontal = 8.dp, vertical = 4.dp)
+              .padding(horizontal = 8.dp, vertical = 6.dp)
           ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-              Icon(Icons.Default.ZoomOut, contentDescription = "Smaller", tint = Color.White, modifier = Modifier.size(13.dp))
-              Text("ছোট", fontSize = 10.sp, color = Color.White, fontWeight = FontWeight.Bold)
+              Icon(Icons.Default.ZoomOut, contentDescription = "ছোট করুন", tint = Color(0xFF17352B), modifier = Modifier.size(14.dp))
+              Text("ছোট", fontSize = 11.sp, color = Color(0xFF17352B), fontWeight = FontWeight.Bold)
             }
           }
 
-          // Scale Up (+ 10%)
           Box(
             modifier = Modifier
-              .clip(RoundedCornerShape(8.dp))
-              .background(Color(0xFF334155))
+              .minimumInteractiveComponentSize()
+              .clip(RoundedCornerShape(10.dp))
+              .background(Color(0xFFF3EEE3))
               .clickable {
                 val newS = (activeLayer.imageScale * 1.10f).coerceIn(0.1f, 6.0f)
                 onUpdateImageTransform(activeLayer.imageOffsetX, activeLayer.imageOffsetY, newS, activeLayer.imageRotation)
               }
-              .padding(horizontal = 8.dp, vertical = 4.dp)
+              .padding(horizontal = 8.dp, vertical = 6.dp)
           ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-              Icon(Icons.Default.ZoomIn, contentDescription = "Bigger", tint = Color.White, modifier = Modifier.size(13.dp))
-              Text("বড়", fontSize = 10.sp, color = Color.White, fontWeight = FontWeight.Bold)
+              Icon(Icons.Default.ZoomIn, contentDescription = "বড় করুন", tint = Color(0xFF17352B), modifier = Modifier.size(14.dp))
+              Text("বড়", fontSize = 11.sp, color = Color(0xFF17352B), fontWeight = FontWeight.Bold)
             }
           }
 
-          // Rotate 90°
           Box(
             modifier = Modifier
-              .clip(RoundedCornerShape(8.dp))
-              .background(Color(0xFF334155))
+              .minimumInteractiveComponentSize()
+              .clip(RoundedCornerShape(10.dp))
+              .background(Color(0xFFF3EEE3))
               .clickable {
                 val newRot = (activeLayer.imageRotation + 90f) % 360f
                 onUpdateImageTransform(activeLayer.imageOffsetX, activeLayer.imageOffsetY, activeLayer.imageScale, newRot)
               }
-              .padding(horizontal = 8.dp, vertical = 4.dp)
+              .padding(horizontal = 8.dp, vertical = 6.dp)
           ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-              Icon(Icons.Default.RotateRight, contentDescription = "Rotate", tint = Color.White, modifier = Modifier.size(13.dp))
-              Text("ঘোরান", fontSize = 10.sp, color = Color.White, fontWeight = FontWeight.Bold)
+              Icon(Icons.Default.RotateRight, contentDescription = "ঘোরান", tint = Color(0xFF17352B), modifier = Modifier.size(14.dp))
+              Text("ঘোরান", fontSize = 11.sp, color = Color(0xFF17352B), fontWeight = FontWeight.Bold)
             }
           }
 
-          // Center Image
           Box(
             modifier = Modifier
-              .clip(RoundedCornerShape(8.dp))
-              .background(Color(0xFF334155))
+              .minimumInteractiveComponentSize()
+              .clip(RoundedCornerShape(10.dp))
+              .background(Color(0xFFF3EEE3))
               .clickable {
                 onUpdateImageTransform(0f, 0f, activeLayer.imageScale, activeLayer.imageRotation)
               }
-              .padding(horizontal = 8.dp, vertical = 4.dp)
+              .padding(horizontal = 8.dp, vertical = 6.dp)
           ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-              Icon(Icons.Default.CenterFocusStrong, contentDescription = "Center", tint = Color.White, modifier = Modifier.size(13.dp))
-              Text("মাঝে", fontSize = 10.sp, color = Color.White, fontWeight = FontWeight.Bold)
+              Icon(Icons.Default.CenterFocusStrong, contentDescription = "মাঝে আনুন", tint = Color(0xFF17352B), modifier = Modifier.size(14.dp))
+              Text("মাঝে", fontSize = 11.sp, color = Color(0xFF17352B), fontWeight = FontWeight.Bold)
             }
           }
 
-          // Detailed Sliders Dialog button
           Box(
             modifier = Modifier
-              .clip(RoundedCornerShape(8.dp))
-              .background(Color(0xFF0284C7))
+              .minimumInteractiveComponentSize()
+              .clip(RoundedCornerShape(10.dp))
+              .background(Color(0xFFFEF3E2))
               .clickable(onClick = onOpenImageTransformDialog)
-              .padding(horizontal = 8.dp, vertical = 4.dp)
+              .padding(horizontal = 8.dp, vertical = 6.dp)
           ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-              Icon(Icons.Default.Tune, contentDescription = "Sliders", tint = Color.White, modifier = Modifier.size(13.dp))
-              Text("স্লাইডার", fontSize = 10.sp, color = Color.White, fontWeight = FontWeight.Bold)
+              Icon(Icons.Default.Tune, contentDescription = "স্লাইডার", tint = Color(0xFFD97706), modifier = Modifier.size(14.dp))
+              Text("স্লাইডার", fontSize = 11.sp, color = Color(0xFFD97706), fontWeight = FontWeight.Bold)
             }
           }
 
-          // Done (সম্পন্ন)
           Box(
             modifier = Modifier
-              .clip(RoundedCornerShape(8.dp))
-              .background(Color(0xFF16A34A))
+              .minimumInteractiveComponentSize()
+              .clip(RoundedCornerShape(10.dp))
+              .background(Color(0xFF0E6B4F))
               .clickable(onClick = onExitImageEditMode)
-              .padding(horizontal = 10.dp, vertical = 4.dp)
+              .padding(horizontal = 10.dp, vertical = 6.dp)
           ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-              Icon(Icons.Default.Check, contentDescription = "Done", tint = Color.White, modifier = Modifier.size(13.dp))
-              Text("সম্পন্ন", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
+              Icon(Icons.Default.Check, contentDescription = "সম্পন্ন", tint = Color.White, modifier = Modifier.size(14.dp))
+              Text("সম্পন্ন", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
             }
           }
         }
@@ -2100,13 +2114,13 @@ fun SketchbookCanvas(
           .align(Alignment.TopCenter)
           .padding(top = 10.dp)
           .clip(RoundedCornerShape(16.dp))
-          .background(Color(0xE60F172A))
-          .border(1.dp, Color(0xFF38BDF8), RoundedCornerShape(16.dp))
-          .padding(horizontal = 12.dp, vertical = 6.dp)
+          .background(Color(0xF217352B))
+          .border(1.dp, Color(0xFF0E6B4F), RoundedCornerShape(16.dp))
+          .padding(horizontal = 14.dp, vertical = 8.dp)
       ) {
         Text(
-          text = "🧪 Eyedropper: Tap & drag on canvas / রঙ নিতে স্পর্শ করুন",
-          fontSize = 10.5.sp,
+          text = "রঙ তুলতে ক্যানভাসে স্পর্শ করে টানুন",
+          fontSize = 12.sp,
           fontWeight = FontWeight.Bold,
           color = Color.White
         )
@@ -2204,8 +2218,8 @@ fun SketchbookCanvas(
         .align(Alignment.TopEnd)
         .padding(top = 8.dp, end = 10.dp)
         .clip(RoundedCornerShape(20.dp))
-        .background(Color(0xE6FFFFFF))
-        .border(1.dp, Color(0xFFCBD5E1), RoundedCornerShape(20.dp))
+        .background(Color(0xF0FFFFFF))
+        .border(1.dp, Color(0xFFE5DDD0), RoundedCornerShape(20.dp))
         .padding(horizontal = 6.dp, vertical = 3.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -2213,22 +2227,23 @@ fun SketchbookCanvas(
       if (kotlin.math.abs(canvasRotation) > 1f) {
         Box(
           modifier = Modifier
+            .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFFFEF3C7))
+            .background(Color(0xFFFEF3E2))
             .clickable { onTransformChange(zoomScale, panOffset, 0f) }
-            .padding(horizontal = 6.dp, vertical = 3.dp)
+            .padding(horizontal = 6.dp, vertical = 4.dp)
         ) {
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            Icon(Icons.Default.Refresh, contentDescription = "Reset Rotation", tint = Color(0xFFB45309), modifier = Modifier.size(12.dp))
-            Text("${canvasRotation.toInt()}°", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB45309))
+            Icon(Icons.Default.Refresh, contentDescription = "ঘোরানো রিসেট করুন", tint = Color(0xFFD97706), modifier = Modifier.size(13.dp))
+            Text("${canvasRotation.toInt()}°", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD97706))
           }
         }
       }
 
-      // Zoom Out (-)
       Box(
         modifier = Modifier
-          .size(28.dp)
+          .minimumInteractiveComponentSize()
+          .size(30.dp)
           .clip(CircleShape)
           .clickable {
             val newZoom = (zoomScale / 1.35f).coerceIn(0.10f, 15.0f)
@@ -2236,15 +2251,14 @@ fun SketchbookCanvas(
           },
         contentAlignment = Alignment.Center
       ) {
-        Icon(Icons.Default.Remove, contentDescription = "Zoom Out", tint = Color(0xFF334155), modifier = Modifier.size(16.dp))
+        Icon(Icons.Default.Remove, contentDescription = "ছোট করুন", tint = Color(0xFF17352B), modifier = Modifier.size(17.dp))
       }
 
-      // Zoom Percentage
       Text(
         text = "${(zoomScale * 100).toInt()}%",
         fontSize = 11.sp,
         fontWeight = FontWeight.Bold,
-        color = Color(0xFF1E293B),
+        color = Color(0xFF17352B),
         modifier = Modifier
           .clickable {
             onTransformChange(1.0f, Offset(24f, 32f), 0f)
@@ -2252,10 +2266,10 @@ fun SketchbookCanvas(
           .padding(horizontal = 4.dp)
       )
 
-      // Zoom In (+)
       Box(
         modifier = Modifier
-          .size(28.dp)
+          .minimumInteractiveComponentSize()
+          .size(30.dp)
           .clip(CircleShape)
           .clickable {
             val newZoom = (zoomScale * 1.35f).coerceIn(0.10f, 15.0f)
@@ -2263,64 +2277,61 @@ fun SketchbookCanvas(
           },
         contentAlignment = Alignment.Center
       ) {
-        Icon(Icons.Default.Add, contentDescription = "Zoom In", tint = Color(0xFF334155), modifier = Modifier.size(16.dp))
+        Icon(Icons.Default.Add, contentDescription = "বড় করুন", tint = Color(0xFF17352B), modifier = Modifier.size(17.dp))
       }
 
-      // Fit Button (📐 ফিট)
-      Box(
-        modifier = Modifier
-          .clip(RoundedCornerShape(12.dp))
-          .background(Color(0xFFE2E8F0))
-          .clickable {
-            onFitClick()
-          }
-          .padding(horizontal = 6.dp, vertical = 3.dp)
-      ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-          Icon(Icons.Default.CropFree, contentDescription = "Fit", tint = Color(0xFF0F172A), modifier = Modifier.size(12.dp))
-          Text("ফিট", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0F172A))
-        }
-      }
-
-      // Move / Pan Hand Toggle Button (✋ মুভ)
-      Box(
-        modifier = Modifier
-          .clip(RoundedCornerShape(12.dp))
-          .background(if (isPanMode) Color(0xFF007ACC) else Color(0xFFF1F5F9))
-          .clickable { onTogglePanMode(!isPanMode) }
-          .padding(horizontal = 6.dp, vertical = 3.dp)
-      ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-          Icon(
-            Icons.Default.PanTool,
-            contentDescription = "Pan Mode",
-            tint = if (isPanMode) Color.White else Color(0xFF0F172A),
-            modifier = Modifier.size(12.dp)
-          )
-          Text(
-            if (isPanMode) "মুভিং" else "মুভ",
-            fontSize = 9.sp,
-            fontWeight = FontWeight.Bold,
-            color = if (isPanMode) Color.White else Color(0xFF0F172A)
-          )
-        }
-      }
-
-      // Live Stroke-Synced ASMR Sound Toggle (minimum 48dp touch target)
       Box(
         modifier = Modifier
           .minimumInteractiveComponentSize()
           .clip(RoundedCornerShape(12.dp))
-          .background(if (isLiveCanvasSoundEnabled) Color(0xFFDCFCE7) else Color(0xFFF1F5F9))
+          .background(Color(0xFFF3EEE3))
+          .clickable { onFitClick() }
+          .padding(horizontal = 8.dp, vertical = 4.dp)
+      ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+          Icon(Icons.Default.CropFree, contentDescription = "ফিট করুন", tint = Color(0xFF17352B), modifier = Modifier.size(13.dp))
+          Text("ফিট", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF17352B))
+        }
+      }
+
+      Box(
+        modifier = Modifier
+          .minimumInteractiveComponentSize()
+          .clip(RoundedCornerShape(12.dp))
+          .background(if (isPanMode) Color(0xFF0E6B4F) else Color(0xFFF3EEE3))
+          .clickable { onTogglePanMode(!isPanMode) }
+          .padding(horizontal = 8.dp, vertical = 4.dp)
+      ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+          Icon(
+            Icons.Default.PanTool,
+            contentDescription = "প্যান মোড",
+            tint = if (isPanMode) Color.White else Color(0xFF17352B),
+            modifier = Modifier.size(13.dp)
+          )
+          Text(
+            if (isPanMode) "সরানো" else "মুভ",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (isPanMode) Color.White else Color(0xFF17352B)
+          )
+        }
+      }
+
+      Box(
+        modifier = Modifier
+          .minimumInteractiveComponentSize()
+          .clip(RoundedCornerShape(12.dp))
+          .background(if (isLiveCanvasSoundEnabled) Color(0xFFE1F2EC) else Color(0xFFF3EEE3))
           .clickable { onToggleLiveCanvasSound(!isLiveCanvasSoundEnabled) }
-          .padding(horizontal = 6.dp, vertical = 4.dp),
+          .padding(horizontal = 8.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center
       ) {
         Icon(
           imageVector = if (isLiveCanvasSoundEnabled) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
           contentDescription = if (isLiveCanvasSoundEnabled) "লাইভ সাউন্ড বন্ধ করুন" else "লাইভ সাউন্ড চালু করুন",
-          tint = if (isLiveCanvasSoundEnabled) Color(0xFF15803D) else Color(0xFF64748B),
-          modifier = Modifier.size(15.dp)
+          tint = if (isLiveCanvasSoundEnabled) Color(0xFF0E6B4F) else Color(0xFF6B7A72),
+          modifier = Modifier.size(16.dp)
         )
       }
     }

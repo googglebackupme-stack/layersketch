@@ -57,6 +57,9 @@ import com.example.model.PencilGrade
 import com.example.model.PencilPalette
 import com.example.model.PencilStroke
 import com.example.model.StrokePoint
+import com.example.ui.theme.AkibukiColors
+import com.example.ui.theme.AkibukiRadii
+import com.example.ui.theme.HindSiliguri
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -84,40 +87,69 @@ fun BrushLibraryDialog(
     Column(
       modifier = Modifier
         .width(360.dp)
-        .fillMaxHeight(0.85f)
-        .clip(RoundedCornerShape(12.dp))
-        .background(Color.White)
-        .border(1.dp, Color(0xFFD1D5DB), RoundedCornerShape(12.dp))
+        .fillMaxHeight(0.86f)
+        .clip(AkibukiRadii.Card)
+        .background(AkibukiColors.LightBackground)
+        .border(1.dp, AkibukiColors.LightBorder, AkibukiRadii.Card)
     ) {
-      // 1. Top Blue/Grey Tabs matching Image 4
+      // 1. Top Akibuki Light Tabs (Library / Tuning)
       Row(
         modifier = Modifier
           .fillMaxWidth()
-          .height(48.dp)
-          .background(Color(0xFF888888))
+          .background(AkibukiColors.LightSurfaceSoft)
+          .padding(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
       ) {
-        // Tab 1: Library
         Box(
           modifier = Modifier
             .weight(1f)
-            .fillMaxHeight()
-            .background(if (selectedTab == 0) Color(0xFF007ACC) else Color(0xFF888888))
+            .height(48.dp)
+            .clip(AkibukiRadii.Chip)
+            .background(if (selectedTab == 0) AkibukiColors.LightPrimary else Color.Transparent)
             .clickable { selectedTab = 0 },
           contentAlignment = Alignment.Center
         ) {
-          Icon(Icons.Default.GridView, contentDescription = "Library", tint = Color.White)
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(
+              Icons.Default.GridView,
+              contentDescription = "ব্রাশ তালিকা",
+              tint = if (selectedTab == 0) Color.White else AkibukiColors.LightInk,
+              modifier = Modifier.size(18.dp)
+            )
+            Text(
+              "ব্রাশ তালিকা",
+              fontFamily = HindSiliguri,
+              fontSize = 13.sp,
+              fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Medium,
+              color = if (selectedTab == 0) Color.White else AkibukiColors.LightInk
+            )
+          }
         }
 
-        // Tab 2: Settings
         Box(
           modifier = Modifier
             .weight(1f)
-            .fillMaxHeight()
-            .background(if (selectedTab == 1) Color(0xFF007ACC) else Color(0xFF888888))
+            .height(48.dp)
+            .clip(AkibukiRadii.Chip)
+            .background(if (selectedTab == 1) AkibukiColors.LightPrimary else Color.Transparent)
             .clickable { selectedTab = 1 },
           contentAlignment = Alignment.Center
         ) {
-          Icon(Icons.Default.Tune, contentDescription = "Settings", tint = Color.White)
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(
+              Icons.Default.Tune,
+              contentDescription = "ব্রাশ সেটিংস",
+              tint = if (selectedTab == 1) Color.White else AkibukiColors.LightInk,
+              modifier = Modifier.size(18.dp)
+            )
+            Text(
+              "সেটিংস",
+              fontFamily = HindSiliguri,
+              fontSize = 13.sp,
+              fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Medium,
+              color = if (selectedTab == 1) Color.White else AkibukiColors.LightInk
+            )
+          }
         }
       }
 
@@ -126,7 +158,7 @@ fun BrushLibraryDialog(
         modifier = Modifier
           .fillMaxWidth()
           .height(60.dp)
-          .background(Color(0xFFFAFAFA))
+          .background(AkibukiColors.LightSurface)
           .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center
       ) {
@@ -139,7 +171,7 @@ fun BrushLibraryDialog(
             path.cubicTo(w * 0.35f, h * 0.1f, w * 0.65f, h * 0.9f, w - 20f, h * 0.3f)
             drawPath(
               path = path,
-              color = Color(0xFF94A3B8),
+              color = AkibukiColors.LightSecondary,
               alpha = brushOpacity,
               style = Stroke(
                 width = brushSize.coerceIn(1f, 30f),
@@ -190,21 +222,23 @@ fun BrushLibraryDialog(
       Row(
         modifier = Modifier
           .fillMaxWidth()
-          .padding(horizontal = 16.dp, vertical = 8.dp),
+          .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
       ) {
         Column {
           Text(
-            text = if (isEraser) "Eraser (মুছনি / ইরেজার)" else "${activePencil.name}",
-            fontSize = 15.sp,
+            text = if (isEraser) "মুছনি" else activePencil.name,
+            fontFamily = HindSiliguri,
+            fontSize = 16.sp,
             fontWeight = FontWeight.Bold,
-            color = Color(0xFF1E293B)
+            color = AkibukiColors.LightInk
           )
           Text(
-            text = if (isEraser) "Traditional Tools" else "${activePencil.hardness} • Auto-Paper Match",
-            fontSize = 11.5.sp,
-            color = Color(0xFF64748B)
+            text = if (isEraser) "পরিষ্কার করার টুল" else "${activePencil.hardness} • কাগজের সাথে মানানসই",
+            fontFamily = HindSiliguri,
+            fontSize = 12.sp,
+            color = AkibukiColors.LightSecondary
           )
         }
       }
@@ -213,7 +247,7 @@ fun BrushLibraryDialog(
         modifier = Modifier
           .fillMaxWidth()
           .height(1.dp)
-          .background(Color(0xFFE2E8F0))
+          .background(AkibukiColors.LightBorder)
       )
 
       // 4. Tab Content: Library or Settings
@@ -228,10 +262,11 @@ fun BrushLibraryDialog(
           // --- PORTRAIT & SKETCHING SECTION (Inspired by Image 1: Pen, Brush Pen, Charcoal, Blender) ---
           item {
             Text(
-              text = "Portrait & Sketch Tools (পোর্ট্রেট ও স্কেচ টুলস)",
-              fontSize = 13.sp,
+              text = "পোর্ট্রেট ও স্কেচ টুলস",
+              fontFamily = HindSiliguri,
+              fontSize = 14.sp,
               fontWeight = FontWeight.Bold,
-              color = Color(0xFF007ACC),
+              color = AkibukiColors.LightPrimary,
               modifier = Modifier.padding(bottom = 8.dp)
             )
 
@@ -240,33 +275,33 @@ fun BrushLibraryDialog(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
               ) {
-                // Technical Pen (০.৩ মিমি ফাইন কলম)
                 BrushItemCard(
-                  name = "Technical Pen (০.৩মিমি)",
-                  badge = "0.3mm",
+                  modifier = Modifier.weight(1f),
+                  name = "টেকনিক্যাল পেন",
+                  badge = "০.৩ মিমি",
                   iconText = "🖋️",
                   isSelected = !isEraser && activePencil.code == "TECH_PEN",
-                  badgeColor = Color(0xFF0284C7),
+                  badgeColor = AkibukiColors.LightPrimary,
                   onClick = { onSelectPencil(PencilPalette.TECH_PEN) }
                 )
 
-                // Calligraphy / Hair Brush Pen (ব্রাশ কলম)
                 BrushItemCard(
-                  name = "Hair Brush (ব্রাশ কলম)",
-                  badge = "BRUSH",
+                  modifier = Modifier.weight(1f),
+                  name = "ব্রাশ কলম",
+                  badge = "ব্রাশ",
                   iconText = "🖌️",
                   isSelected = !isEraser && activePencil.code == "BRUSH_PEN",
-                  badgeColor = Color(0xFF16A34A),
+                  badgeColor = AkibukiColors.LightPrimary,
                   onClick = { onSelectPencil(PencilPalette.BRUSH_PEN) }
                 )
 
-                // Charcoal Pencil (চারকোল পেন্সিল)
                 BrushItemCard(
-                  name = "Charcoal (চারকোল)",
-                  badge = "CARBON",
+                  modifier = Modifier.weight(1f),
+                  name = "চারকোল পেন্সিল",
+                  badge = "কার্বন",
                   iconText = "🖤",
                   isSelected = !isEraser && activePencil.code == "CHARCOAL",
-                  badgeColor = Color(0xFF1E293B),
+                  badgeColor = AkibukiColors.LightInk,
                   onClick = { onSelectPencil(PencilPalette.CHARCOAL) }
                 )
               }
@@ -275,33 +310,33 @@ fun BrushLibraryDialog(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
               ) {
-                // Blending Stump (ব্লেন্ডিং স্টাম্প)
                 BrushItemCard(
-                  name = "Blending Stump (শ্যাডো)",
-                  badge = "BLEND",
+                  modifier = Modifier.weight(1f),
+                  name = "ব্লেন্ডিং স্টাম্প",
+                  badge = "ব্লেন্ড",
                   iconText = "🌫️",
                   isSelected = !isEraser && activePencil.code == "BLENDER",
-                  badgeColor = Color(0xFF64748B),
+                  badgeColor = AkibukiColors.LightSecondary,
                   onClick = { onSelectPencil(PencilPalette.BLENDER) }
                 )
 
-                // Kneaded Highlight Eraser (হাইলাইট ইরেজার)
                 BrushItemCard(
-                  name = "Kneaded (হাইলাইট)",
-                  badge = "LIGHT",
+                  modifier = Modifier.weight(1f),
+                  name = "হাইলাইট মুছনি",
+                  badge = "হাইলাইট",
                   iconText = "✨",
                   isSelected = isEraser && activePencil.code == "KNEADED",
-                  badgeColor = Color(0xFFF59E0B),
+                  badgeColor = AkibukiColors.LightAmber,
                   onClick = { onSelectPencil(PencilPalette.KNEADED_ERASER) }
                 )
 
-                // 2B Artist Standard Pencil
                 BrushItemCard(
-                  name = "2B Pencil (স্কেচ)",
-                  badge = "2B ART",
+                  modifier = Modifier.weight(1f),
+                  name = "২বি পেন্সিল",
+                  badge = "২বি",
                   iconText = "✏️",
                   isSelected = !isEraser && activePencil.code == "2B",
-                  badgeColor = Color(0xFF334155),
+                  badgeColor = AkibukiColors.LightInk,
                   onClick = { onSelectPencil(PencilPalette.getGrade("2B")) }
                 )
               }
@@ -310,33 +345,33 @@ fun BrushLibraryDialog(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
               ) {
-                // Hair & Lash Pen (০.১৫ মিমি হেয়ার ও ল্যাশ পেন)
                 BrushItemCard(
-                  name = "Hair Pen (০.১৫মিমি)",
-                  badge = "HAIR",
+                  modifier = Modifier.weight(1f),
+                  name = "হেয়ার পেন",
+                  badge = "০.১৫ মিমি",
                   iconText = "🪮",
                   isSelected = !isEraser && activePencil.code == "HAIR_PEN",
-                  badgeColor = Color(0xFF0F172A),
+                  badgeColor = AkibukiColors.LightInk,
                   onClick = { onSelectPencil(PencilPalette.HAIR_PEN) }
                 )
 
-                // White Gel Highlight Pen (হোয়াইট জেল পেন)
                 BrushItemCard(
-                  name = "White Gel (হাইলাইটার)",
-                  badge = "GLOSS",
+                  modifier = Modifier.weight(1f),
+                  name = "হোয়াইট জেল",
+                  badge = "উজ্জ্বল",
                   iconText = "🌟",
                   isSelected = !isEraser && activePencil.code == "HIGHLIGHT_PEN",
-                  badgeColor = Color(0xFF38BDF8),
+                  badgeColor = AkibukiColors.LightAmber,
                   onClick = { onSelectPencil(PencilPalette.HIGHLIGHT_PEN) }
                 )
 
-                // Watercolor Brush (ওয়াটারকালার ব্রাশ)
                 BrushItemCard(
-                  name = "Watercolor (ওয়াশ)",
-                  badge = "WASH",
+                  modifier = Modifier.weight(1f),
+                  name = "জলরঙ ব্রাশ",
+                  badge = "ওয়াশ",
                   iconText = "🎨",
                   isSelected = !isEraser && activePencil.code == "WATERCOLOR",
-                  badgeColor = Color(0xFFE11D48),
+                  badgeColor = AkibukiColors.LightPrimary,
                   onClick = { onSelectPencil(PencilPalette.WATERCOLOR) }
                 )
               }
@@ -345,33 +380,33 @@ fun BrushLibraryDialog(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
               ) {
-                // Soft Airbrush (সফট এয়ারব্রাশ)
                 BrushItemCard(
-                  name = "Airbrush (স্কিন শেড)",
-                  badge = "AIR",
+                  modifier = Modifier.weight(1f),
+                  name = "এয়ারব্রাশ",
+                  badge = "নরম",
                   iconText = "💨",
                   isSelected = !isEraser && activePencil.code == "AIRBRUSH",
-                  badgeColor = Color(0xFF8B5CF6),
+                  badgeColor = AkibukiColors.LightSecondary,
                   onClick = { onSelectPencil(PencilPalette.AIRBRUSH) }
                 )
 
-                // G-Pen / Dip Pen (জি-পেন / ডিপ কলম)
                 BrushItemCard(
-                  name = "G-Pen (ডিপ কলম)",
-                  badge = "MANGA",
+                  modifier = Modifier.weight(1f),
+                  name = "জি-পেন",
+                  badge = "ডিপ কলম",
                   iconText = "✒️",
                   isSelected = !isEraser && activePencil.code == "DIP_PEN",
-                  badgeColor = Color(0xFF1E293B),
+                  badgeColor = AkibukiColors.LightInk,
                   onClick = { onSelectPencil(PencilPalette.DIP_PEN) }
                 )
 
-                // Hatching Pencil (হ্যাচিং পেন্সিল)
                 BrushItemCard(
-                  name = "Hatching (ক্রস শেড)",
-                  badge = "HATCH",
+                  modifier = Modifier.weight(1f),
+                  name = "হ্যাচিং পেন্সিল",
+                  badge = "ক্রস শেড",
                   iconText = "📐",
                   isSelected = !isEraser && activePencil.code == "HATCHING",
-                  badgeColor = Color(0xFF475569),
+                  badgeColor = AkibukiColors.LightSecondary,
                   onClick = { onSelectPencil(PencilPalette.HATCHING) }
                 )
               }
@@ -380,15 +415,17 @@ fun BrushLibraryDialog(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
               ) {
-                // Neon Glow Pen (নিয়ন গ্লো পেন)
                 BrushItemCard(
-                  name = "Neon Glow (নিয়ন পেন)",
-                  badge = "GLOW",
+                  modifier = Modifier.weight(1f),
+                  name = "নিয়ন পেন",
+                  badge = "গ্লো",
                   iconText = "⚡",
                   isSelected = !isEraser && activePencil.code == "NEON_GLOW",
-                  badgeColor = Color(0xFF00FFCC),
+                  badgeColor = AkibukiColors.LightAmber,
                   onClick = { onSelectPencil(PencilPalette.NEON_GLOW) }
                 )
+                Spacer(modifier = Modifier.weight(1f))
+                Spacer(modifier = Modifier.weight(1f))
               }
             }
           }
@@ -396,10 +433,11 @@ fun BrushLibraryDialog(
           // --- STUDIO REAL BRUSHES SECTION (Oil/Acrylic, Fan, Palette Knife, Pastels, Gold Ink) ---
           item {
             Text(
-              text = "Studio Real Brushes (নতুন বাস্তব ব্রাশ ও ইঙ্ক)",
-              fontSize = 13.sp,
+              text = "বাস্তব ব্রাশ ও কালি",
+              fontFamily = HindSiliguri,
+              fontSize = 14.sp,
               fontWeight = FontWeight.Bold,
-              color = Color(0xFFB45309),
+              color = AkibukiColors.LightAmber,
               modifier = Modifier.padding(bottom = 8.dp)
             )
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -409,29 +447,29 @@ fun BrushLibraryDialog(
               ) {
                 BrushItemCard(
                   modifier = Modifier.weight(1f),
-                  name = "Flat / Filbert (অয়েল)",
-                  badge = "OIL",
+                  name = "ফ্ল্যাট ও ফিলবার্ট",
+                  badge = "অয়েল",
                   iconText = "🖌️",
                   isSelected = !isEraser && activePencil.code == "FLAT_BRISTLE",
-                  badgeColor = Color(0xFF1D4ED8),
+                  badgeColor = AkibukiColors.LightPrimary,
                   onClick = { onSelectPencil(PencilPalette.FLAT_BRISTLE) }
                 )
                 BrushItemCard(
                   modifier = Modifier.weight(1f),
-                  name = "Dry / Fan (পাতা/মেঘ)",
-                  badge = "FAN",
+                  name = "ড্রাই ও ফ্যান",
+                  badge = "ফ্যান",
                   iconText = "🌿",
                   isSelected = !isEraser && activePencil.code == "DRY_FAN_BRUSH",
-                  badgeColor = Color(0xFF166534),
+                  badgeColor = AkibukiColors.LightPrimary,
                   onClick = { onSelectPencil(PencilPalette.DRY_FAN_BRUSH) }
                 )
                 BrushItemCard(
                   modifier = Modifier.weight(1f),
-                  name = "Palette Knife (ঘন)",
-                  badge = "IMP",
+                  name = "প্যালেট নাইফ",
+                  badge = "ঘন",
                   iconText = "🔪",
                   isSelected = !isEraser && activePencil.code == "PALETTE_KNIFE",
-                  badgeColor = Color(0xFFC2410C),
+                  badgeColor = AkibukiColors.LightAmber,
                   onClick = { onSelectPencil(PencilPalette.PALETTE_KNIFE) }
                 )
               }
@@ -441,94 +479,90 @@ fun BrushLibraryDialog(
               ) {
                 BrushItemCard(
                   modifier = Modifier.weight(1f),
-                  name = "Oil Pastel (প্যাস্টেল)",
-                  badge = "WAX",
+                  name = "অয়েল প্যাস্টেল",
+                  badge = "প্যাস্টেল",
                   iconText = "🖍️",
                   isSelected = !isEraser && activePencil.code == "OIL_PASTEL",
-                  badgeColor = Color(0xFFDB2777),
+                  badgeColor = AkibukiColors.LightInk,
                   onClick = { onSelectPencil(PencilPalette.OIL_PASTEL) }
                 )
                 BrushItemCard(
                   modifier = Modifier.weight(1f),
-                  name = "Soft Chalk (সফট চক)",
-                  badge = "CHK",
+                  name = "সফট চক",
+                  badge = "চক",
                   iconText = "☁️",
                   isSelected = !isEraser && activePencil.code == "SOFT_CHALK",
-                  badgeColor = Color(0xFFD97706),
+                  badgeColor = AkibukiColors.LightAmber,
                   onClick = { onSelectPencil(PencilPalette.SOFT_CHALK) }
                 )
                 BrushItemCard(
                   modifier = Modifier.weight(1f),
-                  name = "Gold Ink (গোল্ড ইঙ্ক)",
-                  badge = "GOLD",
+                  name = "সোনালি কালি",
+                  badge = "গোল্ড",
                   iconText = "✨",
                   isSelected = !isEraser && activePencil.code == "METALLIC_GOLD",
-                  badgeColor = Color(0xFFA16207),
+                  badgeColor = AkibukiColors.LightAmber,
                   onClick = { onSelectPencil(PencilPalette.METALLIC_GOLD_PEN) }
                 )
               }
             }
           }
 
-          // --- TRADITIONAL SECTION (Eraser, Pen, Marker) ---
           item {
             Text(
-              text = "Traditional (মুছনি ও কলম)",
-              fontSize = 13.sp,
+              text = "মুছনি ও কলম",
+              fontFamily = HindSiliguri,
+              fontSize = 14.sp,
               fontWeight = FontWeight.Bold,
-              color = Color(0xFF475569),
+              color = AkibukiColors.LightInk,
               modifier = Modifier.padding(bottom = 8.dp)
             )
 
             Row(
               modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(12.dp)
+              horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-              // Eraser (মুছনি) Tool Item
               BrushItemCard(
-                name = "Eraser (মুছনি)",
-                badge = "ERASE",
+                modifier = Modifier.weight(1f),
+                name = "মুছনি",
+                badge = "মুছনি",
                 iconText = "🧽",
                 isSelected = isEraser,
-                badgeColor = Color(0xFFEF4444),
+                badgeColor = AkibukiColors.RecordRed,
                 onClick = { onSelectPencil(PencilPalette.ERASER) }
               )
-
-              // Inking Pen
               BrushItemCard(
-                name = "Inking Pen",
-                badge = "PEN",
+                modifier = Modifier.weight(1f),
+                name = "ইঙ্কিং পেন",
+                badge = "কলম",
                 iconText = "✒️",
                 isSelected = !isEraser && activePencil.code == "PEN",
-                badgeColor = Color(0xFF0F172A),
+                badgeColor = AkibukiColors.LightInk,
                 onClick = { onSelectPencil(PencilPalette.PEN) }
               )
-
-              // Chisel Marker
               BrushItemCard(
-                name = "Chisel Marker",
-                badge = "MARK",
+                modifier = Modifier.weight(1f),
+                name = "মার্কার",
+                badge = "মার্কার",
                 iconText = "🖊️",
                 isSelected = !isEraser && activePencil.code == "MARKER",
-                badgeColor = Color(0xFF475569),
+                badgeColor = AkibukiColors.LightSecondary,
                 onClick = { onSelectPencil(PencilPalette.MARKER) }
               )
             }
           }
 
-          // --- FINE ART SECTION: ALL 15 PENCILS (4H to 9B) matching Image 4 ---
           item {
             Text(
-              text = "Fine Art (১৫টি পেন্সিল)",
-              fontSize = 13.sp,
+              text = "পেন্সিল (১৫টি)",
+              fontFamily = HindSiliguri,
+              fontSize = 14.sp,
               fontWeight = FontWeight.Bold,
-              color = Color(0xFF475569),
+              color = AkibukiColors.LightInk,
               modifier = Modifier.padding(bottom = 8.dp)
             )
-
-            // Pencils in 3 Rows of 5
             val rows = PencilPalette.PENCILS.chunked(5)
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
               rows.forEach { rowPencils ->
                 Row(
                   modifier = Modifier.fillMaxWidth(),
@@ -547,13 +581,13 @@ fun BrushLibraryDialog(
             }
           }
 
-          // --- SPECIALTY PENCILS SECTION (Mechanical, Shading Sticks, Colored/Sanguine/Conté) ---
           item {
             Text(
-              text = "Mechanical & Hatching (মেকানিক্যাল ও ফাইন)",
-              fontSize = 13.sp,
+              text = "মেকানিক্যাল ও ফাইন",
+              fontFamily = HindSiliguri,
+              fontSize = 14.sp,
               fontWeight = FontWeight.Bold,
-              color = Color(0xFF0284C7),
+              color = AkibukiColors.LightPrimary,
               modifier = Modifier.padding(bottom = 8.dp)
             )
             Row(
@@ -563,28 +597,28 @@ fun BrushLibraryDialog(
               SpecialtyPencilCard(
                 modifier = Modifier.weight(1f),
                 pencil = PencilPalette.MECH_03,
-                label = "Mech 0.3mm (০.৩)",
+                label = "মেক ০.৩",
                 paperTexture = paperTexture,
                 isSelected = !isEraser && activePencil.code == "M0.3",
-                badgeColor = Color(0xFF0284C7),
+                badgeColor = AkibukiColors.LightPrimary,
                 onClick = { onSelectPencil(PencilPalette.MECH_03) }
               )
               SpecialtyPencilCard(
                 modifier = Modifier.weight(1f),
                 pencil = PencilPalette.MECH_05,
-                label = "Mech 0.5mm (০.৫)",
+                label = "মেক ০.৫",
                 paperTexture = paperTexture,
                 isSelected = !isEraser && activePencil.code == "M0.5",
-                badgeColor = Color(0xFF0369A1),
+                badgeColor = AkibukiColors.LightPrimary,
                 onClick = { onSelectPencil(PencilPalette.MECH_05) }
               )
               SpecialtyPencilCard(
                 modifier = Modifier.weight(1f),
                 pencil = PencilPalette.HATCHING,
-                label = "Hatching (হ্যাচিং)",
+                label = "হ্যাচিং",
                 paperTexture = paperTexture,
                 isSelected = !isEraser && activePencil.code == "HATCHING",
-                badgeColor = Color(0xFF475569),
+                badgeColor = AkibukiColors.LightInk,
                 onClick = { onSelectPencil(PencilPalette.HATCHING) }
               )
             }
@@ -592,10 +626,11 @@ fun BrushLibraryDialog(
 
           item {
             Text(
-              text = "Shading & Graphite Sticks (শেডিং ও স্টিক)",
-              fontSize = 13.sp,
+              text = "শেডিং ও স্টিক",
+              fontFamily = HindSiliguri,
+              fontSize = 14.sp,
               fontWeight = FontWeight.Bold,
-              color = Color(0xFF334155),
+              color = AkibukiColors.LightInk,
               modifier = Modifier.padding(bottom = 8.dp)
             )
             Row(
@@ -605,28 +640,28 @@ fun BrushLibraryDialog(
               SpecialtyPencilCard(
                 modifier = Modifier.weight(1f),
                 pencil = PencilPalette.GRAPHITE_STICK,
-                label = "Graphite (স্টিক)",
+                label = "গ্রাফাইট",
                 paperTexture = paperTexture,
                 isSelected = !isEraser && activePencil.code == "GSTK",
-                badgeColor = Color(0xFF1E293B),
+                badgeColor = AkibukiColors.LightInk,
                 onClick = { onSelectPencil(PencilPalette.GRAPHITE_STICK) }
               )
               SpecialtyPencilCard(
                 modifier = Modifier.weight(1f),
                 pencil = PencilPalette.FLAT_SHADING,
-                label = "Flat Shade (চ্যাপ্টা)",
+                label = "ফ্ল্যাট শেড",
                 paperTexture = paperTexture,
                 isSelected = !isEraser && activePencil.code == "FLAT",
-                badgeColor = Color(0xFF334155),
+                badgeColor = AkibukiColors.LightInk,
                 onClick = { onSelectPencil(PencilPalette.FLAT_SHADING) }
               )
               SpecialtyPencilCard(
                 modifier = Modifier.weight(1f),
                 pencil = PencilPalette.CHARCOAL_STICK,
-                label = "Charcoal (কয়লা)",
+                label = "চারকোল",
                 paperTexture = paperTexture,
                 isSelected = !isEraser && activePencil.code == "CSTK",
-                badgeColor = Color(0xFF0F172A),
+                badgeColor = AkibukiColors.LightInk,
                 onClick = { onSelectPencil(PencilPalette.CHARCOAL_STICK) }
               )
             }
@@ -634,10 +669,11 @@ fun BrushLibraryDialog(
 
           item {
             Text(
-              text = "Colored & Classic Dry Media (কালার্ড ও স্যাঙ্গুইন)",
-              fontSize = 13.sp,
+              text = "কালার্ড ও ক্লাসিক",
+              fontFamily = HindSiliguri,
+              fontSize = 14.sp,
               fontWeight = FontWeight.Bold,
-              color = Color(0xFF9A3412),
+              color = AkibukiColors.LightAmber,
               modifier = Modifier.padding(bottom = 8.dp)
             )
             Row(
@@ -647,28 +683,28 @@ fun BrushLibraryDialog(
               SpecialtyPencilCard(
                 modifier = Modifier.weight(1f),
                 pencil = PencilPalette.COLORED_PENCIL,
-                label = "Colored (কালার্ড)",
+                label = "কালার্ড",
                 paperTexture = paperTexture,
                 isSelected = !isEraser && activePencil.code == "COLP",
-                badgeColor = Color(0xFF1D4ED8),
+                badgeColor = AkibukiColors.LightPrimary,
                 onClick = { onSelectPencil(PencilPalette.COLORED_PENCIL) }
               )
               SpecialtyPencilCard(
                 modifier = Modifier.weight(1f),
                 pencil = PencilPalette.SANGUINE,
-                label = "Sanguine (স্যাঙ্গুইন)",
+                label = "স্যাঙ্গুইন",
                 paperTexture = paperTexture,
                 isSelected = !isEraser && activePencil.code == "SANG",
-                badgeColor = Color(0xFF9A3412),
+                badgeColor = AkibukiColors.LightAmber,
                 onClick = { onSelectPencil(PencilPalette.SANGUINE) }
               )
               SpecialtyPencilCard(
                 modifier = Modifier.weight(1f),
                 pencil = PencilPalette.CONTE,
-                label = "Conté (কন্টে)",
+                label = "কন্টে",
                 paperTexture = paperTexture,
                 isSelected = !isEraser && activePencil.code == "CONT",
-                badgeColor = Color(0xFF451A03),
+                badgeColor = AkibukiColors.LightInk,
                 onClick = { onSelectPencil(PencilPalette.CONTE) }
               )
             }
@@ -689,16 +725,17 @@ fun BrushLibraryDialog(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.SpaceBetween
             ) {
-              Text("Size (সাইজ)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF1E293B))
-              Text("${brushSize.toInt()} px", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF007ACC))
+              Text("আকার", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AkibukiColors.LightInk)
+              Text("${toBanglaDigits(brushSize.toInt())} পিক্সেল", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AkibukiColors.LightPrimary)
             }
             Slider(
               value = brushSize,
               onValueChange = onUpdateSize,
               valueRange = 1f..80f,
               colors = SliderDefaults.colors(
-                thumbColor = Color(0xFF007ACC),
-                activeTrackColor = Color(0xFF007ACC)
+                thumbColor = AkibukiColors.LightPrimary,
+                activeTrackColor = AkibukiColors.LightPrimary,
+                inactiveTrackColor = AkibukiColors.LightBorder
               )
             )
           }
@@ -708,28 +745,28 @@ fun BrushLibraryDialog(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.SpaceBetween
             ) {
-              Text("Opacity (অপাসিটি)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF1E293B))
-              Text("${(brushOpacity * 100).toInt()}%", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF007ACC))
+              Text("গাঢ়ত্ব", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AkibukiColors.LightInk)
+              Text("${toBanglaDigits((brushOpacity * 100).toInt())}%", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AkibukiColors.LightPrimary)
             }
             Slider(
               value = brushOpacity,
               onValueChange = onUpdateOpacity,
               valueRange = 0.05f..1.0f,
               colors = SliderDefaults.colors(
-                thumbColor = Color(0xFF007ACC),
-                activeTrackColor = Color(0xFF007ACC)
+                thumbColor = AkibukiColors.LightPrimary,
+                activeTrackColor = AkibukiColors.LightPrimary,
+                inactiveTrackColor = AkibukiColors.LightBorder
               )
             )
           }
-          // Live Interactive Pencil Physics Tuning Controls
           if (!isEraser) {
             val defaultGrade = PencilPalette.getGrade(activePencil.code)
             Column(
               modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color(0xFFF8FAFC))
-                .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(10.dp))
+                .clip(AkibukiRadii.Chip)
+                .background(AkibukiColors.LightSurface)
+                .border(1.dp, AkibukiColors.LightBorder, AkibukiRadii.Chip)
                 .padding(12.dp),
               verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -739,17 +776,18 @@ fun BrushLibraryDialog(
                 verticalAlignment = Alignment.CenterVertically
               ) {
                 Text(
-                  text = "Pencil Physics (লাইভ টিউনিং)",
-                  fontSize = 12.sp,
+                  text = "পেন্সিলের বৈশিষ্ট্য",
+                  fontFamily = HindSiliguri,
+                  fontSize = 13.sp,
                   fontWeight = FontWeight.Bold,
-                  color = Color(0xFF0F172A)
+                  color = AkibukiColors.LightInk
                 )
                 Box(
                   modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFFE0F2FE))
-                    .border(1.dp, Color(0xFFBAE6FD), RoundedCornerShape(8.dp))
+                    .clip(AkibukiRadii.Chip)
+                    .background(AkibukiColors.LightPrimaryContainer)
+                    .border(1.dp, AkibukiColors.LightPrimary.copy(alpha = 0.4f), AkibukiRadii.Chip)
                     .clickable {
                       onUpdatePencilPhysics(
                         activePencil.copy(
@@ -760,48 +798,49 @@ fun BrushLibraryDialog(
                         )
                       )
                     }
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                   contentAlignment = Alignment.Center
                 ) {
                   Text(
-                    text = "Reset",
-                    fontSize = 10.sp,
+                    text = "রিসেট",
+                    fontFamily = HindSiliguri,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF0284C7)
+                    color = AkibukiColors.LightPrimary
                   )
                 }
               }
 
               PhysicsSliderRow(
-                label = "Taper Start (শুরুর তীক্ষ্ণতা)",
+                label = "শুরুর তীক্ষ্ণতা",
                 value = activePencil.taperStart,
                 valueRange = 0f..0.42f,
-                valueText = "${(activePencil.taperStart * 100).toInt()}%",
+                valueText = "${toBanglaDigits((activePencil.taperStart * 100).toInt())}%",
                 onChange = { onUpdatePencilPhysics(activePencil.copy(taperStart = it)) }
               )
               PhysicsSliderRow(
-                label = "Taper End (শেষের তীক্ষ্ণতা)",
+                label = "শেষের তীক্ষ্ণতা",
                 value = activePencil.taperEnd,
                 valueRange = 0f..0.44f,
-                valueText = "${(activePencil.taperEnd * 100).toInt()}%",
+                valueText = "${toBanglaDigits((activePencil.taperEnd * 100).toInt())}%",
                 onChange = { onUpdatePencilPhysics(activePencil.copy(taperEnd = it)) }
               )
               PhysicsSliderRow(
-                label = "Paper Tooth Bite (কাগজের খাঁজ)",
+                label = "কাগজের খাঁজ",
                 value = activePencil.toothSensitivity,
                 valueRange = 0f..1f,
-                valueText = "${(activePencil.toothSensitivity * 100).toInt()}%",
+                valueText = "${toBanglaDigits((activePencil.toothSensitivity * 100).toInt())}%",
                 onChange = { onUpdatePencilPhysics(activePencil.copy(toothSensitivity = it)) }
               )
               PhysicsSliderRow(
-                label = "Shading Build-up (শেডিং বিল্ড-আপ)",
+                label = "শেডিং জমাট",
                 value = activePencil.buildupRate,
                 valueRange = 0.20f..1f,
-                valueText = "${(activePencil.buildupRate * 100).toInt()}%",
+                valueText = "${toBanglaDigits((activePencil.buildupRate * 100).toInt())}%",
                 onChange = { onUpdatePencilPhysics(activePencil.copy(buildupRate = it)) }
               )
               PhysicsInfoRow(
-                label = "Auto Paper Texture",
+                label = "কাগজের ধরন",
                 value = paperTexture.title
               )
             }
@@ -809,59 +848,57 @@ fun BrushLibraryDialog(
         }
       }
 
-      // 5. Bottom Controls Bar matching Image 4
       Box(
         modifier = Modifier
           .fillMaxWidth()
           .height(1.dp)
-          .background(Color(0xFFE2E8F0))
+          .background(AkibukiColors.LightBorder)
       )
 
       Row(
         modifier = Modifier
           .fillMaxWidth()
-          .height(64.dp)
+          .height(68.dp)
           .padding(horizontal = 24.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
       ) {
-        // Color Ring Button
         Box(
           modifier = Modifier
             .minimumInteractiveComponentSize()
-            .size(42.dp)
+            .size(44.dp)
             .clip(CircleShape)
             .background(
               Brush.sweepGradient(
                 listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)
               )
             )
+            .border(2.dp, AkibukiColors.LightSurface, CircleShape)
             .clickable(onClick = onColorWheelClick),
           contentAlignment = Alignment.Center
         ) {
-          Box(modifier = Modifier.size(20.dp).clip(CircleShape).background(Color.White))
+          Box(modifier = Modifier.size(20.dp).clip(CircleShape).background(AkibukiColors.LightSurface))
         }
 
-        // Close X Button
         Box(
           modifier = Modifier
             .minimumInteractiveComponentSize()
-            .size(44.dp)
+            .size(46.dp)
             .clip(CircleShape)
-            .background(Color(0xFF1E293B))
+            .background(AkibukiColors.LightSurfaceSoft)
+            .border(1.dp, AkibukiColors.LightBorder, CircleShape)
             .clickable(onClick = onDismiss),
           contentAlignment = Alignment.Center
         ) {
-          Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+          Icon(Icons.Default.Close, contentDescription = "বন্ধ করুন", tint = AkibukiColors.LightInk)
         }
 
-        // Active Tool Pin / Done
         Box(
           modifier = Modifier
             .minimumInteractiveComponentSize()
-            .size(42.dp)
+            .size(46.dp)
             .clip(CircleShape)
-            .background(Color(0xFF007ACC))
+            .background(AkibukiColors.LightPrimary)
             .clickable(onClick = onDismiss),
           contentAlignment = Alignment.Center
         ) {
@@ -884,30 +921,33 @@ fun BrushItemCard(
 ) {
   Column(
     modifier = modifier
-      .width(90.dp)
-      .clip(RoundedCornerShape(8.dp))
-      .background(if (isSelected) Color(0xFFE0F2FE) else Color(0xFFF8FAFC))
+      .minimumInteractiveComponentSize()
+      .clip(AkibukiRadii.Chip)
+      .background(if (isSelected) AkibukiColors.LightPrimaryContainer else AkibukiColors.LightSurface)
       .border(
         width = if (isSelected) 2.dp else 1.dp,
-        color = if (isSelected) Color(0xFF007ACC) else Color(0xFFCBD5E1),
-        shape = RoundedCornerShape(8.dp)
+        color = if (isSelected) AkibukiColors.LightPrimary else AkibukiColors.LightBorder,
+        shape = AkibukiRadii.Chip
       )
       .clickable(onClick = onClick)
       .padding(8.dp),
     horizontalAlignment = Alignment.CenterHorizontally
   ) {
-    Text(iconText, fontSize = 26.sp)
+    Text(iconText, fontSize = 24.sp)
     Text(
       text = badge,
+      fontFamily = HindSiliguri,
       fontSize = 11.sp,
-      fontWeight = FontWeight.ExtraBold,
+      fontWeight = FontWeight.Bold,
       color = badgeColor,
+      maxLines = 1,
       modifier = Modifier.padding(top = 4.dp)
     )
     Text(
       text = name,
-      fontSize = 9.sp,
-      color = Color(0xFF64748B),
+      fontFamily = HindSiliguri,
+      fontSize = 11.sp,
+      color = AkibukiColors.LightSecondary,
       maxLines = 1
     )
   }
@@ -921,32 +961,28 @@ fun PencilIconView(
 ) {
   Column(
     modifier = Modifier
-      .width(56.dp)
-      .clip(RoundedCornerShape(6.dp))
-      .background(if (isSelected) Color(0xFFE0F2FE) else Color.Transparent)
+      .minimumInteractiveComponentSize()
+      .width(60.dp)
+      .clip(AkibukiRadii.Chip)
+      .background(if (isSelected) AkibukiColors.LightPrimaryContainer else AkibukiColors.LightSurface)
       .border(
-        width = if (isSelected) 2.dp else 0.5.dp,
-        color = if (isSelected) Color(0xFF007ACC) else Color(0xFFE2E8F0),
-        shape = RoundedCornerShape(6.dp)
+        width = if (isSelected) 2.dp else 1.dp,
+        color = if (isSelected) AkibukiColors.LightPrimary else AkibukiColors.LightBorder,
+        shape = AkibukiRadii.Chip
       )
       .clickable(onClick = onClick)
-      .padding(vertical = 4.dp),
+      .padding(vertical = 6.dp),
     horizontalAlignment = Alignment.CenterHorizontally
   ) {
-    // Pencil Tip Illustration
-    Canvas(modifier = Modifier.size(24.dp, 30.dp)) {
+    Canvas(modifier = Modifier.size(24.dp, 28.dp)) {
       val w = size.width
       val h = size.height
-
-      // Wooden body cone
       val woodPath = Path()
       woodPath.moveTo(w * 0.15f, h)
       woodPath.lineTo(w * 0.5f, h * 0.3f)
       woodPath.lineTo(w * 0.85f, h)
       woodPath.close()
       drawPath(woodPath, Color(0xFFFDE68A))
-
-      // Graphite Lead tip
       val leadPath = Path()
       leadPath.moveTo(w * 0.38f, h * 0.5f)
       leadPath.lineTo(w * 0.5f, h * 0.1f)
@@ -955,18 +991,18 @@ fun PencilIconView(
       drawPath(leadPath, pencil.graphiteColor)
     }
 
-    // Blue Grade Badge matching Image 4
     Box(
       modifier = Modifier
         .padding(top = 2.dp)
-        .clip(RoundedCornerShape(3.dp))
-        .background(Color(0xFF0284C7))
-        .padding(horizontal = 4.dp, vertical = 1.dp)
+        .clip(RoundedCornerShape(4.dp))
+        .background(if (isSelected) AkibukiColors.LightPrimary else AkibukiColors.LightInk)
+        .padding(horizontal = 5.dp, vertical = 1.dp)
     ) {
       Text(
         text = pencil.code,
-        fontSize = 9.sp,
-        fontWeight = FontWeight.ExtraBold,
+        fontFamily = HindSiliguri,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Bold,
         color = Color.White
       )
     }
@@ -986,12 +1022,12 @@ private fun SpecialtyPencilCard(
   Column(
     modifier = modifier
       .minimumInteractiveComponentSize()
-      .clip(RoundedCornerShape(8.dp))
-      .background(if (isSelected) Color(0xFFE0F2FE) else Color(0xFFF8FAFC))
+      .clip(AkibukiRadii.Chip)
+      .background(if (isSelected) AkibukiColors.LightPrimaryContainer else AkibukiColors.LightSurface)
       .border(
         width = if (isSelected) 2.dp else 1.dp,
-        color = if (isSelected) Color(0xFF007ACC) else Color(0xFFCBD5E1),
-        shape = RoundedCornerShape(8.dp)
+        color = if (isSelected) AkibukiColors.LightPrimary else AkibukiColors.LightBorder,
+        shape = AkibukiRadii.Chip
       )
       .clickable(onClick = onClick)
       .padding(horizontal = 6.dp, vertical = 8.dp),
@@ -1001,8 +1037,8 @@ private fun SpecialtyPencilCard(
       modifier = Modifier
         .fillMaxWidth()
         .height(30.dp)
-        .clip(RoundedCornerShape(4.dp))
-        .background(Color(0xFFFFFDF9))
+        .clip(RoundedCornerShape(6.dp))
+        .background(AkibukiColors.LightBackground)
     ) {
       val w = size.width
       val h = size.height
@@ -1035,15 +1071,17 @@ private fun SpecialtyPencilCard(
     }
     Text(
       text = pencil.code,
+      fontFamily = HindSiliguri,
       fontSize = 11.sp,
-      fontWeight = FontWeight.ExtraBold,
+      fontWeight = FontWeight.Bold,
       color = badgeColor,
-      modifier = Modifier.padding(top = 5.dp)
+      modifier = Modifier.padding(top = 4.dp)
     )
     Text(
       text = label,
-      fontSize = 9.sp,
-      color = Color(0xFF475569),
+      fontFamily = HindSiliguri,
+      fontSize = 11.sp,
+      color = AkibukiColors.LightSecondary,
       maxLines = 1
     )
   }
@@ -1063,18 +1101,19 @@ private fun PhysicsSliderRow(
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically
     ) {
-      Text(text = label, fontSize = 11.sp, color = Color(0xFF334155), fontWeight = FontWeight.Medium)
-      Text(text = valueText, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF007ACC))
+      Text(text = label, fontFamily = HindSiliguri, fontSize = 12.sp, color = AkibukiColors.LightInk, fontWeight = FontWeight.Medium)
+      Text(text = valueText, fontFamily = HindSiliguri, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AkibukiColors.LightPrimary)
     }
     Slider(
       value = value.coerceIn(valueRange.start, valueRange.endInclusive),
       onValueChange = onChange,
       valueRange = valueRange,
       colors = SliderDefaults.colors(
-        thumbColor = Color(0xFF007ACC),
-        activeTrackColor = Color(0xFF007ACC)
+        thumbColor = AkibukiColors.LightPrimary,
+        activeTrackColor = AkibukiColors.LightPrimary,
+        inactiveTrackColor = AkibukiColors.LightBorder
       ),
-      modifier = Modifier.fillMaxWidth().height(28.dp)
+      modifier = Modifier.fillMaxWidth()
     )
   }
 }
@@ -1086,12 +1125,13 @@ private fun PhysicsInfoRow(label: String, value: String) {
     horizontalArrangement = Arrangement.SpaceBetween,
     verticalAlignment = Alignment.CenterVertically
   ) {
-    Text(text = label, fontSize = 11.sp, color = Color(0xFF64748B))
+    Text(text = label, fontFamily = HindSiliguri, fontSize = 12.sp, color = AkibukiColors.LightSecondary)
     Text(
       text = value,
-      fontSize = 11.sp,
+      fontFamily = HindSiliguri,
+      fontSize = 12.sp,
       fontWeight = FontWeight.SemiBold,
-      color = Color(0xFF0284C7),
+      color = AkibukiColors.LightPrimary,
       maxLines = 1
     )
   }

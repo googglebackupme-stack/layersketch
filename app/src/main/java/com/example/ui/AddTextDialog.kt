@@ -10,13 +10,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
@@ -26,13 +27,19 @@ import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,22 +49,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import com.example.model.TracingFontStyle
-
-import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.style.TextDirection
-import androidx.compose.ui.unit.LayoutDirection
+import com.example.ui.theme.AkibukiColors
+import com.example.ui.theme.AkibukiRadii
+import com.example.ui.theme.HindSiliguri
 
 data class TracingTextConfig(
   val text: String,
@@ -71,6 +77,7 @@ data class TracingTextConfig(
   val showBaselineGuide: Boolean = false
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddTextDialog(
   initialText: String = "",
@@ -94,7 +101,7 @@ fun AddTextDialog(
   var offsetY by remember { mutableFloatStateOf(initialOffsetY) }
   var isOutlineMode by remember { mutableStateOf(initialOutlineMode) }
   var showBaselineGuide by remember { mutableStateOf(initialShowBaselineGuide) }
-  var fontFilter by remember { mutableStateOf("ALL") } // ALL, BN, AR, EN
+  var fontFilter by remember { mutableStateOf("ALL") }
 
   val filteredFonts = remember(fontFilter) {
     when (fontFilter) {
@@ -109,16 +116,28 @@ fun AddTextDialog(
     FontFamily(Font(selectedFont.fontResId))
   }
 
-  Dialog(onDismissRequest = onDismiss) {
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val sliderColors = SliderDefaults.colors(
+    thumbColor = AkibukiColors.LightPrimary,
+    activeTrackColor = AkibukiColors.LightPrimary,
+    inactiveTrackColor = AkibukiColors.LightBorder
+  )
+
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    sheetState = sheetState,
+    shape = AkibukiRadii.SheetTop,
+    containerColor = AkibukiColors.LightBackground,
+    contentColor = AkibukiColors.LightInk
+  ) {
     Column(
       modifier = Modifier
-        .width(356.dp)
-        .clip(RoundedCornerShape(16.dp))
-        .background(Color.White)
-        .border(1.dp, Color(0xFFD1D5DB), RoundedCornerShape(16.dp))
-        .padding(16.dp)
-        .verticalScroll(rememberScrollState()),
-      verticalArrangement = Arrangement.spacedBy(10.dp)
+        .fillMaxWidth()
+        .verticalScroll(rememberScrollState())
+        .navigationBarsPadding()
+        .padding(horizontal = 16.dp)
+        .padding(bottom = 16.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
       // Header
       Row(
@@ -128,34 +147,44 @@ fun AddTextDialog(
       ) {
         Row(
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp)
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          modifier = Modifier.weight(1f)
         ) {
-          Icon(
-            Icons.Default.TextFields,
-            contentDescription = "Tracing Text Guide",
-            tint = Color(0xFF7C3AED),
-            modifier = Modifier.size(20.dp)
-          )
+          Box(
+            modifier = Modifier
+              .size(44.dp)
+              .clip(AkibukiRadii.Chip)
+              .background(AkibukiColors.LightAmberContainer),
+            contentAlignment = Alignment.Center
+          ) {
+            Icon(
+              Icons.Default.TextFields,
+              contentDescription = "ট্রেসিং লেখা",
+              tint = AkibukiColors.LightAmber,
+              modifier = Modifier.size(22.dp)
+            )
+          }
           Column {
             Text(
-              text = "ট্রেসিং টেক্সট গাইড (হাত ঘোরানো)",
-              fontSize = 14.sp,
+              text = "ট্রেসিং লেখার গাইড",
+              fontFamily = HindSiliguri,
+              fontSize = 17.sp,
               fontWeight = FontWeight.Bold,
-              color = Color(0xFF0F172A)
+              color = AkibukiColors.LightInk
             )
             Text(
-              text = "ফন্টে সাজিয়ে হালকা ছায়ার ওপর সুন্দর করে লিখুন",
-              fontSize = 9.5.sp,
-              color = Color(0xFF64748B)
+              text = "ফন্টে সাজিয়ে হালকা ছায়ার ওপর লিখুন",
+              fontFamily = HindSiliguri,
+              fontSize = 12.sp,
+              color = AkibukiColors.LightSecondary
             )
           }
         }
         IconButton(onClick = onDismiss) {
           Icon(
             Icons.Default.Close,
-            contentDescription = "Close",
-            tint = Color(0xFF64748B),
-            modifier = Modifier.size(20.dp)
+            contentDescription = "বন্ধ করুন",
+            tint = AkibukiColors.LightSecondary
           )
         }
       }
@@ -164,24 +193,25 @@ fun AddTextDialog(
       Row(
         modifier = Modifier
           .fillMaxWidth()
-          .clip(RoundedCornerShape(8.dp))
-          .background(Color(0xFFF5F3FF))
-          .border(1.dp, Color(0xFFDDD6FE), RoundedCornerShape(8.dp))
-          .padding(horizontal = 10.dp, vertical = 6.dp),
+          .clip(AkibukiRadii.Chip)
+          .background(AkibukiColors.LightPrimaryContainer)
+          .border(1.dp, AkibukiColors.LightPrimary.copy(alpha = 0.35f), AkibukiRadii.Chip)
+          .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
       ) {
         Icon(
           Icons.Default.VisibilityOff,
           contentDescription = null,
-          tint = Color(0xFF6D28D9),
-          modifier = Modifier.size(14.dp)
+          tint = AkibukiColors.LightPrimary,
+          modifier = Modifier.size(18.dp)
         )
         Text(
-          text = "ট্রেসিং টেক্সট এক্সপোর্টে বা ভিডিওতে আসবে না—শুধু আপনার হাতের লেখাটিই থাকবে।",
-          fontSize = 9.5.sp,
+          text = "ট্রেসিং লেখা এক্সপোর্টে বা ভিডিওতে আসবে না—শুধু আপনার হাতের লেখাটিই থাকবে।",
+          fontFamily = HindSiliguri,
+          fontSize = 12.sp,
           fontWeight = FontWeight.SemiBold,
-          color = Color(0xFF5B21B6)
+          color = AkibukiColors.LightInk
         )
       }
 
@@ -192,17 +222,30 @@ fun AddTextDialog(
         OutlinedTextField(
           value = text,
           onValueChange = { text = it },
-          label = { Text(if (selectedFont.isRtl) "আরবি লেখা টাইপ করুন (RTL)" else "বাংলা, আরবি বা ইংরেজি লেখা টাইপ করুন", fontSize = 11.5.sp) },
+          label = {
+            Text(
+              if (selectedFont.isRtl) "আরবি লেখা টাইপ করুন" else "বাংলা, আরবি বা ইংরেজি লেখা লিখুন",
+              fontFamily = HindSiliguri,
+              fontSize = 12.sp
+            )
+          },
           placeholder = {
             Text(
               if (selectedFont.isRtl) "بسم الله الرحمن الرحيم" else "যেমন: আমার সোনার বাংলা\nঅথবা بسم الله",
-              fontSize = 11.sp
+              fontFamily = HindSiliguri,
+              fontSize = 12.sp
             )
           },
           textStyle = TextStyle(
             fontFamily = selectedFontFamily,
             fontSize = 16.sp,
             textDirection = if (selectedFont.isRtl) TextDirection.Rtl else TextDirection.Content
+          ),
+          shape = AkibukiRadii.Chip,
+          colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = AkibukiColors.LightPrimary,
+            focusedLabelColor = AkibukiColors.LightPrimary,
+            cursorColor = AkibukiColors.LightPrimary
           ),
           modifier = Modifier.fillMaxWidth(),
           singleLine = false,
@@ -215,27 +258,28 @@ fun AddTextDialog(
       Column(
         modifier = Modifier
           .fillMaxWidth()
-          .clip(RoundedCornerShape(10.dp))
-          .background(Color(0xFFFAF9F6))
-          .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(10.dp))
-          .padding(horizontal = 12.dp, vertical = 12.dp),
+          .clip(AkibukiRadii.Chip)
+          .background(AkibukiColors.LightSurface)
+          .border(1.dp, AkibukiColors.LightBorder, AkibukiRadii.Chip)
+          .padding(horizontal = 12.dp, vertical = 14.dp),
         horizontalAlignment = if (alignCenter) Alignment.CenterHorizontally else if (selectedFont.isRtl) Alignment.End else Alignment.Start
       ) {
         Text(
-          text = "প্রিভিউ (${selectedFont.label}${if (selectedFont.isRtl) " • RTL" else ""}${if (isOutlineMode) " • আউটলাইন" else " • ছাপ"} • ${(tracingOpacity * 100).toInt()}%)",
-          fontSize = 9.sp,
-          color = Color(0xFF94A3B8),
+          text = "প্রিভিউ (${selectedFont.label}${if (isOutlineMode) " • আউটলাইন" else " • ছাপ"} • ${toBanglaDigits((tracingOpacity * 100).toInt())}%)",
+          fontFamily = HindSiliguri,
+          fontSize = 11.sp,
+          color = AkibukiColors.LightSecondary,
           fontWeight = FontWeight.Medium
         )
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(8.dp))
         Text(
           text = previewText,
           style = TextStyle(
             fontFamily = selectedFontFamily,
             fontSize = (textSize * 0.26f).coerceIn(18f, 38f).sp,
             lineHeight = ((textSize * 0.26f).coerceIn(18f, 38f) * lineSpacing).sp,
-            color = if (isOutlineMode) Color(0xFF475569).copy(alpha = (tracingOpacity + 0.15f).coerceIn(0.25f, 0.95f))
-            else Color(0xFF0F172A).copy(alpha = tracingOpacity.coerceIn(0.15f, 0.90f)),
+            color = if (isOutlineMode) AkibukiColors.LightSecondary.copy(alpha = (tracingOpacity + 0.15f).coerceIn(0.25f, 0.95f))
+            else AkibukiColors.LightInk.copy(alpha = tracingOpacity.coerceIn(0.15f, 0.90f)),
             textAlign = when {
               alignCenter -> TextAlign.Center
               selectedFont.isRtl -> TextAlign.Right
@@ -248,181 +292,197 @@ fun AddTextDialog(
           modifier = Modifier.fillMaxWidth()
         )
         if (showBaselineGuide) {
-          Spacer(modifier = Modifier.height(2.dp))
-          Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF0284C7).copy(alpha = 0.4f)))
+          Spacer(modifier = Modifier.height(3.dp))
+          Box(
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(1.5.dp)
+              .background(AkibukiColors.LightPrimary.copy(alpha = 0.5f))
+          )
         }
       }
 
-      // Font Category Filter & Selector Strip (Bangla + Arabic RTL + English Calligraphy Fonts)
-      Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+      // Font Category Filter & Selector Strip
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-          text = "ফন্ট স্টাইল (বাংলা, আরবি RTL ও ইংরেজি):",
-          fontSize = 10.5.sp,
+          text = "ফন্ট স্টাইল",
+          fontFamily = HindSiliguri,
+          fontSize = 13.sp,
           fontWeight = FontWeight.Bold,
-          color = Color(0xFF334155)
+          color = AkibukiColors.LightInk
         )
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          listOf("ALL" to "সব", "BN" to "বাংলা", "AR" to "আরবি", "EN" to "English").forEach { (key, label) ->
+          listOf("ALL" to "সব", "BN" to "বাংলা", "AR" to "আরবি", "EN" to "ইংরেজি").forEach { (key, label) ->
             val active = fontFilter == key
             Box(
               modifier = Modifier
                 .weight(1f)
                 .minimumInteractiveComponentSize()
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (active) Color(0xFF7C3AED) else Color(0xFFF1F5F9))
-                .clickable { fontFilter = key }
-                .padding(vertical = 8.dp),
+                .heightIn(min = 48.dp)
+                .clip(AkibukiRadii.Chip)
+                .background(if (active) AkibukiColors.LightPrimary else AkibukiColors.LightSurface)
+                .border(
+                  1.dp,
+                  if (active) AkibukiColors.LightPrimary else AkibukiColors.LightBorder,
+                  AkibukiRadii.Chip
+                )
+                .clickable { fontFilter = key },
               contentAlignment = Alignment.Center
             ) {
               Text(
                 text = label,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (active) Color.White else Color(0xFF334155)
+                fontFamily = HindSiliguri,
+                fontSize = 12.sp,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                color = if (active) Color.White else AkibukiColors.LightInk
               )
             }
           }
         }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           items(filteredFonts) { font ->
             val isSelected = selectedFont == font
             val chipFamily = remember(font) { FontFamily(Font(font.fontResId)) }
             Column(
               modifier = Modifier
                 .minimumInteractiveComponentSize()
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (isSelected) Color(0xFFF5F3FF) else Color(0xFFF8FAFC))
+                .clip(AkibukiRadii.Chip)
+                .background(if (isSelected) AkibukiColors.LightPrimaryContainer else AkibukiColors.LightSurface)
                 .border(
-                  width = if (isSelected) 1.5.dp else 1.dp,
-                  color = if (isSelected) Color(0xFF7C3AED) else Color(0xFFE2E8F0),
-                  shape = RoundedCornerShape(8.dp)
+                  width = if (isSelected) 2.dp else 1.dp,
+                  color = if (isSelected) AkibukiColors.LightPrimary else AkibukiColors.LightBorder,
+                  shape = AkibukiRadii.Chip
                 )
                 .clickable { selectedFont = font }
-                .padding(horizontal = 10.dp, vertical = 7.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
               horizontalAlignment = Alignment.CenterHorizontally
             ) {
               Text(
                 text = font.sampleText,
                 style = TextStyle(
                   fontFamily = chipFamily,
-                  fontSize = 14.sp,
-                  color = if (isSelected) Color(0xFF6D28D9) else Color(0xFF1E293B),
+                  fontSize = 15.sp,
+                  color = AkibukiColors.LightInk,
                   textDirection = if (font.isRtl) TextDirection.Rtl else TextDirection.Content
                 ),
                 maxLines = 1
               )
               Text(
                 text = "${font.label} • ${font.categoryLabel}",
-                fontSize = 8.5.sp,
+                fontFamily = HindSiliguri,
+                fontSize = 11.sp,
                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                color = if (isSelected) Color(0xFF7C3AED) else Color(0xFF64748B)
+                color = if (isSelected) AkibukiColors.LightPrimary else AkibukiColors.LightSecondary
               )
             }
           }
         }
       }
 
-      // Tracing Mode Toggles (Watermark Fill vs Hollow Outline + Matra/Baseline Guide)
+      // Tracing Mode Toggles
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(
           modifier = Modifier
             .weight(1f)
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (!isOutlineMode) Color(0xFFF5F3FF) else Color(0xFFF8FAFC))
-            .border(1.dp, if (!isOutlineMode) Color(0xFF7C3AED) else Color(0xFFE2E8F0), RoundedCornerShape(8.dp))
-            .clickable { isOutlineMode = false }
-            .padding(vertical = 8.dp),
+            .heightIn(min = 48.dp)
+            .clip(AkibukiRadii.Chip)
+            .background(if (!isOutlineMode) AkibukiColors.LightPrimaryContainer else AkibukiColors.LightSurface)
+            .border(
+              if (!isOutlineMode) 2.dp else 1.dp,
+              if (!isOutlineMode) AkibukiColors.LightPrimary else AkibukiColors.LightBorder,
+              AkibukiRadii.Chip
+            )
+            .clickable { isOutlineMode = false },
           contentAlignment = Alignment.Center
         ) {
-          Text("হালকা ছাপ (Fill)", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (!isOutlineMode) Color(0xFF6D28D9) else Color(0xFF475569))
+          Text(
+            "হালকা ছাপ",
+            fontFamily = HindSiliguri,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (!isOutlineMode) AkibukiColors.LightPrimary else AkibukiColors.LightInk
+          )
         }
         Box(
           modifier = Modifier
             .weight(1f)
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (isOutlineMode) Color(0xFFF5F3FF) else Color(0xFFF8FAFC))
-            .border(1.dp, if (isOutlineMode) Color(0xFF7C3AED) else Color(0xFFE2E8F0), RoundedCornerShape(8.dp))
-            .clickable { isOutlineMode = true }
-            .padding(vertical = 8.dp),
+            .heightIn(min = 48.dp)
+            .clip(AkibukiRadii.Chip)
+            .background(if (isOutlineMode) AkibukiColors.LightPrimaryContainer else AkibukiColors.LightSurface)
+            .border(
+              if (isOutlineMode) 2.dp else 1.dp,
+              if (isOutlineMode) AkibukiColors.LightPrimary else AkibukiColors.LightBorder,
+              AkibukiRadii.Chip
+            )
+            .clickable { isOutlineMode = true },
           contentAlignment = Alignment.Center
         ) {
-          Text("ফাঁপা আউটলাইন", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (isOutlineMode) Color(0xFF6D28D9) else Color(0xFF475569))
+          Text(
+            "ফাঁপা আউটলাইন",
+            fontFamily = HindSiliguri,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (isOutlineMode) AkibukiColors.LightPrimary else AkibukiColors.LightInk
+          )
         }
       }
+
       Box(
         modifier = Modifier
           .fillMaxWidth()
           .minimumInteractiveComponentSize()
-          .clip(RoundedCornerShape(8.dp))
-          .background(if (showBaselineGuide) Color(0xFFE0F2FE) else Color(0xFFF8FAFC))
-          .border(1.dp, if (showBaselineGuide) Color(0xFF0284C7) else Color(0xFFE2E8F0), RoundedCornerShape(8.dp))
+          .heightIn(min = 48.dp)
+          .clip(AkibukiRadii.Chip)
+          .background(if (showBaselineGuide) AkibukiColors.LightAmberContainer else AkibukiColors.LightSurface)
+          .border(
+            if (showBaselineGuide) 2.dp else 1.dp,
+            if (showBaselineGuide) AkibukiColors.LightAmber else AkibukiColors.LightBorder,
+            AkibukiRadii.Chip
+          )
           .clickable { showBaselineGuide = !showBaselineGuide }
           .padding(horizontal = 12.dp, vertical = 10.dp),
         contentAlignment = Alignment.CenterStart
       ) {
         Text(
-          text = if (showBaselineGuide) "✓ মাত্রা ও বেসলাইন গাইড চালু আছে" else "মাত্রা ও বেসলাইন গাইড দেখান (ঐচ্ছিক)",
-          fontSize = 10.5.sp,
+          text = if (showBaselineGuide) "মাত্রা ও বেসলাইন গাইড চালু আছে" else "মাত্রা ও বেসলাইন গাইড দেখান",
+          fontFamily = HindSiliguri,
+          fontSize = 12.sp,
           fontWeight = FontWeight.Bold,
-          color = if (showBaselineGuide) Color(0xFF0369A1) else Color(0xFF475569)
+          color = if (showBaselineGuide) AkibukiColors.LightAmber else AkibukiColors.LightInk
         )
       }
 
-      // Sliders: Font Size & Tracing Opacity
-      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      // Sliders
+      Column {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-          Text("ফন্ট সাইজ (Size):", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF475569))
-          Text("${textSize.toInt()} px", fontSize = 10.5.sp, color = Color(0xFF7C3AED), fontWeight = FontWeight.Bold)
+          Text("লেখার আকার", fontFamily = HindSiliguri, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AkibukiColors.LightSecondary)
+          Text("${toBanglaDigits(textSize.toInt())} পিক্সেল", fontFamily = HindSiliguri, fontSize = 12.sp, color = AkibukiColors.LightPrimary, fontWeight = FontWeight.Bold)
         }
-        Slider(
-          value = textSize,
-          onValueChange = { textSize = it },
-          valueRange = 40f..220f,
-          colors = SliderDefaults.colors(thumbColor = Color(0xFF7C3AED), activeTrackColor = Color(0xFF7C3AED)),
-          modifier = Modifier.fillMaxWidth().height(26.dp)
-        )
+        Slider(value = textSize, onValueChange = { textSize = it }, valueRange = 40f..220f, colors = sliderColors)
       }
 
-      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Column {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-          Text("ট্রেসিং অপাসিটি (কতটা স্পষ্ট থাকবে):", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF475569))
-          Text("${(tracingOpacity * 100).toInt()}%", fontSize = 10.5.sp, color = Color(0xFF7C3AED), fontWeight = FontWeight.Bold)
+          Text("ছাপের স্পষ্টতা", fontFamily = HindSiliguri, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AkibukiColors.LightSecondary)
+          Text("${toBanglaDigits((tracingOpacity * 100).toInt())}%", fontFamily = HindSiliguri, fontSize = 12.sp, color = AkibukiColors.LightPrimary, fontWeight = FontWeight.Bold)
         }
-        Slider(
-          value = tracingOpacity,
-          onValueChange = { tracingOpacity = it },
-          valueRange = 0.15f..0.85f,
-          colors = SliderDefaults.colors(thumbColor = Color(0xFF7C3AED), activeTrackColor = Color(0xFF7C3AED)),
-          modifier = Modifier.fillMaxWidth().height(26.dp)
-        )
+        Slider(value = tracingOpacity, onValueChange = { tracingOpacity = it }, valueRange = 0.15f..0.85f, colors = sliderColors)
       }
 
-      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Column {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-          Text("লাইনের ফাঁকা ও অবস্থান (Y):", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF475569))
-          Text("স্পেস ${String.format("%.1f", lineSpacing)}x", fontSize = 10.sp, color = Color(0xFF64748B))
+          Text("লাইনের ফাঁকা ও অবস্থান", fontFamily = HindSiliguri, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AkibukiColors.LightSecondary)
+          Text("ফাঁকা ${String.format("%.1f", lineSpacing)}x", fontFamily = HindSiliguri, fontSize = 12.sp, color = AkibukiColors.LightPrimary, fontWeight = FontWeight.Bold)
         }
         Row(
           modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
           verticalAlignment = Alignment.CenterVertically
         ) {
-          Slider(
-            value = lineSpacing,
-            onValueChange = { lineSpacing = it },
-            valueRange = 1.0f..2.2f,
-            colors = SliderDefaults.colors(thumbColor = Color(0xFF0284C7), activeTrackColor = Color(0xFF0284C7)),
-            modifier = Modifier.weight(1f).height(26.dp)
-          )
-          Slider(
-            value = offsetY,
-            onValueChange = { offsetY = it },
-            valueRange = -520f..520f,
-            colors = SliderDefaults.colors(thumbColor = Color(0xFF64748B), activeTrackColor = Color(0xFF64748B)),
-            modifier = Modifier.weight(1f).height(26.dp)
-          )
+          Slider(value = lineSpacing, onValueChange = { lineSpacing = it }, valueRange = 1.0f..2.2f, colors = sliderColors, modifier = Modifier.weight(1f))
+          Slider(value = offsetY, onValueChange = { offsetY = it }, valueRange = -520f..520f, colors = sliderColors, modifier = Modifier.weight(1f))
         }
       }
 
@@ -434,59 +494,61 @@ fun AddTextDialog(
         Row(
           modifier = Modifier
             .weight(1f)
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (!alignCenter) Color(0xFFF5F3FF) else Color(0xFFF8FAFC))
+            .heightIn(min = 48.dp)
+            .clip(AkibukiRadii.Chip)
+            .background(if (!alignCenter) AkibukiColors.LightPrimaryContainer else AkibukiColors.LightSurface)
             .border(
-              1.dp,
-              if (!alignCenter) Color(0xFF7C3AED) else Color(0xFFE2E8F0),
-              RoundedCornerShape(8.dp)
+              if (!alignCenter) 2.dp else 1.dp,
+              if (!alignCenter) AkibukiColors.LightPrimary else AkibukiColors.LightBorder,
+              AkibukiRadii.Chip
             )
-            .clickable { alignCenter = false }
-            .padding(vertical = 8.dp),
+            .clickable { alignCenter = false },
           horizontalArrangement = Arrangement.Center,
           verticalAlignment = Alignment.CenterVertically
         ) {
           Icon(
             Icons.AutoMirrored.Filled.FormatAlignLeft,
-            contentDescription = "Align Left",
-            tint = if (!alignCenter) Color(0xFF7C3AED) else Color(0xFF64748B),
-            modifier = Modifier.size(16.dp)
+            contentDescription = "বাম থেকে",
+            tint = if (!alignCenter) AkibukiColors.LightPrimary else AkibukiColors.LightSecondary,
+            modifier = Modifier.size(18.dp)
           )
-          Spacer(modifier = Modifier.width(4.dp))
+          Spacer(modifier = Modifier.width(6.dp))
           Text(
             "বাম থেকে",
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = if (!alignCenter) Color(0xFF7C3AED) else Color(0xFF475569)
+            fontFamily = HindSiliguri,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (!alignCenter) AkibukiColors.LightPrimary else AkibukiColors.LightInk
           )
         }
         Row(
           modifier = Modifier
             .weight(1f)
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (alignCenter) Color(0xFFF5F3FF) else Color(0xFFF8FAFC))
+            .heightIn(min = 48.dp)
+            .clip(AkibukiRadii.Chip)
+            .background(if (alignCenter) AkibukiColors.LightPrimaryContainer else AkibukiColors.LightSurface)
             .border(
-              1.dp,
-              if (alignCenter) Color(0xFF7C3AED) else Color(0xFFE2E8F0),
-              RoundedCornerShape(8.dp)
+              if (alignCenter) 2.dp else 1.dp,
+              if (alignCenter) AkibukiColors.LightPrimary else AkibukiColors.LightBorder,
+              AkibukiRadii.Chip
             )
-            .clickable { alignCenter = true }
-            .padding(vertical = 8.dp),
+            .clickable { alignCenter = true },
           horizontalArrangement = Arrangement.Center,
           verticalAlignment = Alignment.CenterVertically
         ) {
           Icon(
             Icons.Default.FormatAlignCenter,
-            contentDescription = "Align Center",
-            tint = if (alignCenter) Color(0xFF7C3AED) else Color(0xFF64748B),
-            modifier = Modifier.size(16.dp)
+            contentDescription = "মাঝখানে",
+            tint = if (alignCenter) AkibukiColors.LightPrimary else AkibukiColors.LightSecondary,
+            modifier = Modifier.size(18.dp)
           )
-          Spacer(modifier = Modifier.width(4.dp))
+          Spacer(modifier = Modifier.width(6.dp))
           Text(
             "মাঝখানে",
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = if (alignCenter) Color(0xFF7C3AED) else Color(0xFF475569)
+            fontFamily = HindSiliguri,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (alignCenter) AkibukiColors.LightPrimary else AkibukiColors.LightInk
           )
         }
       }
@@ -510,15 +572,20 @@ fun AddTextDialog(
           )
           onDismiss()
         },
-        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED)),
-        shape = RoundedCornerShape(10.dp),
-        modifier = Modifier.fillMaxWidth().height(48.dp)
+        colors = ButtonDefaults.buttonColors(
+          containerColor = AkibukiColors.LightPrimary,
+          contentColor = Color.White
+        ),
+        shape = AkibukiRadii.Button,
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(min = 48.dp)
       ) {
         Text(
-          "✍️ ক্যানভাসে ট্রেসিং গাইড হিসেবে বসান",
-          fontSize = 12.sp,
-          fontWeight = FontWeight.Bold,
-          color = Color.White
+          "ক্যানভাসে ট্রেসিং গাইড হিসেবে বসান",
+          fontFamily = HindSiliguri,
+          fontSize = 14.sp,
+          fontWeight = FontWeight.Bold
         )
       }
     }

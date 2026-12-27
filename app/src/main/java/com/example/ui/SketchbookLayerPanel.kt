@@ -42,10 +42,13 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -73,6 +76,9 @@ import androidx.compose.ui.zIndex
 import com.example.model.Layer
 import com.example.model.LayerBlendMode
 import com.example.model.LayerType
+import com.example.ui.theme.AkibukiColors
+import com.example.ui.theme.AkibukiRadii
+import com.example.ui.theme.HindSiliguri
 
 @Composable
 fun SketchbookLayerPanel(
@@ -120,173 +126,180 @@ fun SketchbookLayerPanel(
 
   val bgColors = listOf(
     Color.White,
-    Color(0xFFFFFDF0), // Warm Cream
-    Color(0xFFF5EBE1), // Parchment / Kraft
-    Color(0xFFE2E8F0), // Muted Grey
-    Color(0xFF1E293B), // Charcoal Dark
-    Color(0xFF0F172A)  // Deep Midnight
+    Color(0xFFFAF6EF),
+    Color(0xFFF3EEE3),
+    Color(0xFFE5DDD0),
+    Color(0xFF1B211C),
+    Color(0xFF101410)
   )
 
   Column(
     modifier = modifier
-      .width(196.dp)
+      .width(236.dp)
       .fillMaxHeight()
       .zIndex(35f)
-      .shadow(elevation = 10.dp)
-      .background(Color.White)
-      .border(1.dp, Color(0xFFCBD5E1)),
+      .shadow(elevation = 8.dp)
+      .background(AkibukiColors.LightBackground)
+      .border(1.dp, AkibukiColors.LightBorder),
     horizontalAlignment = Alignment.CenterHorizontally
   ) {
     // 0. Header
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .height(44.dp)
-        .background(Color(0xFF0F172A))
-        .padding(horizontal = 8.dp),
+        .heightIn(min = 48.dp)
+        .background(AkibukiColors.LightSurface)
+        .padding(start = 12.dp, end = 4.dp),
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically
     ) {
       Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
       ) {
         Icon(
           imageVector = Icons.Default.Layers,
-          contentDescription = "Layers",
-          tint = Color(0xFF38BDF8),
-          modifier = Modifier.size(17.dp)
+          contentDescription = "লেয়ার",
+          tint = AkibukiColors.LightPrimary,
+          modifier = Modifier.size(18.dp)
         )
         Text(
-          text = "Layers (${layers.size})",
-          fontSize = 12.sp,
+          text = "লেয়ার (${toBanglaDigits(layers.size)})",
+          fontFamily = HindSiliguri,
+          fontSize = 14.sp,
           fontWeight = FontWeight.Bold,
-          color = Color.White
+          color = AkibukiColors.LightInk
         )
       }
 
       IconButton(onClick = onClose) {
         Icon(
           imageVector = Icons.Default.Close,
-          contentDescription = "Close Layers",
-          tint = Color(0xFFE2E8F0),
-          modifier = Modifier.size(18.dp)
+          contentDescription = "লেয়ার বন্ধ করুন",
+          tint = AkibukiColors.LightSecondary,
+          modifier = Modifier.size(20.dp)
         )
       }
     }
 
-    // 1. Add Actions (+ Layer, + Photo)
+    HorizontalDivider(color = AkibukiColors.LightBorder)
+
+    // 1. Add Actions (+ লেয়ার, + ছবি)
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .background(Color(0xFFF8FAFC))
-        .padding(horizontal = 6.dp, vertical = 6.dp),
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
+        .background(AkibukiColors.LightBackground)
+        .padding(horizontal = 8.dp, vertical = 8.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
       verticalAlignment = Alignment.CenterVertically
     ) {
-      Box(
+      Row(
         modifier = Modifier
           .weight(1f)
-          .heightIn(min = 34.dp)
-          .clip(RoundedCornerShape(6.dp))
-          .background(Color(0xFFEFF6FF))
-          .border(1.dp, Color(0xFFBFDBFE), RoundedCornerShape(6.dp))
+          .heightIn(min = 48.dp)
+          .clip(AkibukiRadii.Chip)
+          .background(AkibukiColors.LightPrimaryContainer)
+          .border(1.dp, AkibukiColors.LightPrimary.copy(alpha = 0.4f), AkibukiRadii.Chip)
           .clickable(onClick = onAddLayer),
-        contentAlignment = Alignment.Center
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
       ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-          Icon(Icons.Default.Add, contentDescription = "Add Layer", tint = Color(0xFF007ACC), modifier = Modifier.size(14.dp))
-          Text("লেয়ার", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF007ACC))
-        }
+        Icon(Icons.Default.Add, contentDescription = "নতুন লেয়ার", tint = AkibukiColors.LightPrimary, modifier = Modifier.size(16.dp))
+        Spacer(modifier = Modifier.width(4.dp))
+        Text("লেয়ার", fontFamily = HindSiliguri, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AkibukiColors.LightPrimary)
       }
 
-      Box(
+      Row(
         modifier = Modifier
           .weight(1f)
-          .heightIn(min = 34.dp)
-          .clip(RoundedCornerShape(6.dp))
-          .background(Color(0xFFF0FDF4))
-          .border(1.dp, Color(0xFFBBF7D0), RoundedCornerShape(6.dp))
+          .heightIn(min = 48.dp)
+          .clip(AkibukiRadii.Chip)
+          .background(AkibukiColors.LightAmberContainer)
+          .border(1.dp, AkibukiColors.LightAmber.copy(alpha = 0.4f), AkibukiRadii.Chip)
           .clickable(onClick = onAddImageLayer),
-        contentAlignment = Alignment.Center
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
       ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-          Icon(Icons.Default.AddPhotoAlternate, contentDescription = "Add Photo", tint = Color(0xFF16A34A), modifier = Modifier.size(13.dp))
-          Text("ছবি", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF16A34A))
-        }
+        Icon(Icons.Default.AddPhotoAlternate, contentDescription = "ছবি যোগ করুন", tint = AkibukiColors.LightAmber, modifier = Modifier.size(16.dp))
+        Spacer(modifier = Modifier.width(4.dp))
+        Text("ছবি", fontFamily = HindSiliguri, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AkibukiColors.LightAmber)
       }
     }
 
-    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFE5E7EB)))
+    HorizontalDivider(color = AkibukiColors.LightBorder)
 
-    // 2. Active Layer Controls (Opacity, Blend Mode, Reorder, Rename, Duplicate, Lock, Merge Down)
+    // 2. Active Layer Controls
     if (activeLayer != null) {
       Column(
         modifier = Modifier
           .fillMaxWidth()
-          .background(Color(0xFFF8FAFC))
-          .padding(horizontal = 6.dp, vertical = 5.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+          .background(AkibukiColors.LightSurface)
+          .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
       ) {
-        // Active Layer Name + Quick Actions Row
         Text(
           text = activeLayer.name,
-          fontSize = 9.5.sp,
+          fontFamily = HindSiliguri,
+          fontSize = 12.sp,
           fontWeight = FontWeight.Bold,
-          color = Color(0xFF0F172A),
+          color = AkibukiColors.LightInk,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis
         )
 
-        // Pro action bar: Up, Down, Rename, Duplicate, Lock, Merge Down
+        // Action row (2 neat rows of 3 for generous touch targets)
         Row(
           modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically
+          horizontalArrangement = Arrangement.SpaceEvenly
         ) {
           SmallLayerActionIcon(
             icon = Icons.Default.ArrowUpward,
-            contentDescription = "Move Layer Up",
+            contentDescription = "উপরে নিন",
             enabled = canMoveUp,
-            tint = Color(0xFF0284C7),
+            tint = AkibukiColors.LightPrimary,
             onClick = { onMoveLayerUp(activeLayer.id) }
           )
           SmallLayerActionIcon(
             icon = Icons.Default.ArrowDownward,
-            contentDescription = "Move Layer Down",
+            contentDescription = "নিচে নিন",
             enabled = canMoveDown,
-            tint = Color(0xFF0284C7),
+            tint = AkibukiColors.LightPrimary,
             onClick = { onMoveLayerDown(activeLayer.id) }
           )
           SmallLayerActionIcon(
             icon = Icons.Default.Edit,
-            contentDescription = "Rename Layer",
+            contentDescription = "নাম বদলান",
             enabled = true,
-            tint = Color(0xFF475569),
+            tint = AkibukiColors.LightInk,
             onClick = {
               renameTarget = activeLayer
               renameDraft = activeLayer.name
             }
           )
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
           SmallLayerActionIcon(
             icon = Icons.Default.ContentCopy,
-            contentDescription = "Duplicate Layer",
+            contentDescription = "কপি করুন",
             enabled = activeLayer.type != LayerType.BACKGROUND,
-            tint = Color(0xFF059669),
+            tint = AkibukiColors.LightPrimary,
             onClick = { onDuplicateLayer(activeLayer.id) }
           )
           SmallLayerActionIcon(
             icon = if (activeLayer.locked) Icons.Default.Lock else Icons.Default.LockOpen,
-            contentDescription = if (activeLayer.locked) "Unlock Layer" else "Lock Layer",
+            contentDescription = if (activeLayer.locked) "লক খুলুন" else "লক করুন",
             enabled = activeLayer.type != LayerType.BACKGROUND,
-            tint = if (activeLayer.locked) Color(0xFFD97706) else Color(0xFF64748B),
+            tint = if (activeLayer.locked) AkibukiColors.LightAmber else AkibukiColors.LightSecondary,
             onClick = { onToggleLayerLock(activeLayer.id) }
           )
           SmallLayerActionIcon(
             icon = Icons.Default.MergeType,
-            contentDescription = "Merge Down",
+            contentDescription = "নিচের সাথে মেশান",
             enabled = canMergeDown,
-            tint = Color(0xFF7C3AED),
+            tint = AkibukiColors.LightInk,
             onClick = { onMergeLayerDown(activeLayer.id) }
           )
         }
@@ -297,96 +310,114 @@ fun SketchbookLayerPanel(
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically
         ) {
-          Text("অপাসিটি", fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF64748B))
-          Text("${(activeLayer.opacity * 100).toInt()}%", fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF007ACC))
+          Text("স্বচ্ছতা", fontFamily = HindSiliguri, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = AkibukiColors.LightSecondary)
+          Text(
+            "${toBanglaDigits((activeLayer.opacity * 100).toInt())}%",
+            fontFamily = HindSiliguri,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = AkibukiColors.LightPrimary
+          )
         }
         Slider(
           value = activeLayer.opacity,
           onValueChange = { onUpdateOpacity(activeLayer.id, it) },
           valueRange = 0.05f..1.0f,
-          colors = SliderDefaults.colors(thumbColor = Color(0xFF007ACC), activeTrackColor = Color(0xFF007ACC)),
-          modifier = Modifier.fillMaxWidth().height(18.dp)
+          colors = SliderDefaults.colors(
+            thumbColor = AkibukiColors.LightPrimary,
+            activeTrackColor = AkibukiColors.LightPrimary,
+            inactiveTrackColor = AkibukiColors.LightBorder
+          ),
+          modifier = Modifier.fillMaxWidth()
         )
 
-        // Blend Mode Selector Chips (for non-background layers)
+        // Blend Mode Chips
         if (activeLayer.type != LayerType.BACKGROUND) {
           Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
+            modifier = Modifier
+              .fillMaxWidth()
+              .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
           ) {
             LayerBlendMode.values().forEach { mode ->
               val selected = activeLayer.blendMode == mode
               Box(
                 modifier = Modifier
-                  .clip(RoundedCornerShape(4.dp))
-                  .background(if (selected) Color(0xFF0F172A) else Color.White)
+                  .minimumInteractiveComponentSize()
+                  .clip(AkibukiRadii.Chip)
+                  .background(if (selected) AkibukiColors.LightPrimary else AkibukiColors.LightSurfaceSoft)
                   .border(
                     width = 1.dp,
-                    color = if (selected) Color(0xFF0F172A) else Color(0xFFCBD5E1),
-                    shape = RoundedCornerShape(4.dp)
+                    color = if (selected) AkibukiColors.LightPrimary else AkibukiColors.LightBorder,
+                    shape = AkibukiRadii.Chip
                   )
                   .clickable { onUpdateBlendMode(activeLayer.id, mode) }
-                  .padding(horizontal = 5.dp, vertical = 3.dp),
+                  .padding(horizontal = 10.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center
               ) {
                 Text(
-                  text = mode.shortLabel,
-                  fontSize = 7.8.sp,
+                  text = blendModeBangla(mode),
+                  fontFamily = HindSiliguri,
+                  fontSize = 11.sp,
                   fontWeight = FontWeight.Bold,
-                  color = if (selected) Color.White else Color(0xFF334155)
+                  color = if (selected) Color.White else AkibukiColors.LightInk
                 )
               }
             }
           }
         }
 
-        // Alpha Lock & Clipping Mask Chips for Active Drawing Layer
+        // Alpha Lock & Clipping Mask Chips
         if (activeLayer.type == LayerType.DRAWING) {
           Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
           ) {
             Box(
               modifier = Modifier
                 .weight(1f)
-                .height(24.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(if (activeLayer.isAlphaLocked) Color(0xFFFEF3C7) else Color(0xFFF1F5F9))
+                .minimumInteractiveComponentSize()
+                .heightIn(min = 38.dp)
+                .clip(AkibukiRadii.Chip)
+                .background(if (activeLayer.isAlphaLocked) AkibukiColors.LightAmberContainer else AkibukiColors.LightSurfaceSoft)
                 .border(
                   width = 1.dp,
-                  color = if (activeLayer.isAlphaLocked) Color(0xFFD97706) else Color(0xFFCBD5E1),
-                  shape = RoundedCornerShape(4.dp)
+                  color = if (activeLayer.isAlphaLocked) AkibukiColors.LightAmber else AkibukiColors.LightBorder,
+                  shape = AkibukiRadii.Chip
                 )
                 .clickable { onToggleAlphaLock(activeLayer.id) },
               contentAlignment = Alignment.Center
             ) {
               Text(
-                text = if (activeLayer.isAlphaLocked) "🔒 Alpha" else "Alpha",
-                fontSize = 8.sp,
+                text = if (activeLayer.isAlphaLocked) "আলফা লক" else "আলফা",
+                fontFamily = HindSiliguri,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
-                color = if (activeLayer.isAlphaLocked) Color(0xFFB45309) else Color(0xFF475569)
+                color = if (activeLayer.isAlphaLocked) AkibukiColors.LightAmber else AkibukiColors.LightInk
               )
             }
 
             Box(
               modifier = Modifier
                 .weight(1f)
-                .height(24.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(if (activeLayer.isClippingMask) Color(0xFFEDE9FE) else Color(0xFFF1F5F9))
+                .minimumInteractiveComponentSize()
+                .heightIn(min = 38.dp)
+                .clip(AkibukiRadii.Chip)
+                .background(if (activeLayer.isClippingMask) AkibukiColors.LightPrimaryContainer else AkibukiColors.LightSurfaceSoft)
                 .border(
                   width = 1.dp,
-                  color = if (activeLayer.isClippingMask) Color(0xFF7C3AED) else Color(0xFFCBD5E1),
-                  shape = RoundedCornerShape(4.dp)
+                  color = if (activeLayer.isClippingMask) AkibukiColors.LightPrimary else AkibukiColors.LightBorder,
+                  shape = AkibukiRadii.Chip
                 )
                 .clickable { onToggleClippingMask(activeLayer.id) },
               contentAlignment = Alignment.Center
             ) {
               Text(
-                text = if (activeLayer.isClippingMask) "✂️ Mask" else "Clip",
-                fontSize = 8.sp,
+                text = if (activeLayer.isClippingMask) "মাস্ক চালু" else "ক্লিপ",
+                fontFamily = HindSiliguri,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
-                color = if (activeLayer.isClippingMask) Color(0xFF6D28D9) else Color(0xFF475569)
+                color = if (activeLayer.isClippingMask) AkibukiColors.LightPrimary else AkibukiColors.LightInk
               )
             }
           }
@@ -397,20 +428,21 @@ fun SketchbookLayerPanel(
         Column(
           modifier = Modifier
             .fillMaxWidth()
-            .background(Color(0xFFF1F5F9))
-            .padding(horizontal = 4.dp, vertical = 4.dp),
+            .background(AkibukiColors.LightSurfaceSoft)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
           horizontalAlignment = Alignment.CenterHorizontally
         ) {
-          Text("Paper Color", fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF475569))
-          Spacer(modifier = Modifier.height(3.dp))
+          Text("কাগজের রঙ", fontFamily = HindSiliguri, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = AkibukiColors.LightInk)
+          Spacer(modifier = Modifier.height(4.dp))
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             bgColors.forEach { color ->
               Box(
                 modifier = Modifier
-                  .size(18.dp)
+                  .minimumInteractiveComponentSize()
+                  .size(24.dp)
                   .clip(CircleShape)
                   .background(color)
-                  .border(1.dp, Color(0xFF94A3B8), CircleShape)
+                  .border(1.dp, AkibukiColors.LightBorder, CircleShape)
                   .clickable { onSelectBackgroundColor(color) }
               )
             }
@@ -419,33 +451,33 @@ fun SketchbookLayerPanel(
       }
 
       if (activeLayer.type == LayerType.IMAGE) {
-        Box(
+        Row(
           modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 6.dp, vertical = 2.dp)
-            .clip(RoundedCornerShape(4.dp))
-            .background(Color(0xFFEFF6FF))
-            .clickable(onClick = onTransformImageLayer)
-            .padding(vertical = 4.dp),
-          contentAlignment = Alignment.Center
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .heightIn(min = 48.dp)
+            .clip(AkibukiRadii.Chip)
+            .background(AkibukiColors.LightPrimaryContainer)
+            .clickable(onClick = onTransformImageLayer),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.Center
         ) {
-          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            Icon(Icons.Default.Transform, contentDescription = "Transform", tint = Color(0xFF007ACC), modifier = Modifier.size(12.dp))
-            Text("Transform / ছবি মুভ", fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF007ACC))
-          }
+          Icon(Icons.Default.Transform, contentDescription = "ছবি সাজান", tint = AkibukiColors.LightPrimary, modifier = Modifier.size(16.dp))
+          Spacer(modifier = Modifier.width(6.dp))
+          Text("ছবি সরান ও সাজান", fontFamily = HindSiliguri, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AkibukiColors.LightPrimary)
         }
       }
     }
 
-    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFE5E7EB)))
+    HorizontalDivider(color = AkibukiColors.LightBorder)
 
     // 3. Layer Cards Stack
     LazyColumn(
       modifier = Modifier
         .weight(1f)
         .fillMaxWidth()
-        .padding(horizontal = 4.dp, vertical = 4.dp),
-      verticalArrangement = Arrangement.spacedBy(6.dp)
+        .padding(horizontal = 8.dp, vertical = 8.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
       itemsIndexed(layers, key = { _, l -> l.id }) { _, layer ->
         val isSelected = layer.id == activeLayerId
@@ -454,13 +486,13 @@ fun SketchbookLayerPanel(
         Box(
           modifier = Modifier
             .fillMaxWidth()
-            .height(94.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (layer.type == LayerType.BACKGROUND) layer.backgroundColor else Color.White)
+            .height(104.dp)
+            .clip(AkibukiRadii.Chip)
+            .background(if (layer.type == LayerType.BACKGROUND) layer.backgroundColor else AkibukiColors.LightSurface)
             .border(
               width = if (isSelected) 2.5.dp else 1.dp,
-              color = if (isSelected) Color(0xFF007ACC) else Color(0xFFE5E7EB),
-              shape = RoundedCornerShape(6.dp)
+              color = if (isSelected) AkibukiColors.LightPrimary else AkibukiColors.LightBorder,
+              shape = AkibukiRadii.Chip
             )
             .clickable { onSelectLayer(layer.id) }
         ) {
@@ -468,11 +500,18 @@ fun SketchbookLayerPanel(
             Image(
               bitmap = layer.imageBitmap!!,
               contentDescription = layer.name,
-              modifier = Modifier.fillMaxSize().padding(3.dp).clip(RoundedCornerShape(3.dp)),
+              modifier = Modifier
+                .fillMaxSize()
+                .padding(3.dp)
+                .clip(RoundedCornerShape(9.dp)),
               contentScale = ContentScale.Crop
             )
           } else {
-            Canvas(modifier = Modifier.fillMaxSize().padding(3.dp)) {
+            Canvas(
+              modifier = Modifier
+                .fillMaxSize()
+                .padding(3.dp)
+            ) {
               val scale = size.width / 1080f
               for (stroke in layer.strokes.take(120)) {
                 if (stroke.points.size > 1) {
@@ -495,108 +534,110 @@ fun SketchbookLayerPanel(
           Box(
             modifier = Modifier
               .align(Alignment.TopStart)
-              .padding(3.dp)
-              .size(22.dp)
+              .minimumInteractiveComponentSize()
+              .padding(4.dp)
+              .size(28.dp)
               .clip(CircleShape)
-              .background(Color.White.copy(alpha = 0.85f))
+              .background(AkibukiColors.LightSurface.copy(alpha = 0.92f))
+              .border(1.dp, AkibukiColors.LightBorder, CircleShape)
               .clickable { onToggleVisibility(layer.id) },
             contentAlignment = Alignment.Center
           ) {
             Icon(
               imageVector = if (layer.visible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-              contentDescription = "Toggle Visibility",
-              tint = if (layer.visible) Color(0xFF1E293B) else Color(0xFF94A3B8),
-              modifier = Modifier.size(13.dp)
+              contentDescription = if (layer.visible) "লেয়ার লুকান" else "লেয়ার দেখান",
+              tint = if (layer.visible) AkibukiColors.LightInk else AkibukiColors.LightSecondary,
+              modifier = Modifier.size(16.dp)
             )
           }
 
           // Top-Right Delete & Lock indicators
           Row(
-            modifier = Modifier.align(Alignment.TopEnd).padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier
+              .align(Alignment.TopEnd)
+              .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
           ) {
             if (layer.locked) {
               Box(
                 modifier = Modifier
-                  .size(18.dp)
+                  .size(24.dp)
                   .clip(CircleShape)
-                  .background(Color(0xFFFEF3C7)),
+                  .background(AkibukiColors.LightAmberContainer),
                 contentAlignment = Alignment.Center
               ) {
-                Icon(Icons.Default.Lock, contentDescription = "Locked", tint = Color(0xFFB45309), modifier = Modifier.size(11.dp))
+                Icon(Icons.Default.Lock, contentDescription = "লক করা", tint = AkibukiColors.LightAmber, modifier = Modifier.size(13.dp))
               }
             }
             if (isSelected && layers.size > 1 && layer.type != LayerType.BACKGROUND) {
               Box(
                 modifier = Modifier
-                  .size(20.dp)
+                  .minimumInteractiveComponentSize()
+                  .size(28.dp)
                   .clip(CircleShape)
-                  .background(Color(0xFFFEE2E2))
+                  .background(AkibukiColors.RecordRedContainer)
                   .clickable { onDeleteLayer(layer.id) },
                 contentAlignment = Alignment.Center
               ) {
-                Icon(Icons.Default.Delete, contentDescription = "Delete Layer", tint = Color(0xFFDC2626), modifier = Modifier.size(12.dp))
+                Icon(Icons.Default.Delete, contentDescription = "লেয়ার মুছুন", tint = AkibukiColors.RecordRed, modifier = Modifier.size(15.dp))
               }
             }
           }
 
-          // Bottom Overlay: Layer Name + Blend Badge + REC Badge
+          // Bottom Overlay: Layer Name + Badges + Record Target
           Column(
             modifier = Modifier
               .align(Alignment.BottomCenter)
               .fillMaxWidth()
-              .background(Color(0xB8FFFFFF))
-              .padding(horizontal = 4.dp, vertical = 2.dp),
+              .background(AkibukiColors.LightSurface.copy(alpha = 0.90f))
+              .padding(horizontal = 6.dp, vertical = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally
           ) {
             Text(
               text = layer.name,
-              fontSize = 7.8.sp,
+              fontFamily = HindSiliguri,
+              fontSize = 11.sp,
               fontWeight = FontWeight.Bold,
-              color = Color(0xFF0F172A),
+              color = AkibukiColors.LightInk,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis
             )
             Row(
-              horizontalArrangement = Arrangement.spacedBy(3.dp),
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
               verticalAlignment = Alignment.CenterVertically
             ) {
               if (layer.blendMode != LayerBlendMode.NORMAL) {
                 Box(
                   modifier = Modifier
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(Color(0xFF0F172A))
-                    .padding(horizontal = 3.dp, vertical = 0.5.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(AkibukiColors.LightPrimary)
+                    .padding(horizontal = 4.dp, vertical = 1.dp)
                 ) {
-                  Text(layer.blendMode.shortLabel, fontSize = 6.5.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                  Text(blendModeBangla(layer.blendMode), fontFamily = HindSiliguri, fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Bold)
                 }
-              }
-              if (layer.isAlphaLocked) {
-                Text("α", fontSize = 7.5.sp, color = Color(0xFFB45309), fontWeight = FontWeight.ExtraBold)
-              }
-              if (layer.isClippingMask) {
-                Text("✂", fontSize = 7.sp)
               }
               Box(
                 modifier = Modifier
-                  .clip(RoundedCornerShape(3.dp))
-                  .background(if (isRecTarget) Color(0xFFDC2626) else Color(0x22DC2626))
+                  .minimumInteractiveComponentSize()
+                  .clip(RoundedCornerShape(6.dp))
+                  .background(if (isRecTarget) AkibukiColors.RecordRed else AkibukiColors.RecordRedContainer)
                   .clickable { onSetRecTarget(layer.id) }
-                  .padding(horizontal = 4.dp, vertical = 1.dp)
+                  .padding(horizontal = 8.dp, vertical = 2.dp)
               ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                   Box(
                     modifier = Modifier
-                      .size(4.5.dp)
+                      .size(6.dp)
                       .clip(CircleShape)
-                      .background(if (isRecTarget) Color.White else Color(0xFFDC2626))
+                      .background(if (isRecTarget) Color.White else AkibukiColors.RecordRed)
                   )
                   Text(
-                    text = if (isRecTarget) "REC" else "Set REC",
-                    fontSize = 7.sp,
+                    text = if (isRecTarget) "রেকর্ড লেয়ার" else "রেকর্ডে সেট",
+                    fontFamily = HindSiliguri,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (isRecTarget) Color.White else Color(0xFFDC2626)
+                    color = if (isRecTarget) Color.White else AkibukiColors.RecordRed
                   )
                 }
               }
@@ -609,23 +650,24 @@ fun SketchbookLayerPanel(
     // 4. Bottom Color Wheel Button
     Box(
       modifier = Modifier
+        .padding(bottom = 10.dp)
         .minimumInteractiveComponentSize()
-        .padding(bottom = 6.dp)
-        .size(34.dp)
+        .size(40.dp)
         .clip(CircleShape)
         .background(
           Brush.sweepGradient(
             listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)
           )
         )
+        .border(2.dp, AkibukiColors.LightSurface, CircleShape)
         .clickable(onClick = onColorWheelClick),
       contentAlignment = Alignment.Center
     ) {
       Box(
         modifier = Modifier
-          .size(16.dp)
+          .size(18.dp)
           .clip(CircleShape)
-          .background(Color.White)
+          .background(AkibukiColors.LightSurface)
       )
     }
   }
@@ -633,27 +675,52 @@ fun SketchbookLayerPanel(
   renameTarget?.let { target ->
     AlertDialog(
       onDismissRequest = { renameTarget = null },
-      title = { Text("Rename Layer / লেয়ারের নাম", fontSize = 14.sp, fontWeight = FontWeight.Bold) },
+      containerColor = AkibukiColors.LightSurface,
+      shape = AkibukiRadii.Card,
+      title = {
+        Text(
+          "লেয়ারের নাম বদলান",
+          fontFamily = HindSiliguri,
+          fontSize = 17.sp,
+          fontWeight = FontWeight.Bold,
+          color = AkibukiColors.LightInk
+        )
+      },
       text = {
         OutlinedTextField(
           value = renameDraft,
           onValueChange = { renameDraft = it },
           singleLine = true,
-          label = { Text("Layer Name") },
+          label = { Text("লেয়ারের নাম", fontFamily = HindSiliguri, fontSize = 12.sp) },
+          shape = AkibukiRadii.Chip,
+          colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = AkibukiColors.LightPrimary,
+            focusedLabelColor = AkibukiColors.LightPrimary,
+            cursorColor = AkibukiColors.LightPrimary
+          ),
           modifier = Modifier.fillMaxWidth()
         )
       },
       confirmButton = {
-        Button(onClick = {
-          onRenameLayer(target.id, renameDraft.trim().ifBlank { target.name })
-          renameTarget = null
-        }) {
-          Text("Save / সেভ")
+        Button(
+          onClick = {
+            onRenameLayer(target.id, renameDraft.trim().ifBlank { target.name })
+            renameTarget = null
+          },
+          shape = AkibukiRadii.Button,
+          colors = ButtonDefaults.buttonColors(containerColor = AkibukiColors.LightPrimary),
+          modifier = Modifier.heightIn(min = 48.dp)
+        ) {
+          Text("সংরক্ষণ", fontFamily = HindSiliguri, fontWeight = FontWeight.Bold, fontSize = 13.sp)
         }
       },
       dismissButton = {
-        OutlinedButton(onClick = { renameTarget = null }) {
-          Text("Cancel / বাতিল")
+        OutlinedButton(
+          onClick = { renameTarget = null },
+          shape = AkibukiRadii.Button,
+          modifier = Modifier.heightIn(min = 48.dp)
+        ) {
+          Text("বাতিল", fontFamily = HindSiliguri, fontSize = 13.sp, color = AkibukiColors.LightSecondary)
         }
       }
     )
@@ -670,17 +737,29 @@ private fun SmallLayerActionIcon(
 ) {
   Box(
     modifier = Modifier
-      .size(28.dp)
-      .clip(RoundedCornerShape(6.dp))
-      .background(if (enabled) tint.copy(alpha = 0.12f) else Color(0xFFF1F5F9))
+      .minimumInteractiveComponentSize()
+      .size(38.dp)
+      .clip(AkibukiRadii.Chip)
+      .background(if (enabled) tint.copy(alpha = 0.12f) else AkibukiColors.LightSurfaceSoft)
       .clickable(enabled = enabled, onClick = onClick),
     contentAlignment = Alignment.Center
   ) {
     Icon(
       imageVector = icon,
       contentDescription = contentDescription,
-      tint = if (enabled) tint else Color(0xFFCBD5E1),
-      modifier = Modifier.size(15.dp)
+      tint = if (enabled) tint else AkibukiColors.LightBorder,
+      modifier = Modifier.size(18.dp)
     )
+  }
+}
+
+private fun blendModeBangla(mode: LayerBlendMode): String {
+  return when (mode) {
+    LayerBlendMode.NORMAL -> "স্বাভাবিক"
+    LayerBlendMode.MULTIPLY -> "গাঢ়"
+    LayerBlendMode.SCREEN -> "উজ্জ্বল"
+    LayerBlendMode.OVERLAY -> "মিশ্রণ"
+    LayerBlendMode.DARKEN -> "কালচে"
+    LayerBlendMode.LIGHTEN -> "ফর্সা"
   }
 }

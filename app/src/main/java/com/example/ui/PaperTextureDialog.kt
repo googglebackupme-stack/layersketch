@@ -7,23 +7,28 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,12 +39,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.model.PaperFormatPreset
 import com.example.model.PaperFrameStyle
 import com.example.model.PaperTextureType
+import com.example.ui.theme.AkibukiColors
+import com.example.ui.theme.AkibukiRadii
+import com.example.ui.theme.HindSiliguri
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PaperTextureDialog(
   currentTexture: PaperTextureType,
@@ -50,19 +57,22 @@ fun PaperTextureDialog(
   onSelectFrame: (PaperFrameStyle) -> Unit = {},
   onDismiss: () -> Unit
 ) {
-  Dialog(
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+  ModalBottomSheet(
     onDismissRequest = onDismiss,
-    properties = DialogProperties(usePlatformDefaultWidth = false)
+    sheetState = sheetState,
+    shape = AkibukiRadii.SheetTop,
+    containerColor = AkibukiColors.LightBackground,
+    contentColor = AkibukiColors.LightInk
   ) {
     Column(
       modifier = Modifier
-        .width(348.dp)
-        .heightIn(max = 600.dp)
-        .clip(RoundedCornerShape(16.dp))
-        .background(Color.White)
-        .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(16.dp))
-        .padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp)
+        .fillMaxWidth()
+        .navigationBarsPadding()
+        .padding(horizontal = 16.dp)
+        .padding(bottom = 16.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
       // Header
       Row(
@@ -72,40 +82,47 @@ fun PaperTextureDialog(
       ) {
         Row(
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
           modifier = Modifier.weight(1f)
         ) {
-          Icon(
-            imageVector = Icons.Default.Palette,
-            contentDescription = "Textured Canvas Paper",
-            tint = Color(0xFFD97706),
-            modifier = Modifier.size(22.dp)
-          )
+          Box(
+            modifier = Modifier
+              .size(44.dp)
+              .clip(AkibukiRadii.Chip)
+              .background(AkibukiColors.LightAmberContainer),
+            contentAlignment = Alignment.Center
+          ) {
+            Icon(
+              imageVector = Icons.Default.Palette,
+              contentDescription = "কাগজের ধরন",
+              tint = AkibukiColors.LightAmber,
+              modifier = Modifier.size(22.dp)
+            )
+          }
           Column {
             Text(
               text = "কাগজের ধরন, সাইজ ও ফ্রেম",
-              fontSize = 14.sp,
+              fontFamily = HindSiliguri,
+              fontSize = 17.sp,
               fontWeight = FontWeight.Bold,
-              color = Color(0xFF0F172A)
+              color = AkibukiColors.LightInk
             )
             Text(
               text = "আর্ট পেপার টেক্সচার, অনুপাত ও স্কেচবুক বর্ডার",
-              fontSize = 9.5.sp,
-              color = Color(0xFF64748B)
+              fontFamily = HindSiliguri,
+              fontSize = 12.sp,
+              color = AkibukiColors.LightSecondary
             )
           }
         }
         IconButton(
           onClick = onDismiss,
-          modifier = Modifier
-            .size(48.dp)
-            .testTag("paper_dialog_close_button")
+          modifier = Modifier.testTag("paper_dialog_close_button")
         ) {
           Icon(
             Icons.Default.Close,
-            contentDescription = "Close",
-            tint = Color(0xFF64748B),
-            modifier = Modifier.size(20.dp)
+            contentDescription = "বন্ধ করুন",
+            tint = AkibukiColors.LightSecondary
           )
         }
       }
@@ -113,21 +130,22 @@ fun PaperTextureDialog(
       Column(
         modifier = Modifier
           .fillMaxWidth()
-          .weight(1f, fill = false)
+          .heightIn(max = 520.dp)
           .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
       ) {
         // 1. Paper Format / Ratio Selector (9:16 | 4:5 | 1:1 | A4)
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Text(
-            text = "কাগজের সাইজ ও অনুপাত:",
-            fontSize = 11.sp,
+            text = "কাগজের সাইজ ও অনুপাত",
+            fontFamily = HindSiliguri,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
-            color = Color(0xFF334155)
+            color = AkibukiColors.LightInk
           )
           Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
           ) {
             PaperFormatPreset.values().forEach { preset ->
               val isSelected = currentFormat == preset
@@ -135,30 +153,33 @@ fun PaperTextureDialog(
                 modifier = Modifier
                   .weight(1f)
                   .minimumInteractiveComponentSize()
-                  .clip(RoundedCornerShape(10.dp))
-                  .background(if (isSelected) Color(0xFF0F172A) else Color(0xFFF8FAFC))
+                  .heightIn(min = 56.dp)
+                  .clip(AkibukiRadii.Chip)
+                  .background(if (isSelected) AkibukiColors.LightPrimary else AkibukiColors.LightSurface)
                   .border(
-                    width = if (isSelected) 1.5.dp else 1.dp,
-                    color = if (isSelected) Color(0xFF0F172A) else Color(0xFFE2E8F0),
-                    shape = RoundedCornerShape(10.dp)
+                    width = if (isSelected) 2.dp else 1.dp,
+                    color = if (isSelected) AkibukiColors.LightPrimary else AkibukiColors.LightBorder,
+                    shape = AkibukiRadii.Chip
                   )
                   .clickable { onSelectFormat(preset) }
                   .testTag("paper_format_${preset.id}")
                   .padding(vertical = 8.dp, horizontal = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.Center
               ) {
                 Text(
                   text = preset.label,
+                  fontFamily = HindSiliguri,
                   fontSize = 12.sp,
-                  fontWeight = FontWeight.ExtraBold,
-                  color = if (isSelected) Color.White else Color(0xFF0F172A),
+                  fontWeight = FontWeight.Bold,
+                  color = if (isSelected) Color.White else AkibukiColors.LightInk,
                   textAlign = TextAlign.Center
                 )
                 Text(
                   text = preset.subtitle,
-                  fontSize = 8.sp,
-                  color = if (isSelected) Color(0xFFCBD5E1) else Color(0xFF64748B),
+                  fontFamily = HindSiliguri,
+                  fontSize = 11.sp,
+                  color = if (isSelected) Color.White.copy(alpha = 0.85f) else AkibukiColors.LightSecondary,
                   maxLines = 1,
                   textAlign = TextAlign.Center
                 )
@@ -168,16 +189,17 @@ fun PaperTextureDialog(
         }
 
         // 2. Paper Frame Selector (সাধারণ | রিং-বাউন্ড | ওয়াশি টেপ)
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Text(
-            text = "স্কেচবুক ফ্রেম ও বর্ডার:",
-            fontSize = 11.sp,
+            text = "স্কেচবুক ফ্রেম ও বর্ডার",
+            fontFamily = HindSiliguri,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
-            color = Color(0xFF334155)
+            color = AkibukiColors.LightInk
           )
           Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
           ) {
             PaperFrameStyle.values().forEach { frame ->
               val isSelected = currentFrame == frame
@@ -185,25 +207,27 @@ fun PaperTextureDialog(
                 modifier = Modifier
                   .weight(1f)
                   .minimumInteractiveComponentSize()
-                  .clip(RoundedCornerShape(10.dp))
-                  .background(if (isSelected) Color(0xFFEFF6FF) else Color(0xFFF8FAFC))
+                  .heightIn(min = 48.dp)
+                  .clip(AkibukiRadii.Chip)
+                  .background(if (isSelected) AkibukiColors.LightPrimaryContainer else AkibukiColors.LightSurface)
                   .border(
-                    width = if (isSelected) 1.5.dp else 1.dp,
-                    color = if (isSelected) Color(0xFF2563EB) else Color(0xFFE2E8F0),
-                    shape = RoundedCornerShape(10.dp)
+                    width = if (isSelected) 2.dp else 1.dp,
+                    color = if (isSelected) AkibukiColors.LightPrimary else AkibukiColors.LightBorder,
+                    shape = AkibukiRadii.Chip
                   )
                   .clickable { onSelectFrame(frame) }
                   .testTag("paper_frame_${frame.id}")
-                  .padding(vertical = 10.dp, horizontal = 6.dp),
+                  .padding(vertical = 8.dp, horizontal = 6.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
               ) {
-                Text(frame.icon, fontSize = 13.sp)
+                Text(frame.icon, fontSize = 14.sp)
                 Text(
                   text = " ${frame.title}",
-                  fontSize = 10.5.sp,
+                  fontFamily = HindSiliguri,
+                  fontSize = 11.sp,
                   fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                  color = if (isSelected) Color(0xFF1D4ED8) else Color(0xFF334155),
+                  color = if (isSelected) AkibukiColors.LightPrimary else AkibukiColors.LightInk,
                   maxLines = 1
                 )
               }
@@ -211,13 +235,14 @@ fun PaperTextureDialog(
           }
         }
 
-        // 3. Paper Texture Options (all 10 textures)
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // 3. Paper Texture Options
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Text(
-            text = "আর্ট পেপারের টেক্সচার নির্বাচন করুন:",
-            fontSize = 11.sp,
+            text = "আর্ট পেপারের টেক্সচার নির্বাচন করুন",
+            fontFamily = HindSiliguri,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
-            color = Color(0xFF334155)
+            color = AkibukiColors.LightInk
           )
 
           PaperTextureType.values().forEach { textureType ->
@@ -226,25 +251,26 @@ fun PaperTextureDialog(
               modifier = Modifier
                 .fillMaxWidth()
                 .minimumInteractiveComponentSize()
-                .clip(RoundedCornerShape(9.dp))
-                .background(if (isSelected) Color(0xFFFFFBEB) else Color(0xFFF8FAFC))
+                .heightIn(min = 52.dp)
+                .clip(AkibukiRadii.Chip)
+                .background(if (isSelected) AkibukiColors.LightAmberContainer else AkibukiColors.LightSurface)
                 .border(
-                  width = if (isSelected) 1.5.dp else 1.dp,
-                  color = if (isSelected) Color(0xFFD97706) else Color(0xFFE2E8F0),
-                  shape = RoundedCornerShape(9.dp)
+                  width = if (isSelected) 2.dp else 1.dp,
+                  color = if (isSelected) AkibukiColors.LightAmber else AkibukiColors.LightBorder,
+                  shape = AkibukiRadii.Chip
                 )
                 .clickable { onSelectTexture(textureType) }
                 .testTag("paper_texture_${textureType.id}")
-                .padding(horizontal = 10.dp, vertical = 9.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.SpaceBetween
             ) {
               Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.weight(1f)
               ) {
-                Text(textureType.icon, fontSize = 16.sp)
+                Text(textureType.icon, fontSize = 18.sp)
                 Column(modifier = Modifier.weight(1f)) {
                   Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -252,25 +278,27 @@ fun PaperTextureDialog(
                   ) {
                     Text(
                       text = textureType.title,
-                      fontSize = 11.5.sp,
-                      fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                      color = if (isSelected) Color(0xFFB45309) else Color(0xFF1E293B),
+                      fontFamily = HindSiliguri,
+                      fontSize = 13.sp,
+                      fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                      color = AkibukiColors.LightInk,
                       maxLines = 1
                     )
                     textureType.suggestedTintHex?.let { tintHex ->
                       Box(
                         modifier = Modifier
-                          .size(11.dp)
+                          .size(12.dp)
                           .clip(CircleShape)
                           .background(Color(tintHex))
-                          .border(0.8.dp, Color(0xFF94A3B8), CircleShape)
+                          .border(1.dp, AkibukiColors.LightBorder, CircleShape)
                       )
                     }
                   }
                   Text(
                     text = textureType.subtitle,
-                    fontSize = 9.sp,
-                    color = if (isSelected) Color(0xFF92400E) else Color(0xFF64748B),
+                    fontFamily = HindSiliguri,
+                    fontSize = 11.sp,
+                    color = AkibukiColors.LightSecondary,
                     maxLines = 1
                   )
                 }
@@ -278,19 +306,23 @@ fun PaperTextureDialog(
 
               Box(
                 modifier = Modifier
-                  .padding(start = 6.dp)
-                  .size(16.dp)
+                  .padding(start = 8.dp)
+                  .size(22.dp)
                   .clip(CircleShape)
-                  .background(if (isSelected) Color(0xFFD97706) else Color.Transparent)
-                  .border(1.5.dp, if (isSelected) Color(0xFFD97706) else Color(0xFFCBD5E1), CircleShape),
+                  .background(if (isSelected) AkibukiColors.LightAmber else Color.Transparent)
+                  .border(
+                    1.5.dp,
+                    if (isSelected) AkibukiColors.LightAmber else AkibukiColors.LightBorder,
+                    CircleShape
+                  ),
                 contentAlignment = Alignment.Center
               ) {
                 if (isSelected) {
-                  Box(
-                    modifier = Modifier
-                      .size(6.dp)
-                      .clip(CircleShape)
-                      .background(Color.White)
+                  Icon(
+                    Icons.Default.Check,
+                    contentDescription = "নির্বাচিত",
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp)
                   )
                 }
               }
@@ -302,29 +334,33 @@ fun PaperTextureDialog(
         Box(
           modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color(0xFFFEF3C7).copy(alpha = 0.6f))
-            .border(1.dp, Color(0xFFFDE68A), RoundedCornerShape(8.dp))
-            .padding(8.dp)
+            .clip(AkibukiRadii.Chip)
+            .background(AkibukiColors.LightAmberContainer)
+            .border(1.dp, AkibukiColors.LightAmber.copy(alpha = 0.35f), AkibukiRadii.Chip)
+            .padding(12.dp)
         ) {
           Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
           ) {
             Icon(
               Icons.Default.AutoAwesome,
               contentDescription = null,
-              tint = Color(0xFFD97706),
-              modifier = Modifier.size(14.dp)
+              tint = AkibukiColors.LightAmber,
+              modifier = Modifier
+                .padding(top = 2.dp)
+                .size(18.dp)
             )
             Text(
               text = "টোন্ড ট্যান বা মিড-গ্রে কাগজ বেছে নিলে সাদা জেল পেন, সফট চক ও গোল্ড ইঙ্ক দারুণ ফুটে ওঠে। রেশিও বদলালে আপনার আঁকা মাঝখানে অক্ষত থাকবে।",
-              fontSize = 9.5.sp,
-              color = Color(0xFF78350F),
-              lineHeight = 12.5.sp
+              fontFamily = HindSiliguri,
+              fontSize = 12.sp,
+              color = AkibukiColors.LightInk,
+              lineHeight = 17.sp
             )
           }
         }
+        Spacer(modifier = Modifier.height(4.dp))
       }
     }
   }

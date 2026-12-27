@@ -91,14 +91,30 @@ import com.example.ui.ColorWheelDialog
 import com.example.ui.GalleryExporter
 import com.example.ui.ImageTransformDialog
 import com.example.ui.RecordingOverlay
-import com.example.ui.RecordingPlaybackDialog
 import com.example.ui.SketchbookCanvas
 import com.example.ui.SketchbookLayerPanel
 import com.example.ui.SketchbookTopBar
 import com.example.ui.StudioToolDock
-import com.example.ui.ToolsMenuDialog
+import com.example.data.ExportedVideoItem
+import com.example.ui.AkibukiBottomNav
+import com.example.ui.AppDestination
+import com.example.ui.HomeScreen
+import com.example.ui.SettingsSheet
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.alpha
+import com.example.ui.ColorQuickSheet
+import com.example.ui.CreatorExportRequest
+import com.example.ui.CreatorStudioScreen
+import com.example.ui.EraserQuickSheet
+import com.example.ui.MoreToolsBottomSheet
+import com.example.ui.SizeQuickSheet
+import com.example.ui.theme.AkibukiColors
+import com.example.ui.theme.AkibukiRadii
+import com.example.ui.theme.HindSiliguri
 import com.example.ui.theme.MyApplicationTheme
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -198,11 +214,19 @@ fun SketchbookAppScreen() {
   var isLayerPanelOpen by remember { mutableStateOf(false) }
   var isBrushLibraryOpen by remember { mutableStateOf(false) }
   var isColorWheelOpen by remember { mutableStateOf(false) }
+  var isColorQuickSheetOpen by remember { mutableStateOf(false) }
+  var isSizeQuickSheetOpen by remember { mutableStateOf(false) }
+  var isEraserQuickSheetOpen by remember { mutableStateOf(false) }
   var isToolsMenuOpen by remember { mutableStateOf(false) }
-  var isPlaybackDialogOpen by remember { mutableStateOf(false) }
   var isImageTransformDialogOpen by remember { mutableStateOf(false) }
   var isAddTextDialogOpen by remember { mutableStateOf(false) }
   var isAddShapeDialogOpen by remember { mutableStateOf(false) }
+  var isActivelyDrawing by remember { mutableStateOf(false) }
+  val chromeAlpha by animateFloatAsState(
+    targetValue = if (isActivelyDrawing) 0.18f else 1f,
+    animationSpec = tween(durationMillis = 160),
+    label = "drawing_chrome_alpha"
+  )
 
   // Smart Symmetry Mirror & Streamline Stroke Stabilizer State
   var symmetryMode by remember { mutableStateOf(com.example.model.SymmetryMode.OFF) }
@@ -250,6 +274,110 @@ fun SketchbookAppScreen() {
   var showCanvasResetConfirmDialog by remember { mutableStateOf(false) }
   var showClearLayerConfirmDialog by remember { mutableStateOf(false) }
   var showUndoHistoryDialog by remember { mutableStateOf(false) }
+
+  // Top-level navigation preserving ALL drawing, recording & creator state
+  var currentDestination by remember { mutableStateOf(AppDestination.HOME) }
+  var isSettingsSheetOpen by remember { mutableStateOf(false) }
+  var isDraftRenameDialogOpen by remember { mutableStateOf(false) }
+  var draftRenameInput by remember { mutableStateOf("") }
+  val exportedVideos = remember {
+    mutableStateListOf<ExportedVideoItem>().apply {
+      addAll(StudioPreferences.loadExportedVideos(context))
+    }
+  }
+  val refreshExportedVideos: () -> Unit = {
+    exportedVideos.clear()
+    exportedVideos.addAll(StudioPreferences.loadExportedVideos(context))
+  }
+  val shareVideoUri: (Uri?, String) -> Unit = { videoUri, label ->
+    if (videoUri != null) {
+      val shareIntent = Intent(Intent.ACTION_SEND).apply {
+        type = "video/mp4"
+        putExtra(Intent.EXTRA_STREAM, videoUri)
+        putExtra(Intent.EXTRA_SUBJECT, label)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      try {
+        context.startActivity(Intent.createChooser(shareIntent, "ভিডিও শেয়ার করুন"))
+      } catch (_: Exception) {
+        Toast.makeText(context, "ভিডিও শেয়ার করার অ্যাপ পাওয়া যায়নি", Toast.LENGTH_SHORT).show()
+      }
+    } else {
+      Toast.makeText(context, "শেয়ার করার আগে ভিডিও এক্সপোর্ট করুন", Toast.LENGTH_LONG).show()
+    }
+  }
+
+  // Hoisted real video export job so switching tabs preserves live progress & cancellation
+  var activeExportJob by remember { mutableStateOf<Job?>(null) }
+  var isExportingVideo by remember { mutableStateOf(false) }
+  var exportVideoProgress by remember { mutableFloatStateOf(0f) }
+  var exportVideoStatus by remember { mutableStateOf("") }
+  var lastExportedVideoUri by remember { mutableStateOf<Uri?>(null) }
+
+  val startCreatorExport: (CreatorExportRequest) -> Unit = { req ->
+    if (!isExportingVideo) {
+      isExportingVideo = true
+      exportVideoProgress = 0.02f
+      exportVideoStatus = "শুরু হচ্ছে..."
+      activeExportJob = coroutineScope.launch {
+        try {
+          val uri = GalleryExporter.saveLayerRecordingToGallery(
+            context = context,
+            layerName = req.layerName,
+            strokes = req.strokes,
+            paperWidth = req.canvasSize.width.toInt(),
+            paperHeight = req.canvasSize.height.toInt(),
+            layers = req.layers,
+            canvasColor = req.canvasColor,
+            canvasBgImage = req.canvasBgImage,
+            includePenAnimation = req.includePenAnimation,
+            penScale = req.penScale,
+            penAngle = req.penAngle,
+            penStyle = req.penStyle,
+            autoMatchBrushTool = req.autoMatchBrushTool,
+            speedMultiplier = req.speedMultiplier,
+            includeAsmrAudio = req.includeAsmrAudio,
+            watermarkConfig = req.watermarkConfig,
+            cameraMode = req.cameraMode,
+            studioEffects = req.studioEffects,
+            reelConfig = req.reelConfig,
+            onProgress = { status, frac ->
+              exportVideoStatus = status
+              exportVideoProgress = frac
+            }
+          )
+          lastExportedVideoUri = uri
+          if (uri != null) {
+            StudioPreferences.addExportedVideo(
+              context,
+              ExportedVideoItem(
+                uriString = uri.toString(),
+                title = currentDraftTitle,
+                timestampMs = System.currentTimeMillis(),
+                resolutionLabel = req.reelConfig.resolution.label,
+                durationLabel = req.durationLabel
+              )
+            )
+            refreshExportedVideos()
+            Toast.makeText(context, "ভিডিও গ্যালারিতে সংরক্ষিত হয়েছে", Toast.LENGTH_SHORT).show()
+          }
+        } catch (_: CancellationException) {
+          Toast.makeText(context, "ভিডিও তৈরি বাতিল করা হয়েছে", Toast.LENGTH_SHORT).show()
+        } finally {
+          isExportingVideo = false
+          activeExportJob = null
+        }
+      }
+    }
+  }
+
+  val cancelCreatorExport: () -> Unit = {
+    activeExportJob?.cancel()
+    activeExportJob = null
+    isExportingVideo = false
+    exportVideoProgress = 0f
+    exportVideoStatus = ""
+  }
 
   // Stroke Undo / Redo History & Invalidation Counter
   var canvasRevision by remember { mutableLongStateOf(0L) }
@@ -643,23 +771,26 @@ fun SketchbookAppScreen() {
     }
   }
 
-  val startFreshCanvas: () -> Unit = {
+  val startFreshCanvasWithSize: (CanvasSize?, String?) -> Unit = { targetSize, labelPrefix ->
+    val chosenSize = targetSize ?: currentCanvasSize
+    currentCanvasSize = chosenSize
+    hasAppliedInitialFit = false
     currentDraftId = UUID.randomUUID().toString()
     val num = savedDrafts.size + 1
-    currentDraftTitle = "Sketch #$num"
+    currentDraftTitle = if (!labelPrefix.isNullOrBlank()) "$labelPrefix #$num" else "নতুন আঁকা #$num"
     canvasBackgroundColor = Color.White
     canvasBackgroundImage = null
     paperTexture = com.example.model.PaperTextureType.COLD_PRESS
     val bgLayer = Layer(
       id = UUID.randomUUID().toString(),
-      name = "Background Paper (কাগজ)",
+      name = "কাগজ (ব্যাকগ্রাউন্ড)",
       type = LayerType.BACKGROUND,
       backgroundColor = Color.White,
       paperTexture = paperTexture
     )
     val drawLayer = Layer(
       id = UUID.randomUUID().toString(),
-      name = "Layer 1: Drawing",
+      name = "লেয়ার ১",
       type = LayerType.DRAWING,
       isRecTarget = true
     )
@@ -674,8 +805,12 @@ fun SketchbookAppScreen() {
     recordingElapsedSeconds = 0
     canvasRevision++
     StudioPreferences.saveLastDraftId(context, currentDraftId)
-    fitCanvasToViewport(currentCanvasSize)
+    fitCanvasToViewport(chosenSize)
     saveCurrentDraft(false)
+  }
+
+  val startFreshCanvas: () -> Unit = {
+    startFreshCanvasWithSize(null, null)
   }
 
   // Silently restore last auto-saved draft on app launch (if one exists)
@@ -732,102 +867,158 @@ fun SketchbookAppScreen() {
 
   val recTargetLayer = layers.find { it.id == recTargetLayerId } ?: layers.firstOrNull()
 
-  // Handle back button to dismiss panels
+  // Handle back button: close open modals first, otherwise return to Home without losing work
   BackHandler(
-    enabled = isLayerPanelOpen || isBrushLibraryOpen || isColorWheelOpen || isToolsMenuOpen ||
-      isPlaybackDialogOpen || isCanvasSizeDialogOpen || isImageTransformDialogOpen ||
-      isAddTextDialogOpen || isAddShapeDialogOpen || isImageEditMode || showUndoHistoryDialog ||
-      isSymmetryStabilizerDialogOpen || isDraftGalleryOpen || isEyedropperMode ||
-      selectionMode != com.example.ui.SelectionMode.OFF
+    enabled = isSettingsSheetOpen || isDraftRenameDialogOpen || isLayerPanelOpen || isBrushLibraryOpen ||
+      isColorWheelOpen || isColorQuickSheetOpen || isSizeQuickSheetOpen || isEraserQuickSheetOpen ||
+      isToolsMenuOpen || isCanvasSizeDialogOpen ||
+      isImageTransformDialogOpen || isAddTextDialogOpen || isAddShapeDialogOpen || isImageEditMode ||
+      showUndoHistoryDialog || isSymmetryStabilizerDialogOpen || isArtistGridDialogOpen ||
+      isPaperTextureDialogOpen || isDraftGalleryOpen || isEyedropperMode ||
+      selectionMode != com.example.ui.SelectionMode.OFF || currentDestination != AppDestination.HOME
   ) {
-    if (selectionMode != com.example.ui.SelectionMode.OFF) selectionMode = com.example.ui.SelectionMode.OFF
-    else if (isEyedropperMode) isEyedropperMode = false
-    else if (isDraftGalleryOpen) isDraftGalleryOpen = false
-    else if (isSymmetryStabilizerDialogOpen) isSymmetryStabilizerDialogOpen = false
-    else if (showUndoHistoryDialog) showUndoHistoryDialog = false
-    else if (isImageEditMode) isImageEditMode = false
-    else if (isLayerPanelOpen) isLayerPanelOpen = false
-    else if (isCanvasSizeDialogOpen) isCanvasSizeDialogOpen = false
-    else if (isImageTransformDialogOpen) isImageTransformDialogOpen = false
-    else if (isAddTextDialogOpen) isAddTextDialogOpen = false
-    else if (isAddShapeDialogOpen) isAddShapeDialogOpen = false
-    else if (isBrushLibraryOpen) isBrushLibraryOpen = false
-    else if (isColorWheelOpen) isColorWheelOpen = false
-    else if (isToolsMenuOpen) isToolsMenuOpen = false
-    else if (isPlaybackDialogOpen) isPlaybackDialogOpen = false
+    when {
+      isSettingsSheetOpen -> isSettingsSheetOpen = false
+      isDraftRenameDialogOpen -> isDraftRenameDialogOpen = false
+      isColorQuickSheetOpen -> isColorQuickSheetOpen = false
+      isSizeQuickSheetOpen -> isSizeQuickSheetOpen = false
+      isEraserQuickSheetOpen -> isEraserQuickSheetOpen = false
+      selectionMode != com.example.ui.SelectionMode.OFF -> selectionMode = com.example.ui.SelectionMode.OFF
+      isEyedropperMode -> isEyedropperMode = false
+      isDraftGalleryOpen -> isDraftGalleryOpen = false
+      isPaperTextureDialogOpen -> isPaperTextureDialogOpen = false
+      isArtistGridDialogOpen -> isArtistGridDialogOpen = false
+      isSymmetryStabilizerDialogOpen -> isSymmetryStabilizerDialogOpen = false
+      showUndoHistoryDialog -> showUndoHistoryDialog = false
+      isImageEditMode -> isImageEditMode = false
+      isLayerPanelOpen -> isLayerPanelOpen = false
+      isCanvasSizeDialogOpen -> isCanvasSizeDialogOpen = false
+      isImageTransformDialogOpen -> isImageTransformDialogOpen = false
+      isAddTextDialogOpen -> isAddTextDialogOpen = false
+      isAddShapeDialogOpen -> isAddShapeDialogOpen = false
+      isBrushLibraryOpen -> isBrushLibraryOpen = false
+      isColorWheelOpen -> isColorWheelOpen = false
+      isToolsMenuOpen -> isToolsMenuOpen = false
+      currentDestination == AppDestination.DRAW && isLiveRecording -> showRecordStopConfirmDialog = true
+      currentDestination != AppDestination.HOME -> {
+        saveCurrentDraft(false)
+        currentDestination = AppDestination.HOME
+      }
+    }
+  }
+
+  val rootBgColor = when (currentDestination) {
+    AppDestination.CREATOR -> AkibukiColors.DarkBackground
+    else -> AkibukiColors.LightBackground
   }
 
   Box(
     modifier = Modifier
       .fillMaxSize()
-      .background(Color(0xFFE8EDF2)) // Light Modern studio stone desk
-      .safeDrawingPadding()
+      .background(rootBgColor)
       .testTag("sketchbook_studio_root")
   ) {
-    Column(modifier = Modifier.fillMaxSize()) {
-      // 1. Sketchbook Top Toolbar (Fixed at top with high zIndex so zoom never covers it!)
+    if (currentDestination == AppDestination.HOME) {
+      HomeScreen(
+        drafts = savedDrafts,
+        exportedVideos = exportedVideos.toList(),
+        onStartNewCanvas = {
+          startFreshCanvasWithSize(currentCanvasSize, "নতুন আঁকা")
+          currentDestination = AppDestination.DRAW
+        },
+        onStartFormatCanvas = { size, prefix ->
+          startFreshCanvasWithSize(size, prefix)
+          currentDestination = AppDestination.DRAW
+        },
+        onOpenDraft = { draft ->
+          loadDraftIntoStudio(draft.id)
+          currentDestination = AppDestination.DRAW
+        },
+        onRenameDraft = { draft, newTitle ->
+          coroutineScope.launch {
+            draftRepository.renameDraft(draft.id, newTitle)
+            if (draft.id == currentDraftId) currentDraftTitle = newTitle.trim().ifBlank { "নতুন আঁকা" }
+          }
+        },
+        onDuplicateDraft = { draft ->
+          coroutineScope.launch {
+            saveCurrentDraft(false)
+            draftRepository.duplicateDraft(draft.id)
+            Toast.makeText(context, "ড্রাফট কপি হয়েছে", Toast.LENGTH_SHORT).show()
+          }
+        },
+        onDeleteDraft = { draft ->
+          coroutineScope.launch {
+            draftRepository.deleteDraft(draft.id)
+            if (draft.id == currentDraftId) {
+              startFreshCanvas()
+            }
+          }
+        },
+        onSeeAllDrafts = {
+          saveCurrentDraft(false)
+          isDraftGalleryOpen = true
+        },
+        onShareExportedVideo = { video ->
+          shareVideoUri(Uri.parse(video.uriString), video.title)
+        },
+        onOpenCreatorTab = {
+          currentDestination = AppDestination.CREATOR
+        },
+        onOpenDrawTab = {
+          currentDestination = AppDestination.DRAW
+        },
+        onOpenSettings = {
+          isSettingsSheetOpen = true
+        }
+      )
+    }
+
+    if (currentDestination == AppDestination.DRAW) {
+      Column(
+        modifier = Modifier
+          .fillMaxSize()
+          .safeDrawingPadding()
+      ) {
+      // 1. Concept A Slim Top Bar (max 5 actions, fades smoothly while drawing)
       SketchbookTopBar(
-        modifier = Modifier.fillMaxWidth().zIndex(30f),
+        modifier = Modifier.fillMaxWidth().zIndex(30f).alpha(chromeAlpha),
+        draftTitle = currentDraftTitle,
+        isAutoSaved = hasAutoSaved,
         canUndo = undoStack.isNotEmpty() || layers.any { it.type == LayerType.DRAWING && it.strokes.isNotEmpty() },
         canRedo = redoStack.isNotEmpty(),
-        currentColor = brushColor,
-        isLayerPanelOpen = isLayerPanelOpen,
-        layersCount = layers.size,
-        onMenuClick = {
-          showCanvasResetConfirmDialog = true
+        isRecording = isLiveRecording,
+        recordingElapsedSeconds = recordingElapsedSeconds,
+        onBackClick = {
+          if (isLiveRecording) {
+            showRecordStopConfirmDialog = true
+          } else {
+            saveCurrentDraft(false)
+            currentDestination = AppDestination.HOME
+          }
+        },
+        onRenameClick = {
+          draftRenameInput = currentDraftTitle
+          isDraftRenameDialogOpen = true
         },
         onUndoClick = performUndo,
         onRedoClick = performRedo,
         onUndoLongClick = { showUndoHistoryDialog = true },
         onRedoLongClick = { performRedoMultiple(3) },
-        onSavePhotoClick = {
-          // SAVE FULL ARTWORK AS PHOTO TO GALLERY (ফটোগ্রাফ সেভ - ক্যানভাস কালার ও ব্যাকগ্রাউন্ড সহ)
-          coroutineScope.launch {
-            GalleryExporter.saveCanvasAsPhoto(
-              context = context,
-              layers = layers,
-              paperWidth = currentCanvasSize.width.toInt(),
-              paperHeight = currentCanvasSize.height.toInt(),
-              canvasColor = canvasBackgroundColor,
-              canvasBgImage = canvasBackgroundImage
-            )
-          }
-        },
-        onToolsClick = { isToolsMenuOpen = true },
-        onBrushLibraryClick = { isBrushLibraryOpen = true },
-        onColorWheelClick = { isColorWheelOpen = true },
-        onLayersClick = { isLayerPanelOpen = !isLayerPanelOpen },
-        onFitClick = {
-          fitCanvasToViewport(currentCanvasSize)
-        },
-        onDraftsClick = {
-          saveCurrentDraft(false)
-          isDraftGalleryOpen = true
-        },
-        isAutoSaved = hasAutoSaved,
-        isCanvasFlipped = isCanvasFlipped,
-        onToggleFlipCanvas = {
-          isCanvasFlipped = !isCanvasFlipped
-          Toast.makeText(
-            context,
-            if (isCanvasFlipped) "ক্যানভাস মিরর ফ্লিপ চালু" else "ক্যানভাস স্বাভাবিক ভিউতে ফিরেছে",
-            Toast.LENGTH_SHORT
-          ).show()
-        },
-        isSelectionActive = selectionMode != com.example.ui.SelectionMode.OFF,
-        onSelectClick = {
-          if (selectionMode == com.example.ui.SelectionMode.OFF) {
-            if (activeLayer?.type != LayerType.DRAWING || activeLayer.locked) {
-              Toast.makeText(context, "সিলেকশন করতে আনলক করা ড্রয়িং লেয়ার নির্বাচন করুন", Toast.LENGTH_SHORT).show()
-            } else {
-              selectionMode = com.example.ui.SelectionMode.LASSO
-              isPanMode = false
-              isEraser = false
-              isEyedropperMode = false
-              isImageEditMode = false
-            }
+        onRecordClick = {
+          if (isLiveRecording) {
+            showRecordStopConfirmDialog = true
           } else {
-            selectionMode = com.example.ui.SelectionMode.OFF
+            recTargetLayerId = activeLayerId
+            layers.forEach { it.isRecTarget = (it.id == activeLayerId) }
+            recordedStrokesForTarget.clear()
+            recordingElapsedSeconds = 0
+            isLiveRecording = true
+            Toast.makeText(
+              context,
+              "রেকর্ডিং শুরু: শুধুমাত্র '${activeLayer?.name}' রেকর্ড হচ্ছে",
+              Toast.LENGTH_SHORT
+            ).show()
           }
         }
       )
@@ -952,6 +1143,9 @@ fun SketchbookAppScreen() {
                 recordedStrokesForTarget.removeAll { it.id == erasedStroke.id }
               }
             }
+          },
+          onDrawingActiveChange = { active ->
+            isActivelyDrawing = active
           }
         )
 
@@ -969,18 +1163,19 @@ fun SketchbookAppScreen() {
           }
         }
 
-        // 1. Right-Edge Floating Layer Pull-Tab (মোবাইলে সবসময় ডান প্রান্তে সহজে লেয়ার বের করার জন্য হ্যান্ডেল)
+        // Subtle Right-Edge Layer Pull-Tab (warm cream + deep green token, fades while drawing)
         if (!isLayerPanelOpen) {
           Box(
             modifier = Modifier
               .align(Alignment.CenterEnd)
               .zIndex(25f)
+              .alpha(chromeAlpha)
               .clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
-              .shadow(elevation = 8.dp)
-              .background(Color(0xFF0F172A))
+              .shadow(elevation = 4.dp, shape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
+              .background(AkibukiColors.LightSurface)
               .border(
-                width = 1.5.dp,
-                color = Color(0xFF38BDF8),
+                width = 1.dp,
+                color = AkibukiColors.LightBorder,
                 shape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp)
               )
               .clickable { isLayerPanelOpen = true }
@@ -994,35 +1189,31 @@ fun SketchbookAppScreen() {
             ) {
               Icon(
                 imageVector = Icons.Default.Layers,
-                contentDescription = "Open Layers",
-                tint = Color(0xFF38BDF8),
+                contentDescription = "লেয়ার প্যানেল খুলুন",
+                tint = AkibukiColors.LightPrimary,
                 modifier = Modifier.size(20.dp)
               )
               Text(
                 text = "লেয়ার",
+                fontFamily = HindSiliguri,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color.White
+                color = AkibukiColors.LightInk
               )
               Box(
                 modifier = Modifier
                   .clip(CircleShape)
-                  .background(Color(0xFF007ACC))
-                  .padding(horizontal = 5.dp, vertical = 1.dp)
+                  .background(AkibukiColors.LightPrimaryContainer)
+                  .padding(horizontal = 6.dp, vertical = 1.dp)
               ) {
                 Text(
-                  text = "${layers.size}",
-                  fontSize = 10.sp,
-                  fontWeight = FontWeight.ExtraBold,
-                  color = Color.White
+                  text = com.example.ui.toBanglaDigits(layers.size),
+                  fontFamily = HindSiliguri,
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.Bold,
+                  color = AkibukiColors.LightPrimary
                 )
               }
-              Text(
-                text = "◀",
-                fontSize = 12.sp,
-                color = Color(0xFF38BDF8),
-                fontWeight = FontWeight.Bold
-              )
             }
           }
         }
@@ -1030,7 +1221,6 @@ fun SketchbookAppScreen() {
         // 2. Right-Side Layer Drawer with Backdrop Scrim and Collapse Handle
         if (isLayerPanelOpen) {
           Box(modifier = Modifier.fillMaxSize().zIndex(35f)) {
-            // Touch-outside Scrim to close layers
             Box(
               modifier = Modifier
                 .fillMaxSize()
@@ -1038,34 +1228,32 @@ fun SketchbookAppScreen() {
                 .clickable { isLayerPanelOpen = false }
             )
 
-            // Panel with attached collapse handle aligned to CenterEnd
             Row(
               modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .fillMaxHeight(),
               verticalAlignment = Alignment.CenterVertically
             ) {
-              // Attached Collapse Tab on the left edge of panel (ট্যাপ করলেই সহজে ভেতরে ঢুকে যাবে)
               Box(
                 modifier = Modifier
                   .clip(RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp))
-                  .shadow(elevation = 6.dp)
-                  .background(Color(0xFF0F172A))
+                  .shadow(elevation = 4.dp, shape = RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp))
+                  .background(AkibukiColors.LightSurface)
                   .border(
-                    width = 1.5.dp,
-                    color = Color(0xFF38BDF8),
+                    width = 1.dp,
+                    color = AkibukiColors.LightBorder,
                     shape = RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp)
                   )
                   .clickable { isLayerPanelOpen = false }
-                  .padding(horizontal = 6.dp, vertical = 14.dp),
+                  .padding(horizontal = 8.dp, vertical = 14.dp),
                 contentAlignment = Alignment.Center
               ) {
                 Column(
                   horizontalAlignment = Alignment.CenterHorizontally,
                   verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                  Text("▶", fontSize = 14.sp, color = Color(0xFF38BDF8), fontWeight = FontWeight.Bold)
-                  Text("বন্ধ", fontSize = 10.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                  Text("▶", fontSize = 14.sp, color = AkibukiColors.LightPrimary, fontWeight = FontWeight.Bold)
+                  Text("বন্ধ", fontFamily = HindSiliguri, fontSize = 11.sp, color = AkibukiColors.LightInk, fontWeight = FontWeight.Bold)
                 }
               }
 
@@ -1244,88 +1432,91 @@ fun SketchbookAppScreen() {
             }
           }
         }
-      }
-
-      // 3. Dedicated Bottom Studio Tool Dock (Pencil, Eraser, Move/Pan, Pen, Marker, Hand Color, Record)
-      StudioToolDock(
-        modifier = Modifier.fillMaxWidth().zIndex(30f),
-        activePencil = activePencil,
-        onSelectPencil = { p ->
-          activePencil = p
-          isEraser = false
-          isPanMode = false
-          isImageEditMode = false
-          brushColor = p.graphiteColor
-          brushSize = p.baseWidth
-        },
-        brushColor = brushColor,
-        onSelectColor = { c ->
-          brushColor = c
-          recordRecentColor(c)
-          isEraser = false
-          isPanMode = false
-        },
-        brushSize = brushSize,
-        onUpdateSize = { brushSize = it },
-        brushOpacity = brushOpacity,
-        onUpdateOpacity = { brushOpacity = it },
-        isEraser = isEraser,
-        onToggleEraser = { eraserOn ->
-          isEraser = eraserOn
-          isPanMode = false
-          isImageEditMode = false
-          if (eraserOn) {
-            brushSize = 18.0f
-          } else {
-            brushSize = activePencil.baseWidth
-          }
-        },
-        isPanMode = isPanMode,
-        onTogglePanMode = { isPanMode = it },
-        onOpenColorWheel = { isColorWheelOpen = true },
-        isRecording = isLiveRecording,
-        targetLayerName = recTargetLayer?.name ?: "Layer",
-        onToggleRecord = {
-          if (isLiveRecording) {
-            showRecordStopConfirmDialog = true
-          } else {
-            recTargetLayerId = activeLayerId
-            layers.forEach { it.isRecTarget = (it.id == activeLayerId) }
-            recordedStrokesForTarget.clear()
-            recordingElapsedSeconds = 0
-            isLiveRecording = true
-            Toast.makeText(
-              context,
-              "রেকর্ড শুরু: শুধুমাত্র '${activeLayer?.name}' রেকর্ড হচ্ছে। এখন এর উপর ড্র করুন!",
-              Toast.LENGTH_LONG
-            ).show()
-          }
-        },
-        isLayerPanelOpen = isLayerPanelOpen,
-        layersCount = layers.size,
-        onToggleLayers = { isLayerPanelOpen = !isLayerPanelOpen },
-        onUndo = performUndo,
-        onUndoLongClick = { showUndoHistoryDialog = true },
-        symmetryMode = symmetryMode,
-        onOpenSymmetry = { isSymmetryStabilizerDialogOpen = true },
-        stabilizerStrength = stabilizerStrength,
-        onOpenStabilizer = { isSymmetryStabilizerDialogOpen = true },
-        isGridActive = artistGridConfig.type != com.example.model.ProportionGridType.OFF,
-        onOpenGrid = { isArtistGridDialogOpen = true },
-        paperTexture = paperTexture,
-        onOpenPaperTexture = { isPaperTextureDialogOpen = true },
-        isTracingTextActive = layers.any { it.type == LayerType.TEXT && it.visible },
-        onOpenTracingText = { isAddTextDialogOpen = true },
-        isEyedropperMode = isEyedropperMode,
-        onToggleEyedropper = { enabled ->
-          isEyedropperMode = enabled
-          if (enabled) {
+        // 3. Concept A Floating 6-slot Bottom Dock + tool/size/color pill (fades alpha while drawing)
+        StudioToolDock(
+          modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .zIndex(30f)
+            .alpha(chromeAlpha),
+          activeToolLabel = activePencil.code,
+          brushColor = brushColor,
+          brushSize = brushSize,
+          isEraser = isEraser,
+          isLayerPanelOpen = isLayerPanelOpen,
+          layersCount = layers.size,
+          isMoreOpen = isToolsMenuOpen,
+          isColorOpen = isColorQuickSheetOpen,
+          isSizeOpen = isSizeQuickSheetOpen,
+          onBrushClick = {
+            if (isEraser) {
+              isEraser = false
+              brushSize = activePencil.baseWidth
+            }
             isPanMode = false
-            isEraser = false
-            isImageEditMode = false
+            isBrushLibraryOpen = true
+          },
+          onEraserClick = {
+            if (isEraser) {
+              isEraserQuickSheetOpen = true
+            } else {
+              isEraser = true
+              isPanMode = false
+              isImageEditMode = false
+              brushSize = 18.0f
+            }
+          },
+          onEraserLongClick = {
+            isEraser = true
+            isEraserQuickSheetOpen = true
+          },
+          onColorClick = {
+            isColorQuickSheetOpen = true
+          },
+          onSizeClick = {
+            isSizeQuickSheetOpen = true
+          },
+          onLayersClick = {
+            isLayerPanelOpen = !isLayerPanelOpen
+          },
+          onMoreClick = {
+            isToolsMenuOpen = true
           }
+        )
+      }
+      }
+    }
+
+    // Concept B — Dark Creator Studio screen ("ভিডিও")
+    if (currentDestination == AppDestination.CREATOR) {
+      LaunchedEffect(Unit) {
+        com.example.ui.AsmrSketchAudioGenerator.pausePreviewSound()
+      }
+      CreatorStudioScreen(
+        draftTitle = currentDraftTitle,
+        canvasSize = currentCanvasSize,
+        layerName = recTargetLayer?.name ?: "লেয়ার",
+        recordedStrokes = recordedStrokesForTarget.toList(),
+        canvasColor = canvasBackgroundColor,
+        canvasBgImage = canvasBackgroundImage,
+        layers = layers.toList(),
+        isExporting = isExportingVideo,
+        exportProgress = exportVideoProgress,
+        exportStatusText = exportVideoStatus,
+        lastExportedVideoUri = lastExportedVideoUri,
+        onStartExport = startCreatorExport,
+        onCancelExport = cancelCreatorExport,
+        onShareClick = { videoUri ->
+          shareVideoUri(videoUri, currentDraftTitle)
         },
-        recentColors = recentColors.toList()
+        onSelectHome = {
+          currentDestination = AppDestination.HOME
+        },
+        onSelectDraw = {
+          currentDestination = AppDestination.DRAW
+        },
+        onOpenSettings = {
+          isSettingsSheetOpen = true
+        }
       )
     }
 
@@ -1471,61 +1662,54 @@ fun SketchbookAppScreen() {
       )
     }
 
-    // Tools Menu (3x3 grid)
+    // Grouped "আরও" Tools Bottom Sheet (4 Bangla sections, every existing action preserved)
     if (isToolsMenuOpen) {
-      ToolsMenuDialog(
-        onDismiss = { isToolsMenuOpen = false },
-        onRecordClick = {
-          if (isLiveRecording) {
-            showRecordStopConfirmDialog = true
-          } else {
-            recTargetLayerId = activeLayerId
-            layers.forEach { it.isRecTarget = (it.id == activeLayerId) }
-            recordedStrokesForTarget.clear()
-            recordingElapsedSeconds = 0
-            isLiveRecording = true
-            Toast.makeText(
-              context,
-              "নির্দিষ্ট লেয়ার রেকর্ড শুরু হয়েছে: '${activeLayer?.name}'. এখন এর ওপর ড্র করুন!",
-              Toast.LENGTH_LONG
-            ).show()
-          }
-        },
-        onClearClick = {
-          showUndoHistoryDialog = true
-        },
-        onAddTextClick = { isAddTextDialogOpen = true },
-        onAddShapeClick = { isAddShapeDialogOpen = true },
-        onAddPhotoClick = {
-          photoPickerLauncher.launch(
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-          )
-        },
-        onTransformPhotoClick = {
-          if (activeLayer?.type == LayerType.IMAGE) {
-            isImageEditMode = true
-          } else {
-            Toast.makeText(context, "প্রথমে একটি ছবি লেয়ার নির্বাচন করুন", Toast.LENGTH_SHORT).show()
-          }
-        },
-        onOpenCanvasSetup = { isCanvasSizeDialogOpen = true },
-        onOpenLayers = { isLayerPanelOpen = true },
-        onSymmetryClick = { isSymmetryStabilizerDialogOpen = true },
-        onStabilizerClick = { isSymmetryStabilizerDialogOpen = true },
-        onGridClick = { isArtistGridDialogOpen = true },
-        onPaperTextureClick = { isPaperTextureDialogOpen = true },
-        onDraftsClick = {
-          saveCurrentDraft(false)
-          isDraftGalleryOpen = true
-        },
-        onEyedropperClick = {
-          isEyedropperMode = true
-          isPanMode = false
-          isEraser = false
-          isImageEditMode = false
-        },
+      MoreToolsBottomSheet(
+        isPanMode = isPanMode,
         isCanvasFlipped = isCanvasFlipped,
-        onToggleFlipCanvas = {
+        isSelectionActive = selectionMode != com.example.ui.SelectionMode.OFF,
+        isGridActive = artistGridConfig.type != com.example.model.ProportionGridType.OFF,
+        symmetryMode = symmetryMode,
+        isTracingTextActive = layers.any { it.type == LayerType.TEXT && it.visible },
+        hasActiveImageLayer = activeLayer?.type == LayerType.IMAGE,
+        onSelectBlend = {
+          activePencil = PencilPalette.BLENDER
+          isEraser = false
+          isPanMode = false
+          isImageEditMode = false
+          brushSize = activePencil.baseWidth
+          Toast.makeText(context, "ব্লেন্ডার চালু হয়েছে", Toast.LENGTH_SHORT).show()
+        },
+        onAddShape = { isAddShapeDialogOpen = true },
+        onAddTracingText = { isAddTextDialogOpen = true },
+        onToggleSelection = {
+          if (selectionMode == com.example.ui.SelectionMode.OFF) {
+            if (activeLayer?.type != LayerType.DRAWING || activeLayer.locked) {
+              Toast.makeText(context, "সিলেকশন করতে আনলক করা ড্রয়িং লেয়ার নির্বাচন করুন", Toast.LENGTH_SHORT).show()
+            } else {
+              selectionMode = com.example.ui.SelectionMode.LASSO
+              isPanMode = false
+              isEraser = false
+              isEyedropperMode = false
+              isImageEditMode = false
+            }
+          } else {
+            selectionMode = com.example.ui.SelectionMode.OFF
+          }
+        },
+        onOpenPaperTexture = { isPaperTextureDialogOpen = true },
+        onOpenGrid = { isArtistGridDialogOpen = true },
+        onOpenSymmetry = { isSymmetryStabilizerDialogOpen = true },
+        onOpenCanvasSetup = { isCanvasSizeDialogOpen = true },
+        onTogglePanMode = {
+          isPanMode = !isPanMode
+          if (isPanMode) {
+            isEyedropperMode = false
+            isImageEditMode = false
+          }
+        },
+        onFitCanvas = { fitCanvasToViewport(currentCanvasSize) },
+        onToggleFlip = {
           isCanvasFlipped = !isCanvasFlipped
           Toast.makeText(
             context,
@@ -1533,15 +1717,137 @@ fun SketchbookAppScreen() {
             Toast.LENGTH_SHORT
           ).show()
         },
-        onSelectTransformClick = {
-          if (activeLayer?.type != LayerType.DRAWING || activeLayer.locked) {
-            Toast.makeText(context, "সিলেকশন করতে আনলক করা ড্রয়িং লেয়ার নির্বাচন করুন", Toast.LENGTH_SHORT).show()
+        onAddPhoto = {
+          photoPickerLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+          )
+        },
+        onTransformPhoto = {
+          if (activeLayer?.type == LayerType.IMAGE) {
+            isImageEditMode = true
           } else {
-            selectionMode = com.example.ui.SelectionMode.LASSO
+            Toast.makeText(context, "প্রথমে একটি ছবি লেয়ার নির্বাচন করুন", Toast.LENGTH_SHORT).show()
+          }
+        },
+        onSaveDraftNow = { saveCurrentDraft(true) },
+        onSavePng = {
+          coroutineScope.launch {
+            GalleryExporter.saveCanvasAsPhoto(
+              context = context,
+              layers = layers,
+              paperWidth = currentCanvasSize.width.toInt(),
+              paperHeight = currentCanvasSize.height.toInt(),
+              canvasColor = canvasBackgroundColor,
+              canvasBgImage = canvasBackgroundImage
+            )
+          }
+        },
+        onOpenDraftGallery = {
+          saveCurrentDraft(false)
+          isDraftGalleryOpen = true
+        },
+        onOpenUndoHistory = { showUndoHistoryDialog = true },
+        onOpenCreatorStudio = {
+          saveCurrentDraft(false)
+          currentDestination = AppDestination.CREATOR
+        },
+        onResetCanvas = { showCanvasResetConfirmDialog = true },
+        onClearLayer = { showClearLayerConfirmDialog = true },
+        onDismiss = { isToolsMenuOpen = false }
+      )
+    }
+
+    // Color Quick Sheet ("রঙ")
+    if (isColorQuickSheetOpen) {
+      ColorQuickSheet(
+        currentColor = brushColor,
+        recentColors = recentColors.toList(),
+        isEyedropperActive = isEyedropperMode,
+        onSelectColor = { c ->
+          brushColor = c
+          recordRecentColor(c)
+          isEraser = false
+          isPanMode = false
+        },
+        onToggleEyedropper = {
+          isEyedropperMode = !isEyedropperMode
+          if (isEyedropperMode) {
             isPanMode = false
             isEraser = false
-            isEyedropperMode = false
             isImageEditMode = false
+          }
+        },
+        onOpenFullColorWheel = { isColorWheelOpen = true },
+        onDismiss = { isColorQuickSheetOpen = false }
+      )
+    }
+
+    // Size / Opacity / Stabilizer Quick Sheet ("সাইজ")
+    if (isSizeQuickSheetOpen) {
+      SizeQuickSheet(
+        brushSize = brushSize,
+        brushOpacity = brushOpacity,
+        stabilizerStrength = stabilizerStrength,
+        onUpdateSize = { brushSize = it },
+        onUpdateOpacity = { brushOpacity = it },
+        onUpdateStabilizer = { stabilizerStrength = it },
+        onDismiss = { isSizeQuickSheetOpen = false }
+      )
+    }
+
+    // Eraser Quick Sheet ("মুছনি")
+    if (isEraserQuickSheetOpen) {
+      EraserQuickSheet(
+        brushSize = brushSize,
+        onUpdateSize = { brushSize = it },
+        onOpenClearLayerConfirm = { showClearLayerConfirmDialog = true },
+        onDismiss = { isEraserQuickSheetOpen = false }
+      )
+    }
+
+    // Rename Current Draft Dialog (from Concept A slim top bar title tap)
+    if (isDraftRenameDialogOpen) {
+      AlertDialog(
+        onDismissRequest = { isDraftRenameDialogOpen = false },
+        containerColor = AkibukiColors.LightSurface,
+        shape = AkibukiRadii.Card,
+        title = {
+          Text(
+            text = "কাজের নাম বদলান",
+            fontFamily = HindSiliguri,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Bold,
+            color = AkibukiColors.LightInk
+          )
+        },
+        text = {
+          androidx.compose.material3.OutlinedTextField(
+            value = draftRenameInput,
+            onValueChange = { draftRenameInput = it },
+            singleLine = true,
+            label = { Text("নতুন নাম", fontFamily = HindSiliguri, fontSize = 12.sp) },
+            modifier = Modifier.fillMaxWidth().testTag("draw_rename_input")
+          )
+        },
+        confirmButton = {
+          Button(
+            onClick = {
+              val trimmed = draftRenameInput.trim()
+              if (trimmed.isNotEmpty()) {
+                currentDraftTitle = trimmed
+                saveCurrentDraft(false)
+              }
+              isDraftRenameDialogOpen = false
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = AkibukiColors.LightPrimary),
+            shape = AkibukiRadii.Button
+          ) {
+            Text("সংরক্ষণ", fontFamily = HindSiliguri, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+          }
+        },
+        dismissButton = {
+          TextButton(onClick = { isDraftRenameDialogOpen = false }) {
+            Text("বাতিল", fontFamily = HindSiliguri, fontSize = 14.sp, color = AkibukiColors.LightSecondary)
           }
         }
       )
@@ -1685,80 +1991,39 @@ fun SketchbookAppScreen() {
       )
     }
 
-    // Isolated Layer Recording Playback / Pause & Preview / Save to Gallery Dialog
-    if (isPlaybackDialogOpen) {
-      LaunchedEffect(Unit) {
-        com.example.ui.AsmrSketchAudioGenerator.pausePreviewSound()
-      }
-      RecordingPlaybackDialog(
-        canvasSize = currentCanvasSize,
-        layerName = recTargetLayer?.name ?: "Target Layer",
-        recordedStrokes = recordedStrokesForTarget.toList(),
-        canvasColor = canvasBackgroundColor,
-        canvasBgImage = canvasBackgroundImage,
-        layers = layers.toList(),
-        onResumeRecording = {
-          isPlaybackDialogOpen = false
-          isLiveRecording = true
-          Toast.makeText(context, "রেকর্ডিং চালু রয়েছে: ড্র করতে থাকুন!", Toast.LENGTH_SHORT).show()
-        },
-        onRestartRecording = {
-          recordedStrokesForTarget.clear()
-          recordingElapsedSeconds = 0
-          isPlaybackDialogOpen = false
-          isLiveRecording = true
-          Toast.makeText(context, "নতুন রেকর্ডিং শুরু হয়েছে!", Toast.LENGTH_SHORT).show()
-        },
-        onFinishRecording = {
-          isLiveRecording = false
-          isPlaybackDialogOpen = false
-          Toast.makeText(context, "রেকর্ডিং সম্পূর্ণ হয়েছে", Toast.LENGTH_SHORT).show()
-        },
-        onShareClick = { videoUri ->
-          if (videoUri != null) {
-            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-              type = "video/mp4"
-              putExtra(Intent.EXTRA_STREAM, videoUri)
-              putExtra(Intent.EXTRA_SUBJECT, "Reels Video: ${recTargetLayer?.name ?: "Artwork"}")
-              addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            try {
-              context.startActivity(Intent.createChooser(shareIntent, "Share Reels MP4"))
-            } catch (_: Exception) {
-              Toast.makeText(context, "ভিডিও শেয়ার করার অ্যাপ পাওয়া যায়নি", Toast.LENGTH_SHORT).show()
-            }
-          } else {
-            Toast.makeText(context, "শেয়ার করার আগে রিলস ভিডিও এক্সপোর্ট ও সেভ করুন", Toast.LENGTH_LONG).show()
-          }
-        },
-        onDismiss = {
-          isPlaybackDialogOpen = false
-        }
-      )
-    }
-
     // 1. Safety Modal: Stop / Discard Recording Warning
     if (showRecordStopConfirmDialog) {
       AlertDialog(
         onDismissRequest = { showRecordStopConfirmDialog = false },
+        containerColor = AkibukiColors.LightSurface,
+        shape = AkibukiRadii.Card,
         title = {
-          Text("🎬 রেকর্ডিং নিয়ন্ত্রণ ও সতর্কতা", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+          Text(
+            text = "রেকর্ডিং নিয়ন্ত্রণ",
+            fontFamily = HindSiliguri,
+            fontWeight = FontWeight.Bold,
+            fontSize = 17.sp,
+            color = AkibukiColors.LightInk
+          )
         },
         text = {
           Text(
-            "আপনার '${recTargetLayer?.name}' লেয়ারের ${recordedStrokesForTarget.size}টি স্ট্রোক রেকর্ড করা হয়েছে (${recordingElapsedSeconds} সেকেন্ড)।\n\nআপনি কি রেকর্ডিং সেভ করে প্রিভিউ দেখতে চান, ড্র চালিয়ে যেতে চান, নাকি বাতিল করে রিসেট করতে চান?",
-            fontSize = 13.sp
+            text = "“${recTargetLayer?.name ?: "লেয়ার"}” লেয়ারের ${com.example.ui.toBanglaDigits(recordedStrokesForTarget.size)}টি স্ট্রোক রেকর্ড করা হয়েছে (${com.example.ui.toBanglaDigits(recordingElapsedSeconds)} সেকেন্ড)।\n\nআপনি কি ভিডিও স্টুডিওতে প্রিভিউ দেখতে চান, আঁকা চালিয়ে যেতে চান, নাকি বাতিল করতে চান?",
+            fontFamily = HindSiliguri,
+            fontSize = 14.sp,
+            color = AkibukiColors.LightSecondary
           )
         },
         confirmButton = {
           Button(
             onClick = {
               showRecordStopConfirmDialog = false
-              isPlaybackDialogOpen = true
+              currentDestination = AppDestination.CREATOR
             },
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007ACC))
+            colors = ButtonDefaults.buttonColors(containerColor = AkibukiColors.LightPrimary),
+            shape = AkibukiRadii.Button
           ) {
-            Text("💾 সেভ ও প্রিভিউ দেখুন", fontSize = 12.sp)
+            Text("প্রিভিউ ও ভিডিও", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.Bold)
           }
         },
         dismissButton = {
@@ -1769,16 +2034,18 @@ fun SketchbookAppScreen() {
                 isLiveRecording = false
                 recordedStrokesForTarget.clear()
                 recordingElapsedSeconds = 0
-                Toast.makeText(context, "রেকর্ডিং বাতিল ও রিসেট করা হয়েছে", Toast.LENGTH_SHORT).show()
-              }
+                Toast.makeText(context, "রেকর্ডিং বাতিল করা হয়েছে", Toast.LENGTH_SHORT).show()
+              },
+              shape = AkibukiRadii.Button
             ) {
-              Text("⚠️ বাতিল ও রিসেট", fontSize = 11.sp, color = Color(0xFFDC2626))
+              Text("বাতিল", fontFamily = HindSiliguri, fontSize = 12.sp, color = AkibukiColors.RecordRed, fontWeight = FontWeight.Bold)
             }
             Button(
               onClick = { showRecordStopConfirmDialog = false },
-              colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A))
+              colors = ButtonDefaults.buttonColors(containerColor = AkibukiColors.LightAmber),
+              shape = AkibukiRadii.Button
             ) {
-              Text("▶ ড্র চালিয়ে যান", fontSize = 11.sp)
+              Text("চালিয়ে যান", fontFamily = HindSiliguri, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
           }
         }
@@ -1789,13 +2056,23 @@ fun SketchbookAppScreen() {
     if (showCanvasResetConfirmDialog) {
       AlertDialog(
         onDismissRequest = { showCanvasResetConfirmDialog = false },
+        containerColor = AkibukiColors.LightSurface,
+        shape = AkibukiRadii.Card,
         title = {
-          Text("⚠️ ক্যানভাস ও হিস্ট্রি রিসেট", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+          Text(
+            text = "ক্যানভাস ও ইতিহাস রিসেট",
+            fontFamily = HindSiliguri,
+            fontWeight = FontWeight.Bold,
+            fontSize = 17.sp,
+            color = AkibukiColors.LightInk
+          )
         },
         text = {
           Text(
-            "সতর্কতা: ক্যানভাস রিসেট করলে সমস্ত আনডু/রিডু হিস্ট্রি এবং রেকর্ড করা স্ট্রোকগুলো স্থায়ীভাবে মুছে যাবে। আপনি কি নিশ্চিত?",
-            fontSize = 13.sp
+            text = "রিসেট করলে সমস্ত আনডু/রিডু ইতিহাস এবং রেকর্ড করা স্ট্রোক মুছে যাবে। আপনি কি নিশ্চিত?",
+            fontFamily = HindSiliguri,
+            fontSize = 14.sp,
+            color = AkibukiColors.LightSecondary
           )
         },
         confirmButton = {
@@ -1807,16 +2084,20 @@ fun SketchbookAppScreen() {
               recordedStrokesForTarget.clear()
               recordingElapsedSeconds = 0
               isLiveRecording = false
-              Toast.makeText(context, "ক্যানভাস হিস্ট্রি ও রেকর্ডিং রিসেট করা হয়েছে", Toast.LENGTH_SHORT).show()
+              Toast.makeText(context, "ইতিহাস ও রেকর্ডিং রিসেট করা হয়েছে", Toast.LENGTH_SHORT).show()
             },
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626))
+            colors = ButtonDefaults.buttonColors(containerColor = AkibukiColors.RecordRed),
+            shape = AkibukiRadii.Button
           ) {
-            Text("হ্যাঁ, রিসেট করুন", fontSize = 12.sp)
+            Text("হ্যাঁ, রিসেট করুন", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.Bold)
           }
         },
         dismissButton = {
-          OutlinedButton(onClick = { showCanvasResetConfirmDialog = false }) {
-            Text("বাতিল", fontSize = 12.sp)
+          OutlinedButton(
+            onClick = { showCanvasResetConfirmDialog = false },
+            shape = AkibukiRadii.Button
+          ) {
+            Text("বাতিল", fontFamily = HindSiliguri, fontSize = 13.sp, color = AkibukiColors.LightInk)
           }
         }
       )
@@ -1826,13 +2107,23 @@ fun SketchbookAppScreen() {
     if (showClearLayerConfirmDialog) {
       AlertDialog(
         onDismissRequest = { showClearLayerConfirmDialog = false },
+        containerColor = AkibukiColors.LightSurface,
+        shape = AkibukiRadii.Card,
         title = {
-          Text("⚠️ লেয়ার ড্রয়িং মুছুন", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+          Text(
+            text = "লেয়ার ড্রয়িং মুছুন",
+            fontFamily = HindSiliguri,
+            fontWeight = FontWeight.Bold,
+            fontSize = 17.sp,
+            color = AkibukiColors.LightInk
+          )
         },
         text = {
           Text(
-            "সতর্কতা: '${activeLayer?.name}' লেয়ারের সমস্ত অঙ্কিত দাগ মুছে যাবে! আপনি কি মুছে ফেলতে চান?",
-            fontSize = 13.sp
+            text = "“${activeLayer?.name ?: "লেয়ার"}” লেয়ারের সব দাগ মুছে যাবে। আপনি কি মুছতে চান?",
+            fontFamily = HindSiliguri,
+            fontSize = 14.sp,
+            color = AkibukiColors.LightSecondary
           )
         },
         confirmButton = {
@@ -1840,25 +2131,32 @@ fun SketchbookAppScreen() {
             onClick = {
               showClearLayerConfirmDialog = false
               activeLayer?.strokes?.clear()
-              Toast.makeText(context, "লেয়ার ক্লিয়ার করা হয়েছে", Toast.LENGTH_SHORT).show()
+              canvasRevision++
+              Toast.makeText(context, "লেয়ার পরিষ্কার করা হয়েছে", Toast.LENGTH_SHORT).show()
             },
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626))
+            colors = ButtonDefaults.buttonColors(containerColor = AkibukiColors.RecordRed),
+            shape = AkibukiRadii.Button
           ) {
-            Text("হ্যাঁ, মুছুন", fontSize = 12.sp)
+            Text("হ্যাঁ, মুছুন", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.Bold)
           }
         },
         dismissButton = {
-          OutlinedButton(onClick = { showClearLayerConfirmDialog = false }) {
-            Text("বাতিল", fontSize = 12.sp)
+          OutlinedButton(
+            onClick = { showClearLayerConfirmDialog = false },
+            shape = AkibukiRadii.Button
+          ) {
+            Text("বাতিল", fontFamily = HindSiliguri, fontSize = 13.sp, color = AkibukiColors.LightInk)
           }
         }
       )
     }
 
-    // 4. Undo History Dialog: Multi-step & Continuous Undo (আগের একাধিক স্ট্রোক একসাথে মোছার অপশন)
+    // 4. Undo History Dialog: Multi-step Undo
     if (showUndoHistoryDialog) {
       AlertDialog(
         onDismissRequest = { showUndoHistoryDialog = false },
+        containerColor = AkibukiColors.LightSurface,
+        shape = AkibukiRadii.Card,
         title = {
           Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -1866,23 +2164,25 @@ fun SketchbookAppScreen() {
           ) {
             Icon(
               imageVector = Icons.AutoMirrored.Filled.Undo,
-              contentDescription = "Undo History",
-              tint = Color(0xFF007ACC)
+              contentDescription = "ইতিহাস আনডু",
+              tint = AkibukiColors.LightPrimary
             )
             Text(
-              text = "হিস্টোরি আনডু (একাধিক স্ট্রোক মুছুন)",
-              fontSize = 15.sp,
+              text = "একাধিক ধাপ আনডু",
+              fontFamily = HindSiliguri,
+              fontSize = 17.sp,
               fontWeight = FontWeight.Bold,
-              color = Color(0xFF0F172A)
+              color = AkibukiColors.LightInk
             )
           }
         },
         text = {
           Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-              text = "আপনি একসাথে পূর্ববর্তী কতটি ড্রয়িং স্ট্রোক মুছতে চান? নিচের অপশনগুলো থেকে বেছে নিন:",
-              fontSize = 12.5.sp,
-              color = Color(0xFF475569)
+              text = "একসাথে কতটি আগের স্ট্রোক মুছতে চান বেছে নিন:",
+              fontFamily = HindSiliguri,
+              fontSize = 13.sp,
+              color = AkibukiColors.LightSecondary
             )
 
             Button(
@@ -1891,9 +2191,13 @@ fun SketchbookAppScreen() {
                 showUndoHistoryDialog = false
               },
               modifier = Modifier.fillMaxWidth(),
-              colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF1F5F9), contentColor = Color(0xFF1E293B))
+              shape = AkibukiRadii.Button,
+              colors = ButtonDefaults.buttonColors(
+                containerColor = AkibukiColors.LightSurfaceSoft,
+                contentColor = AkibukiColors.LightInk
+              )
             ) {
-              Text("↩️ ১টি আগের স্ট্রোক মুছুন (Undo 1)")
+              Text("আগের ১টি স্ট্রোক মুছুন", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
 
             Button(
@@ -1902,9 +2206,13 @@ fun SketchbookAppScreen() {
                 showUndoHistoryDialog = false
               },
               modifier = Modifier.fillMaxWidth(),
-              colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEFF6FF), contentColor = Color(0xFF007ACC))
+              shape = AkibukiRadii.Button,
+              colors = ButtonDefaults.buttonColors(
+                containerColor = AkibukiColors.LightPrimaryContainer,
+                contentColor = AkibukiColors.LightPrimary
+              )
             ) {
-              Text("⏪ আগের ৩টি স্ট্রোক মুছুন (Undo 3)")
+              Text("আগের ৩টি স্ট্রোক মুছুন", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
 
             Button(
@@ -1913,9 +2221,13 @@ fun SketchbookAppScreen() {
                 showUndoHistoryDialog = false
               },
               modifier = Modifier.fillMaxWidth(),
-              colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEFF6FF), contentColor = Color(0xFF007ACC))
+              shape = AkibukiRadii.Button,
+              colors = ButtonDefaults.buttonColors(
+                containerColor = AkibukiColors.LightPrimaryContainer,
+                contentColor = AkibukiColors.LightPrimary
+              )
             ) {
-              Text("⏪ আগের ৫টি স্ট্রোক মুছুন (Undo 5)")
+              Text("আগের ৫টি স্ট্রোক মুছুন", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
 
             Button(
@@ -1924,9 +2236,13 @@ fun SketchbookAppScreen() {
                 showUndoHistoryDialog = false
               },
               modifier = Modifier.fillMaxWidth(),
-              colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEFF6FF), contentColor = Color(0xFF007ACC))
+              shape = AkibukiRadii.Button,
+              colors = ButtonDefaults.buttonColors(
+                containerColor = AkibukiColors.LightPrimaryContainer,
+                contentColor = AkibukiColors.LightPrimary
+              )
             ) {
-              Text("⏮️ আগের ১০টি স্ট্রোক মুছুন (Undo 10)")
+              Text("আগের ১০টি স্ট্রোক মুছুন", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
 
             OutlinedButton(
@@ -1934,13 +2250,15 @@ fun SketchbookAppScreen() {
                 performUndoAllOnActiveLayer()
                 showUndoHistoryDialog = false
               },
+              shape = AkibukiRadii.Button,
               modifier = Modifier.fillMaxWidth()
             ) {
               Text(
-                text = "🗑️ বর্তমান লেয়ারের সব ড্রয়িং মুছুন (Clear Layer)",
-                color = Color(0xFFDC2626),
+                text = "বর্তমান লেয়ারের সব মুছুন",
+                fontFamily = HindSiliguri,
+                color = AkibukiColors.RecordRed,
                 fontWeight = FontWeight.Bold,
-                fontSize = 12.sp
+                fontSize = 13.sp
               )
             }
           }
@@ -1948,7 +2266,7 @@ fun SketchbookAppScreen() {
         confirmButton = {},
         dismissButton = {
           TextButton(onClick = { showUndoHistoryDialog = false }) {
-            Text("বাতিল", color = Color(0xFF64748B))
+            Text("বাতিল", fontFamily = HindSiliguri, fontSize = 13.sp, color = AkibukiColors.LightSecondary)
           }
         }
       )
@@ -1985,6 +2303,31 @@ fun SketchbookAppScreen() {
           }
         },
         onDismiss = { isDraftGalleryOpen = false }
+      )
+    }
+
+    // Settings Bottom Sheet ("সেটিংস")
+    if (isSettingsSheetOpen) {
+      SettingsSheet(
+        isLiveSoundEnabled = isLiveCanvasSoundEnabled,
+        currentCanvasSummary = "${currentCanvasSize.name} • ${paperTexture.title}",
+        draftsCount = savedDrafts.size,
+        exportedVideosCount = exportedVideos.size,
+        onToggleLiveSound = { enabled ->
+          isLiveCanvasSoundEnabled = enabled
+          StudioPreferences.saveLiveCanvasSoundEnabled(context, enabled)
+        },
+        onOpenDrafts = {
+          saveCurrentDraft(false)
+          isDraftGalleryOpen = true
+        },
+        onOpenPaperSettings = {
+          isPaperTextureDialogOpen = true
+        },
+        onOpenCreator = {
+          currentDestination = AppDestination.CREATOR
+        },
+        onDismiss = { isSettingsSheetOpen = false }
       )
     }
   }

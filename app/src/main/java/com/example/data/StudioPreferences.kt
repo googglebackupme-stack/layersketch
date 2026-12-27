@@ -182,6 +182,62 @@ object StudioPreferences {
     }.apply()
   }
 
+  /**
+   * Stores metadata for videos exported by this app into MediaStore ("mahfujdrawing")
+   * so Home can display and share them without requesting READ_MEDIA_VIDEO.
+   */
+  fun loadExportedVideos(context: Context): List<ExportedVideoItem> {
+    val raw = prefs(context).getString("exported_videos_json", null) ?: return emptyList()
+    return try {
+      val arr = org.json.JSONArray(raw)
+      val list = mutableListOf<ExportedVideoItem>()
+      for (i in 0 until arr.length()) {
+        val obj = arr.optJSONObject(i) ?: continue
+        val uri = obj.optString("uri", "")
+        if (uri.isNotBlank()) {
+          list.add(
+            ExportedVideoItem(
+              uriString = uri,
+              title = obj.optString("title", "আঁকিবুঁকি ভিডিও"),
+              timestampMs = obj.optLong("timestampMs", 0L),
+              resolutionLabel = obj.optString("resolution", "1080p"),
+              durationLabel = obj.optString("duration", "")
+            )
+          )
+        }
+      }
+      list.sortedByDescending { it.timestampMs }
+    } catch (_: Exception) {
+      emptyList()
+    }
+  }
+
+  fun addExportedVideo(context: Context, item: ExportedVideoItem) {
+    val updated = (listOf(item) + loadExportedVideos(context).filterNot { it.uriString == item.uriString })
+      .take(40)
+    saveExportedVideos(context, updated)
+  }
+
+  fun removeExportedVideo(context: Context, uriString: String) {
+    val updated = loadExportedVideos(context).filterNot { it.uriString == uriString }
+    saveExportedVideos(context, updated)
+  }
+
+  private fun saveExportedVideos(context: Context, items: List<ExportedVideoItem>) {
+    val arr = org.json.JSONArray()
+    items.forEach { item ->
+      val obj = org.json.JSONObject().apply {
+        put("uri", item.uriString)
+        put("title", item.title)
+        put("timestampMs", item.timestampMs)
+        put("resolution", item.resolutionLabel)
+        put("duration", item.durationLabel)
+      }
+      arr.put(obj)
+    }
+    prefs(context).edit().putString("exported_videos_json", arr.toString()).apply()
+  }
+
   private inline fun <reified T : Enum<T>> enumOrDefault(raw: String?, default: T): T {
     if (raw.isNullOrBlank()) return default
     return try {
@@ -191,3 +247,11 @@ object StudioPreferences {
     }
   }
 }
+
+data class ExportedVideoItem(
+  val uriString: String,
+  val title: String,
+  val timestampMs: Long,
+  val resolutionLabel: String,
+  val durationLabel: String = ""
+)

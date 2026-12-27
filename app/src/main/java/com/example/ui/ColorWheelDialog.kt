@@ -14,19 +14,29 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -45,11 +55,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
+import com.example.ui.theme.AkibukiColors
+import com.example.ui.theme.AkibukiRadii
+import com.example.ui.theme.HindSiliguri
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ColorWheelDialog(
   initialColor: Color,
@@ -77,14 +90,14 @@ fun ColorWheelDialog(
   }
 
   val quickSwatches = listOf(
-    Color(0xFF222833), // 2B Graphite Black
+    Color(0xFF17352B), // Deep Ink Green
     Color(0xFF0C0F15), // Deep Black
     Color(0xFF5E6774), // Graphite Grey
     Color(0xFFFFFFFF), // White
-    Color(0xFF00FFCC), // Neon Cyan Glow
-    Color(0xFFFF007F), // Neon Pink Glow
-    Color(0xFF39FF14), // Neon Electric Lime
-    Color(0xFFE11D48), // Watercolor Rose Wash
+    Color(0xFF0E6B4F), // Primary Green
+    Color(0xFFD97706), // Amber
+    Color(0xFF39FF14), // Electric Lime
+    Color(0xFFE11D48), // Rose Wash
     Color(0xFFEF4444), // Red
     Color(0xFFF97316), // Orange
     Color(0xFFEAB308), // Yellow
@@ -95,31 +108,48 @@ fun ColorWheelDialog(
     Color(0xFF78350F)  // Brown
   )
 
-  Dialog(onDismissRequest = onDismiss) {
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    sheetState = sheetState,
+    shape = AkibukiRadii.SheetTop,
+    containerColor = AkibukiColors.LightBackground,
+    contentColor = AkibukiColors.LightInk
+  ) {
     Column(
       modifier = Modifier
-        .width(326.dp)
-        .clip(RoundedCornerShape(16.dp))
-        .background(Color.White)
-        .border(1.dp, Color(0xFFD1D5DB), RoundedCornerShape(16.dp))
-        .padding(16.dp),
+        .fillMaxWidth()
+        .verticalScroll(rememberScrollState())
+        .navigationBarsPadding()
+        .padding(horizontal = 16.dp)
+        .padding(bottom = 16.dp),
       horizontalAlignment = Alignment.CenterHorizontally
     ) {
-      Text(
-        text = "Color Wheel / কালার সিলেক্টর",
-        fontSize = 15.sp,
-        fontWeight = FontWeight.Bold,
-        color = Color(0xFF1E293B)
-      )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+      ) {
+        Text(
+          text = "রঙ বাছাই করুন",
+          fontFamily = HindSiliguri,
+          fontSize = 17.sp,
+          fontWeight = FontWeight.Bold,
+          color = AkibukiColors.LightInk
+        )
+        IconButton(onClick = onDismiss) {
+          Icon(Icons.Default.Close, contentDescription = "বন্ধ করুন", tint = AkibukiColors.LightSecondary)
+        }
+      }
 
-      Spacer(modifier = Modifier.height(10.dp))
+      Spacer(modifier = Modifier.height(8.dp))
 
       // Interactive Rainbow Color Wheel
-      Box(modifier = Modifier.size(184.dp), contentAlignment = Alignment.Center) {
+      Box(modifier = Modifier.size(196.dp), contentAlignment = Alignment.Center) {
         Canvas(
           modifier = Modifier
-            .fillMaxWidth()
-            .height(184.dp)
+            .size(196.dp)
             .pointerInput(Unit) {
               detectDragGestures { change, _ ->
                 val center = Offset(size.width / 2f, size.height / 2f)
@@ -139,7 +169,7 @@ fun ColorWheelDialog(
               }
             }
         ) {
-          val radius = size.minDimension / 2f - 16f
+          val radius = size.minDimension / 2f - 20f
           val center = Offset(size.width / 2f, size.height / 2f)
           drawCircle(
             brush = Brush.sweepGradient(
@@ -148,29 +178,29 @@ fun ColorWheelDialog(
             ),
             radius = radius,
             center = center,
-            style = Stroke(width = 28f)
+            style = Stroke(width = 32f)
           )
           val rad = Math.toRadians(hue.toDouble())
           val handleX = center.x + cos(rad).toFloat() * radius
           val handleY = center.y + sin(rad).toFloat() * radius
-          drawCircle(color = Color.White, radius = 12f, center = Offset(handleX, handleY))
-          drawCircle(color = Color.Black, radius = 12f, center = Offset(handleX, handleY), style = Stroke(width = 2f))
+          drawCircle(color = Color.White, radius = 14f, center = Offset(handleX, handleY))
+          drawCircle(color = AkibukiColors.LightInk, radius = 14f, center = Offset(handleX, handleY), style = Stroke(width = 2.5f))
         }
 
         // Center Live Color Circle
         Box(
           modifier = Modifier
-            .size(60.dp)
+            .size(64.dp)
             .clip(CircleShape)
             .background(currentColor)
             .border(3.dp, Color.White, CircleShape)
-            .border(1.dp, Color(0xFFCBD5E1), CircleShape)
+            .border(1.dp, AkibukiColors.LightBorder, CircleShape)
         )
       }
 
-      Spacer(modifier = Modifier.height(8.dp))
+      Spacer(modifier = Modifier.height(12.dp))
 
-      // HEX Color Code Input
+      // Color Code Input
       OutlinedTextField(
         value = hexInput,
         onValueChange = { raw ->
@@ -193,18 +223,24 @@ fun ColorWheelDialog(
             hexError = false
           }
         },
-        label = { Text("HEX Code (e.g. #0284C7)", fontSize = 11.sp) },
+        label = { Text("রঙ কোড (যেমন #0E6B4F)", fontFamily = HindSiliguri, fontSize = 12.sp) },
         isError = hexError,
         singleLine = true,
+        shape = AkibukiRadii.Chip,
+        colors = OutlinedTextFieldDefaults.colors(
+          focusedBorderColor = AkibukiColors.LightPrimary,
+          focusedLabelColor = AkibukiColors.LightPrimary,
+          cursorColor = AkibukiColors.LightPrimary
+        ),
         modifier = Modifier.fillMaxWidth()
       )
 
-      Spacer(modifier = Modifier.height(8.dp))
+      Spacer(modifier = Modifier.height(12.dp))
 
       // Saturation Slider
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text("Saturation / গাঢ়ত্ব", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF64748B))
-        Text("${(saturation * 100).toInt()}%", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF007ACC))
+        Text("গাঢ়ত্ব", fontFamily = HindSiliguri, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AkibukiColors.LightSecondary)
+        Text("${toBanglaDigits((saturation * 100).toInt())}%", fontFamily = HindSiliguri, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AkibukiColors.LightPrimary)
       }
       Slider(
         value = saturation,
@@ -213,14 +249,18 @@ fun ColorWheelDialog(
           syncHexFromHsv()
         },
         valueRange = 0f..1f,
-        colors = SliderDefaults.colors(thumbColor = Color(0xFF007ACC), activeTrackColor = Color(0xFF007ACC)),
-        modifier = Modifier.fillMaxWidth().height(24.dp)
+        colors = SliderDefaults.colors(
+          thumbColor = AkibukiColors.LightPrimary,
+          activeTrackColor = AkibukiColors.LightPrimary,
+          inactiveTrackColor = AkibukiColors.LightBorder
+        ),
+        modifier = Modifier.fillMaxWidth()
       )
 
       // Brightness / Value Slider
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text("Brightness / উজ্জ্বলতা", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF64748B))
-        Text("${(value * 100).toInt()}%", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF007ACC))
+        Text("উজ্জ্বলতা", fontFamily = HindSiliguri, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AkibukiColors.LightSecondary)
+        Text("${toBanglaDigits((value * 100).toInt())}%", fontFamily = HindSiliguri, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AkibukiColors.LightPrimary)
       }
       Slider(
         value = value,
@@ -229,32 +269,38 @@ fun ColorWheelDialog(
           syncHexFromHsv()
         },
         valueRange = 0.05f..1.0f,
-        colors = SliderDefaults.colors(thumbColor = Color(0xFF007ACC), activeTrackColor = Color(0xFF007ACC)),
-        modifier = Modifier.fillMaxWidth().height(24.dp)
+        colors = SliderDefaults.colors(
+          thumbColor = AkibukiColors.LightPrimary,
+          activeTrackColor = AkibukiColors.LightPrimary,
+          inactiveTrackColor = AkibukiColors.LightBorder
+        ),
+        modifier = Modifier.fillMaxWidth()
       )
 
-      // Recent Colors History (persisted across sessions)
+      // Recent Colors History
       if (recentColors.isNotEmpty()) {
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-          text = "Recent / সাম্প্রতিক রঙ",
-          fontSize = 10.5.sp,
+          text = "সাম্প্রতিক রঙ",
+          fontFamily = HindSiliguri,
+          fontSize = 12.sp,
           fontWeight = FontWeight.Bold,
-          color = Color(0xFF334155),
+          color = AkibukiColors.LightInk,
           modifier = Modifier.fillMaxWidth()
         )
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(6.dp))
         LazyRow(
           modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(6.dp)
+          horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
           items(recentColors.take(10)) { color ->
             Box(
               modifier = Modifier
-                .size(28.dp)
+                .minimumInteractiveComponentSize()
+                .size(34.dp)
                 .clip(CircleShape)
                 .background(color)
-                .border(1.5.dp, Color(0xFF94A3B8), CircleShape)
+                .border(1.5.dp, AkibukiColors.LightBorder, CircleShape)
                 .clickable {
                   onColorSelected(color)
                   onDismiss()
@@ -266,51 +312,64 @@ fun ColorWheelDialog(
 
       Spacer(modifier = Modifier.height(10.dp))
 
-      // Quick Artist Swatches
-      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        quickSwatches.take(8).forEach { color ->
-          Box(
-            modifier = Modifier
-              .size(28.dp)
-              .clip(CircleShape)
-              .background(color)
-              .border(1.dp, Color(0xFFD1D5DB), CircleShape)
-              .clickable {
-                onColorSelected(color)
-                onDismiss()
-              }
-          )
-        }
-      }
+      Text(
+        text = "দ্রুত রঙ",
+        fontFamily = HindSiliguri,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Bold,
+        color = AkibukiColors.LightInk,
+        modifier = Modifier.fillMaxWidth()
+      )
       Spacer(modifier = Modifier.height(6.dp))
-      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        quickSwatches.drop(8).forEach { color ->
-          Box(
-            modifier = Modifier
-              .size(28.dp)
-              .clip(CircleShape)
-              .background(color)
-              .border(1.dp, Color(0xFFD1D5DB), CircleShape)
-              .clickable {
-                onColorSelected(color)
-                onDismiss()
-              }
-          )
+
+      // Quick Artist Swatches
+      quickSwatches.chunked(6).forEach { rowColors ->
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+          rowColors.forEach { color ->
+            Box(
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(color)
+                .border(1.dp, AkibukiColors.LightBorder, CircleShape)
+                .clickable {
+                  onColorSelected(color)
+                  onDismiss()
+                }
+            )
+          }
+          repeat(6 - rowColors.size) {
+            Spacer(modifier = Modifier.size(48.dp))
+          }
         }
       }
 
-      Spacer(modifier = Modifier.height(12.dp))
+      Spacer(modifier = Modifier.height(16.dp))
 
       Button(
         onClick = {
           onColorSelected(currentColor)
           onDismiss()
         },
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007ACC)),
-        shape = RoundedCornerShape(10.dp)
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(min = 48.dp),
+        colors = ButtonDefaults.buttonColors(
+          containerColor = AkibukiColors.LightPrimary,
+          contentColor = Color.White
+        ),
+        shape = AkibukiRadii.Button
       ) {
-        Text("Apply Color / নির্বাচন করুন", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+        Text(
+          "রঙ নির্বাচন করুন",
+          fontFamily = HindSiliguri,
+          fontSize = 14.sp,
+          fontWeight = FontWeight.Bold
+        )
       }
     }
   }

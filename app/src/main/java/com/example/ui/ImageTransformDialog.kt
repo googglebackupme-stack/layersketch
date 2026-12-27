@@ -1,8 +1,7 @@
 package com.example.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,21 +9,27 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Transform
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,9 +38,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import com.example.model.Layer
+import com.example.ui.theme.AkibukiColors
+import com.example.ui.theme.AkibukiRadii
+import com.example.ui.theme.HindSiliguri
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ImageTransformDialog(
   layer: Layer,
@@ -44,14 +52,26 @@ fun ImageTransformDialog(
   onUpdateTransform: (offsetX: Float, offsetY: Float, scale: Float, rotation: Float) -> Unit,
   onDismiss: () -> Unit
 ) {
-  Dialog(onDismissRequest = onDismiss) {
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val sliderColors = SliderDefaults.colors(
+    thumbColor = AkibukiColors.LightPrimary,
+    activeTrackColor = AkibukiColors.LightPrimary,
+    inactiveTrackColor = AkibukiColors.LightBorder
+  )
+
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    sheetState = sheetState,
+    shape = AkibukiRadii.SheetTop,
+    containerColor = AkibukiColors.LightBackground,
+    contentColor = AkibukiColors.LightInk
+  ) {
     Column(
       modifier = Modifier
-        .width(340.dp)
-        .clip(RoundedCornerShape(16.dp))
-        .background(Color.White)
-        .border(1.dp, Color(0xFFD1D5DB), RoundedCornerShape(16.dp))
-        .padding(16.dp),
+        .fillMaxWidth()
+        .navigationBarsPadding()
+        .padding(horizontal = 16.dp)
+        .padding(bottom = 16.dp),
       horizontalAlignment = Alignment.CenterHorizontally
     ) {
       // Header
@@ -60,134 +80,150 @@ fun ImageTransformDialog(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
       ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          Icon(Icons.Default.Transform, contentDescription = "Transform", tint = Color(0xFF007ACC))
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+          Box(
+            modifier = Modifier
+              .size(44.dp)
+              .clip(AkibukiRadii.Chip)
+              .background(AkibukiColors.LightPrimaryContainer),
+            contentAlignment = Alignment.Center
+          ) {
+            Icon(
+              Icons.Default.Transform,
+              contentDescription = "ছবি সাজান",
+              tint = AkibukiColors.LightPrimary
+            )
+          }
           Text(
-            text = "ছবি ট্রান্সফর্ম ও পজিশন",
-            fontSize = 15.sp,
+            text = "ছবির আকার ও অবস্থান",
+            fontFamily = HindSiliguri,
+            fontSize = 17.sp,
             fontWeight = FontWeight.Bold,
-            color = Color(0xFF1E293B)
+            color = AkibukiColors.LightInk
           )
         }
-        Text(
-          text = "✕",
-          fontSize = 16.sp,
-          color = Color(0xFF94A3B8),
-          modifier = Modifier.clickable(onClick = onDismiss).padding(4.dp)
-        )
+        IconButton(onClick = onDismiss) {
+          Icon(
+            Icons.Default.Close,
+            contentDescription = "বন্ধ করুন",
+            tint = AkibukiColors.LightSecondary
+          )
+        }
       }
 
-      Spacer(modifier = Modifier.height(12.dp))
+      Spacer(modifier = Modifier.height(16.dp))
 
-      // 1. Scale / সাইজ ছোট-বড় করুন
+      // 1. Scale
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text("সাইজ (Scale):", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF475569))
-        Text("${(layer.imageScale * 100).toInt()}%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF007ACC))
+        Text("ছবির আকার", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AkibukiColors.LightInk)
+        Text("${toBanglaDigits((layer.imageScale * 100).toInt())}%", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AkibukiColors.LightPrimary)
       }
       Slider(
         value = layer.imageScale,
-        onValueChange = {
-          onUpdateTransform(layer.imageOffsetX, layer.imageOffsetY, it, layer.imageRotation)
-        },
+        onValueChange = { onUpdateTransform(layer.imageOffsetX, layer.imageOffsetY, it, layer.imageRotation) },
         valueRange = 0.15f..3.0f,
-        colors = SliderDefaults.colors(thumbColor = Color(0xFF007ACC), activeTrackColor = Color(0xFF007ACC)),
-        modifier = Modifier.fillMaxWidth().height(26.dp)
+        colors = sliderColors,
+        modifier = Modifier.fillMaxWidth()
       )
 
       Spacer(modifier = Modifier.height(8.dp))
 
-      // 2. Position X (বামে - ডানে সরান)
+      // 2. Position X
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text("বামে - ডানে পজিশন (X):", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF475569))
-        Text("${layer.imageOffsetX.toInt()} px", fontSize = 11.sp, color = Color(0xFF64748B))
+        Text("বামে–ডানে অবস্থান", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AkibukiColors.LightInk)
+        Text("${toBanglaDigits(layer.imageOffsetX.toInt())} পিক্সেল", fontFamily = HindSiliguri, fontSize = 12.sp, color = AkibukiColors.LightSecondary)
       }
       Slider(
         value = layer.imageOffsetX,
-        onValueChange = {
-          onUpdateTransform(it, layer.imageOffsetY, layer.imageScale, layer.imageRotation)
-        },
+        onValueChange = { onUpdateTransform(it, layer.imageOffsetY, layer.imageScale, layer.imageRotation) },
         valueRange = -paperWidth / 1.5f..paperWidth / 1.5f,
-        colors = SliderDefaults.colors(thumbColor = Color(0xFF007ACC), activeTrackColor = Color(0xFF007ACC)),
-        modifier = Modifier.fillMaxWidth().height(26.dp)
+        colors = sliderColors,
+        modifier = Modifier.fillMaxWidth()
       )
 
       Spacer(modifier = Modifier.height(8.dp))
 
-      // 3. Position Y (উপরে - নিচে সরান)
+      // 3. Position Y
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text("উপরে - নিচে পজিশন (Y):", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF475569))
-        Text("${layer.imageOffsetY.toInt()} px", fontSize = 11.sp, color = Color(0xFF64748B))
+        Text("উপরে–নিচে অবস্থান", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AkibukiColors.LightInk)
+        Text("${toBanglaDigits(layer.imageOffsetY.toInt())} পিক্সেল", fontFamily = HindSiliguri, fontSize = 12.sp, color = AkibukiColors.LightSecondary)
       }
       Slider(
         value = layer.imageOffsetY,
-        onValueChange = {
-          onUpdateTransform(layer.imageOffsetX, it, layer.imageScale, layer.imageRotation)
-        },
+        onValueChange = { onUpdateTransform(layer.imageOffsetX, it, layer.imageScale, layer.imageRotation) },
         valueRange = -paperHeight / 1.5f..paperHeight / 1.5f,
-        colors = SliderDefaults.colors(thumbColor = Color(0xFF007ACC), activeTrackColor = Color(0xFF007ACC)),
-        modifier = Modifier.fillMaxWidth().height(26.dp)
+        colors = sliderColors,
+        modifier = Modifier.fillMaxWidth()
       )
 
       Spacer(modifier = Modifier.height(8.dp))
 
-      // 4. Rotation / ঘোরান
+      // 4. Rotation
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text("ঘোরান (Rotation):", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF475569))
-        Text("${layer.imageRotation.toInt()}°", fontSize = 11.sp, color = Color(0xFF64748B))
+        Text("ঘোরানো", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AkibukiColors.LightInk)
+        Text("${toBanglaDigits(layer.imageRotation.toInt())}°", fontFamily = HindSiliguri, fontSize = 12.sp, color = AkibukiColors.LightSecondary)
       }
       Slider(
         value = layer.imageRotation,
-        onValueChange = {
-          onUpdateTransform(layer.imageOffsetX, layer.imageOffsetY, layer.imageScale, it)
-        },
+        onValueChange = { onUpdateTransform(layer.imageOffsetX, layer.imageOffsetY, layer.imageScale, it) },
         valueRange = -180f..180f,
-        colors = SliderDefaults.colors(thumbColor = Color(0xFF007ACC), activeTrackColor = Color(0xFF007ACC)),
-        modifier = Modifier.fillMaxWidth().height(26.dp)
+        colors = sliderColors,
+        modifier = Modifier.fillMaxWidth()
       )
 
-      Spacer(modifier = Modifier.height(14.dp))
+      Spacer(modifier = Modifier.height(16.dp))
 
-      // Preset Quick Actions: Center / Fit / Reset
+      // Preset Quick Actions: Reset / Fit / Done
       Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
       ) {
         OutlinedButton(
-          onClick = {
-            // Reset to Center
-            onUpdateTransform(0f, 0f, 1.0f, 0f)
-          },
-          modifier = Modifier.weight(1f).height(36.dp),
-          shape = RoundedCornerShape(6.dp)
+          onClick = { onUpdateTransform(0f, 0f, 1.0f, 0f) },
+          modifier = Modifier
+            .weight(1f)
+            .heightIn(min = 48.dp),
+          shape = AkibukiRadii.Button,
+          border = BorderStroke(1.dp, AkibukiColors.LightBorder)
         ) {
-          Icon(Icons.Default.Refresh, contentDescription = "Reset", modifier = Modifier.size(12.dp))
-          Spacer(modifier = Modifier.width(2.dp))
-          Text("রিসেট", fontSize = 11.sp)
+          Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp), tint = AkibukiColors.LightInk)
+          Spacer(modifier = Modifier.width(4.dp))
+          Text("রিসেট", fontFamily = HindSiliguri, fontSize = 12.sp, color = AkibukiColors.LightInk)
         }
 
         OutlinedButton(
           onClick = {
-            // Fit to canvas
             val scale = (paperWidth / (layer.imageOriginalWidth.takeIf { it > 0 } ?: paperWidth)).coerceAtMost(
               paperHeight / (layer.imageOriginalHeight.takeIf { it > 0 } ?: paperHeight)
             )
             onUpdateTransform(0f, 0f, scale, 0f)
           },
-          modifier = Modifier.weight(1.2f).height(36.dp),
-          shape = RoundedCornerShape(6.dp)
+          modifier = Modifier
+            .weight(1.2f)
+            .heightIn(min = 48.dp),
+          shape = AkibukiRadii.Button,
+          border = BorderStroke(1.dp, AkibukiColors.LightPrimary)
         ) {
-          Icon(Icons.Default.CropFree, contentDescription = "Fit", modifier = Modifier.size(12.dp))
-          Spacer(modifier = Modifier.width(2.dp))
-          Text("ক্যানভাসে ফিট", fontSize = 11.sp)
+          Icon(Icons.Default.CropFree, contentDescription = null, modifier = Modifier.size(16.dp), tint = AkibukiColors.LightPrimary)
+          Spacer(modifier = Modifier.width(4.dp))
+          Text("ফিট", fontFamily = HindSiliguri, fontSize = 12.sp, color = AkibukiColors.LightPrimary)
         }
 
         Button(
           onClick = onDismiss,
-          modifier = Modifier.weight(1f).height(36.dp),
-          colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007ACC)),
-          shape = RoundedCornerShape(6.dp)
+          modifier = Modifier
+            .weight(1.1f)
+            .heightIn(min = 48.dp),
+          colors = ButtonDefaults.buttonColors(
+            containerColor = AkibukiColors.LightPrimary,
+            contentColor = Color.White
+          ),
+          shape = AkibukiRadii.Button
         ) {
-          Text("সম্পন্ন", fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Bold)
+          Text("সম্পন্ন", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         }
       }
     }

@@ -263,12 +263,12 @@ object SelectionTransformEngine {
       if (mode == SelectionMode.RECTANGLE) {
         val r = rectFromDrag(session.pathPoints.first(), session.pathPoints.last())
         ds.drawRect(
-          color = Color(0xFF0284C7).copy(alpha = 0.12f),
+          color = Color(0xFF0E6B4F).copy(alpha = 0.12f),
           topLeft = r.topLeft,
           size = r.size
         )
         ds.drawRect(
-          color = Color(0xFF0284C7),
+          color = Color(0xFF0E6B4F),
           topLeft = r.topLeft,
           size = r.size,
           style = Stroke(width = 2.2f * invZ, pathEffect = dash)
@@ -281,8 +281,8 @@ object SelectionTransformEngine {
           }
           close()
         }
-        ds.drawPath(path, Color(0xFF0284C7).copy(alpha = 0.11f))
-        ds.drawPath(path, Color(0xFF0284C7), style = Stroke(width = 2.2f * invZ, pathEffect = dash))
+        ds.drawPath(path, Color(0xFF0E6B4F).copy(alpha = 0.11f))
+        ds.drawPath(path, Color(0xFF0E6B4F), style = Stroke(width = 2.2f * invZ, pathEffect = dash))
       }
       return
     }
@@ -310,7 +310,7 @@ object SelectionTransformEngine {
         style = Stroke(width = 4.0f * invZ)
       )
       drawRect(
-        color = Color(0xFF0284C7),
+        color = Color(0xFF0E6B4F),
         topLeft = topLeft,
         size = boxSize,
         style = Stroke(width = 2.2f * invZ, pathEffect = dash)
@@ -319,9 +319,9 @@ object SelectionTransformEngine {
       // Rotation stem + knob
       val topCenter = Offset(cx, cy - halfH)
       val rotCenter = Offset(cx, cy - halfH - rotStem)
-      drawLine(Color(0xFF7C3AED), topCenter, rotCenter, strokeWidth = 2.2f * invZ)
+      drawLine(Color(0xFFD97706), topCenter, rotCenter, strokeWidth = 2.2f * invZ)
       drawCircle(Color.White, radius = handleR * 1.15f, center = rotCenter)
-      drawCircle(Color(0xFF7C3AED), radius = handleR * 0.9f, center = rotCenter)
+      drawCircle(Color(0xFFD97706), radius = handleR * 0.9f, center = rotCenter)
 
       // 4 Corner scale handles
       val corners = listOf(
@@ -332,7 +332,7 @@ object SelectionTransformEngine {
       )
       for (corner in corners) {
         drawCircle(Color.White, radius = handleR * 1.1f, center = corner)
-        drawCircle(Color(0xFF0284C7), radius = handleR * 0.8f, center = corner)
+        drawCircle(Color(0xFF0E6B4F), radius = handleR * 0.8f, center = corner)
       }
     }
   }
