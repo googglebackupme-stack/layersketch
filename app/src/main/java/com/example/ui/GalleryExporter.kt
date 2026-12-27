@@ -1024,7 +1024,8 @@ object GalleryExporter {
               1.0f,
               paperTexture,
               eraseAsClear = false,
-              eraserColor = bgColor
+              eraserColor = bgColor,
+              lastStrokeReveal = if (sample.activePartialStroke != null) sample.activeStrokeReveal else 1.0f
             )
 
             if (studioEffects.enableWetInkSheen) {
@@ -1379,10 +1380,13 @@ object GalleryExporter {
     layerAlpha: Float = 1.0f,
     paperTexture: com.example.model.PaperTextureType = com.example.model.PaperTextureType.COLD_PRESS,
     eraseAsClear: Boolean = false,
-    eraserColor: Int = android.graphics.Color.WHITE
+    eraserColor: Int = android.graphics.Color.WHITE,
+    lastStrokeReveal: Float = 1.0f
   ) {
     val strokesToDraw = strokes.take(count)
-    for (stroke in strokesToDraw) {
+    val lastIdx = strokesToDraw.lastIndex
+    for ((idx, stroke) in strokesToDraw.withIndex()) {
+      val rev = if (idx == lastIdx) lastStrokeReveal else 1.0f
       RealisticPencilEngine.drawStroke(
         canvas = canvas,
         stroke = stroke,
@@ -1390,7 +1394,8 @@ object GalleryExporter {
         layerAlpha = layerAlpha,
         paperTexture = paperTexture,
         eraseAsClear = eraseAsClear,
-        eraserColor = eraserColor
+        eraserColor = eraserColor,
+        fillReveal = rev
       )
     }
   }

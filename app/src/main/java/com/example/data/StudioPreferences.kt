@@ -214,6 +214,46 @@ object StudioPreferences {
     return prefs(context).getString("post_text_pack_$safeKey", null)
   }
 
+  // Phase 1: Brush favorites, recent 8 brushes, custom brushes, favorite gradients & predictive stroke
+  fun loadFavoriteBrushCodes(context: Context): List<String> {
+    val raw = prefs(context).getString("favorite_brush_codes_csv", null) ?: return emptyList()
+    return raw.split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct()
+  }
+
+  fun saveFavoriteBrushCodes(context: Context, codes: List<String>) {
+    prefs(context).edit().putString("favorite_brush_codes_csv", codes.distinct().joinToString(",")).apply()
+  }
+
+  fun loadRecentBrushCodes(context: Context): List<String> {
+    val raw = prefs(context).getString("recent_brush_codes_csv", null) ?: return emptyList()
+    return raw.split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct().take(8)
+  }
+
+  fun saveRecentBrushCodes(context: Context, codes: List<String>) {
+    prefs(context).edit().putString("recent_brush_codes_csv", codes.distinct().take(8).joinToString(",")).apply()
+  }
+
+  fun loadCustomBrushesJson(context: Context): String? =
+    prefs(context).getString("custom_brushes_json", null)
+
+  fun saveCustomBrushesJson(context: Context, json: String) {
+    prefs(context).edit().putString("custom_brushes_json", json).apply()
+  }
+
+  fun loadFavoriteGradientsJson(context: Context): String? =
+    prefs(context).getString("favorite_gradients_json", null)
+
+  fun saveFavoriteGradientsJson(context: Context, json: String) {
+    prefs(context).edit().putString("favorite_gradients_json", json).apply()
+  }
+
+  fun loadPredictiveStrokeEnabled(context: Context): Boolean =
+    prefs(context).getBoolean("predictive_stroke_enabled", true)
+
+  fun savePredictiveStrokeEnabled(context: Context, enabled: Boolean) {
+    prefs(context).edit().putBoolean("predictive_stroke_enabled", enabled).apply()
+  }
+
   /**
    * Stores metadata for videos exported by this app into MediaStore ("mahfujdrawing")
    * so Home can display and share them without requesting READ_MEDIA_VIDEO.

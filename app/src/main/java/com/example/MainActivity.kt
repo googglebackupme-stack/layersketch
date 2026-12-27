@@ -117,10 +117,24 @@ import com.example.ui.SettingsSheet
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.alpha
+import com.example.model.ActiveCanvasTool
+import com.example.model.BrushParamSnapshot
+import com.example.model.CustomBrushPreset
+import com.example.model.FavoriteGradientPreset
+import com.example.model.FloodFillConfig
+import com.example.model.GradientFillConfig
+import com.example.model.GuideType
+import com.example.model.PrecisionGuideState
+import com.example.ui.BrushImportResult
 import com.example.ui.ColorQuickSheet
 import com.example.ui.CreatorExportRequest
 import com.example.ui.CreatorStudioScreen
+import com.example.ui.CustomBrushEditorDialog
+import com.example.ui.CustomBrushManager
 import com.example.ui.EraserQuickSheet
+import com.example.ui.FillToolEngine
+import com.example.ui.FloodFillSettingsSheet
+import com.example.ui.GradientFillSettingsSheet
 import com.example.ui.MoreToolsBottomSheet
 import com.example.ui.SizeQuickSheet
 import com.example.ui.theme.AkibukiColors
@@ -193,6 +207,72 @@ fun SketchbookAppScreen() {
   var brushSize by remember { mutableFloatStateOf(4.0f) }
   var brushOpacity by remember { mutableFloatStateOf(1.0f) }
   var isEraser by remember { mutableStateOf(false) }
+
+  // Phase 1 State: Fill tools, Precision Guides, Predictive Stroke, Favorites/Recent & Custom Brushes
+  var activeCanvasTool by remember { mutableStateOf(ActiveCanvasTool.BRUSH) }
+  var floodFillConfig by remember { mutableStateOf(FloodFillConfig()) }
+  var gradientFillConfig by remember { mutableStateOf(GradientFillConfig()) }
+  var favoriteGradients by remember { mutableStateOf(CustomBrushManager.loadFavoriteGradients(context)) }
+  var isFloodFillSheetOpen by remember { mutableStateOf(false) }
+  var isGradientSheetOpen by remember { mutableStateOf(false) }
+  var gradientStopColorPickerSlot by remember { mutableStateOf<Int?>(null) }
+  var isFillingProgress by remember { mutableStateOf(false) }
+
+  var guideState by remember { mutableStateOf(PrecisionGuideState()) }
+  var predictiveStrokeEnabled by remember { mutableStateOf(StudioPreferences.loadPredictiveStrokeEnabled(context)) }
+
+  var favoriteBrushCodes by remember { mutableStateOf(CustomBrushManager.loadFavoriteCodes(context)) }
+  var recentBrushCodes by remember { mutableStateOf(CustomBrushManager.loadRecentCodes(context)) }
+  var customBrushes by remember { mutableStateOf(CustomBrushManager.loadCustomBrushes(context)) }
+  var editingCustomBrush by remember { mutableStateOf<CustomBrushPreset?>(null) }
+  var editingCustomBrushExists by remember { mutableStateOf(false) }
+  var isCustomBrushEditorOpen by remember { mutableStateOf(false) }
+
+  val activeBrushSnapshot = customBrushes.firstOrNull { it.id == activePencil.code }?.params
+    ?: BrushParamSnapshot.fromGrade(activePencil)
+
+  // System document pickers for validated Custom Brush JSON Export/Import (zero broad permissions)
+  val exportBrushesLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("application/json")
+  ) { uri ->
+    if (uri != null) {
+      try {
+        val json = CustomBrushManager.exportBrushesToJson(customBrushes)
+        context.contentResolver.openOutputStream(uri)?.use { out ->
+          out.write(json.toByteArray(Charsets.UTF_8))
+        }
+        Toast.makeText(context, "ব্রাশ ব্যাকআপ JSON সেভ হয়েছে", Toast.LENGTH_SHORT).show()
+      } catch (_: Exception) {
+        Toast.makeText(context, "ফাইল সেভ করা যায়নি। আবার চেষ্টা করুন।", Toast.LENGTH_SHORT).show()
+      }
+    }
+  }
+  val importBrushesLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument()
+  ) { uri ->
+    if (uri != null) {
+      try {
+        val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+        when (val result = CustomBrushManager.importBrushesFromJson(raw)) {
+          is BrushImportResult.Success -> {
+            val merged = customBrushes + result.brushes
+            customBrushes = merged
+            CustomBrushManager.saveCustomBrushes(context, merged)
+            Toast.makeText(
+              context,
+              "${com.example.ui.toBanglaDigits(result.brushes.size)}টি ব্রাশ সফলভাবে যোগ হয়েছে",
+              Toast.LENGTH_SHORT
+            ).show()
+          }
+          is BrushImportResult.Error -> {
+            Toast.makeText(context, result.messageBn, Toast.LENGTH_LONG).show()
+          }
+        }
+      } catch (_: Exception) {
+        Toast.makeText(context, "ফাইলটি পড়া যায়নি। সঠিক JSON ব্রাশ ফাইল দিন।", Toast.LENGTH_LONG).show()
+      }
+    }
+  }
 
   // Pan / Move Canvas Mode
   var isPanMode by remember { mutableStateOf(false) }
@@ -437,7 +517,30 @@ fun SketchbookAppScreen() {
           )
           undone = true
         } else if (item.stroke != null) {
-          if (!item.isErased) {
+          if (!item.isErased && item.replacedOriginalStroke != null) {
+            // Predictive Stroke Undo (Step 1): replace crisp shape with the exact original rough stroke!
+            val idx = targetL.strokes.indexOfFirst { it.id == item.stroke.id }
+            if (idx >= 0) {
+              targetL.strokes[idx] = item.replacedOriginalStroke
+            } else {
+              targetL.strokes.add(item.replacedOriginalStroke)
+            }
+            if (isLiveRecording && item.layerId == recTargetLayerId) {
+              val recIdx = recordedStrokesForTarget.indexOfFirst { it.id == item.stroke.id }
+              if (recIdx >= 0) recordedStrokesForTarget[recIdx] = item.replacedOriginalStroke
+            }
+            redoStack.add(
+              UndoActionItem(
+                layerId = item.layerId,
+                stroke = item.stroke,
+                isErased = false,
+                replacedOriginalStroke = item.replacedOriginalStroke
+              )
+            )
+            // Keep original rough stroke on undoStack so 2nd undo removes it completely
+            undoStack.add(UndoActionItem(item.layerId, item.replacedOriginalStroke, isErased = false))
+            undone = true
+          } else if (!item.isErased) {
             // ড্রয়িং স্ট্রোক মুছে ফেলা (Undo Draw)
             val removed = targetL.strokes.removeAll { it.id == item.stroke.id }
             if (!removed && targetL.strokes.isNotEmpty()) {
@@ -531,7 +634,31 @@ fun SketchbookAppScreen() {
             )
           )
         } else if (item.stroke != null) {
-          if (!item.isErased) {
+          if (!item.isErased && item.replacedOriginalStroke != null) {
+            // Predictive Stroke Redo: swap raw rough stroke back to crisp recognized shape
+            val idx = targetL.strokes.indexOfFirst { it.id == item.replacedOriginalStroke.id }
+            if (idx >= 0) {
+              targetL.strokes[idx] = item.stroke
+            } else {
+              targetL.strokes.add(item.stroke)
+            }
+            if (isLiveRecording && item.layerId == recTargetLayerId) {
+              val recIdx = recordedStrokesForTarget.indexOfFirst { it.id == item.replacedOriginalStroke.id }
+              if (recIdx >= 0) recordedStrokesForTarget[recIdx] = item.stroke else recordedStrokesForTarget.add(item.stroke)
+            }
+            // Drop redundant raw undo entry directly beneath so 1 undo goes back to raw again
+            if (undoStack.isNotEmpty() && undoStack.last().stroke?.id == item.replacedOriginalStroke.id && undoStack.last().replacedOriginalStroke == null) {
+              undoStack.removeLast()
+            }
+            undoStack.add(
+              UndoActionItem(
+                layerId = item.layerId,
+                stroke = item.stroke,
+                isErased = false,
+                replacedOriginalStroke = item.replacedOriginalStroke
+              )
+            )
+          } else if (!item.isErased) {
             targetL.strokes.add(item.stroke)
             undoStack.add(UndoActionItem(item.layerId, item.stroke, isErased = false))
             if (isLiveRecording && item.layerId == recTargetLayerId) {
@@ -1197,8 +1324,210 @@ fun SketchbookAppScreen() {
           },
           onDrawingActiveChange = { active ->
             isActivelyDrawing = active
+          },
+          activeCanvasTool = activeCanvasTool,
+          activeBrushSnapshot = activeBrushSnapshot,
+          gradientFillConfig = gradientFillConfig,
+          onFloodFillTap = { tapPos ->
+            val targetL = activeLayer ?: return@SketchbookCanvas
+            if (targetL.type != LayerType.DRAWING) {
+              Toast.makeText(context, "রঙ ভরাট করতে একটি ড্রয়িং লেয়ার নির্বাচন করুন", Toast.LENGTH_SHORT).show()
+              return@SketchbookCanvas
+            }
+            if (targetL.locked) {
+              Toast.makeText(context, "লেয়ারটি লক করা আছে—ভরাট করতে আনলক করুন", Toast.LENGTH_SHORT).show()
+              return@SketchbookCanvas
+            }
+            val layersSnapshot = layers.toList()
+            val configSnapshot = floodFillConfig
+            val fillColor = brushColor
+            val fillOpacity = brushOpacity
+            val pw = currentCanvasSize.width
+            val ph = currentCanvasSize.height
+            val bgColor = canvasBackgroundColor
+            val pTex = paperTexture
+            coroutineScope.launch {
+              val progressJob = launch {
+                delay(150L)
+                isFillingProgress = true
+              }
+              val fillStroke = FillToolEngine.computeFloodFillStroke(
+                layers = layersSnapshot,
+                activeLayer = targetL,
+                paperWidth = pw,
+                paperHeight = ph,
+                canvasBackgroundColor = bgColor,
+                paperTexture = pTex,
+                tapCanvasPos = tapPos,
+                fillColor = fillColor,
+                opacity = fillOpacity,
+                config = configSnapshot
+              )
+              progressJob.cancel()
+              isFillingProgress = false
+              if (fillStroke != null) {
+                targetL.strokes.add(fillStroke)
+                undoStack.add(UndoActionItem(targetL.id, fillStroke, isErased = false))
+                redoStack.clear()
+                canvasRevision++
+                if (isLiveRecording && targetL.id == recTargetLayerId) {
+                  lastDrawActivityMs = System.currentTimeMillis()
+                  recordedStrokesForTarget.add(fillStroke)
+                }
+              } else if (targetL.isAlphaLocked) {
+                Toast.makeText(context, "আলফা লক চালু—আগে আঁকা অংশে ট্যাপ করুন", Toast.LENGTH_SHORT).show()
+              }
+            }
+          },
+          onLassoFillCompleted = { polygon ->
+            val targetL = activeLayer ?: return@SketchbookCanvas
+            if (targetL.type != LayerType.DRAWING) {
+              Toast.makeText(context, "রঙ ভরাট করতে একটি ড্রয়িং লেয়ার নির্বাচন করুন", Toast.LENGTH_SHORT).show()
+              return@SketchbookCanvas
+            }
+            if (targetL.locked) {
+              Toast.makeText(context, "লেয়ারটি লক করা আছে—ভরাট করতে আনলক করুন", Toast.LENGTH_SHORT).show()
+              return@SketchbookCanvas
+            }
+            val stroke = FillToolEngine.buildLassoFillStroke(
+              polygonPoints = polygon,
+              paperWidth = currentCanvasSize.width,
+              paperHeight = currentCanvasSize.height,
+              fillColor = brushColor,
+              opacity = brushOpacity,
+              respectAlphaLock = targetL.isAlphaLocked
+            ) ?: return@SketchbookCanvas
+            targetL.strokes.add(stroke)
+            undoStack.add(UndoActionItem(targetL.id, stroke, isErased = false))
+            redoStack.clear()
+            canvasRevision++
+            if (isLiveRecording && targetL.id == recTargetLayerId) {
+              lastDrawActivityMs = System.currentTimeMillis()
+              recordedStrokesForTarget.add(stroke)
+            }
+          },
+          onGradientFillCompleted = { start, end, clipPoly ->
+            val targetL = activeLayer ?: return@SketchbookCanvas
+            if (targetL.type != LayerType.DRAWING) {
+              Toast.makeText(context, "রঙ ভরাট করতে একটি ড্রয়িং লেয়ার নির্বাচন করুন", Toast.LENGTH_SHORT).show()
+              return@SketchbookCanvas
+            }
+            if (targetL.locked) {
+              Toast.makeText(context, "লেয়ারটি লক করা আছে—ভরাট করতে আনলক করুন", Toast.LENGTH_SHORT).show()
+              return@SketchbookCanvas
+            }
+            val stroke = FillToolEngine.buildGradientFillStroke(
+              start = start,
+              end = end,
+              config = gradientFillConfig,
+              paperWidth = currentCanvasSize.width,
+              paperHeight = currentCanvasSize.height,
+              opacity = brushOpacity,
+              clipPolygon = clipPoly,
+              respectAlphaLock = targetL.isAlphaLocked
+            ) ?: return@SketchbookCanvas
+            targetL.strokes.add(stroke)
+            undoStack.add(UndoActionItem(targetL.id, stroke, isErased = false))
+            redoStack.clear()
+            canvasRevision++
+            if (isLiveRecording && targetL.id == recTargetLayerId) {
+              lastDrawActivityMs = System.currentTimeMillis()
+              recordedStrokesForTarget.add(stroke)
+            }
+          },
+          onLockedLayerAttempt = {
+            Toast.makeText(context, "লেয়ারটি লক করা আছে—ভরাট করতে আনলক করুন", Toast.LENGTH_SHORT).show()
+          },
+          guideState = guideState,
+          onGuideStateChange = { guideState = it },
+          predictiveStrokeEnabled = predictiveStrokeEnabled,
+          onPredictiveStrokeCompleted = { rawOriginal, cleanShape ->
+            if (activeLayer != null) {
+              activeLayer.strokes.add(cleanShape)
+              undoStack.add(
+                UndoActionItem(
+                  layerId = activeLayer.id,
+                  stroke = cleanShape,
+                  isErased = false,
+                  replacedOriginalStroke = rawOriginal
+                )
+              )
+              redoStack.clear()
+              canvasRevision++
+              if (isLiveRecording && activeLayer.id == recTargetLayerId) {
+                lastDrawActivityMs = System.currentTimeMillis()
+                recordedStrokesForTarget.add(cleanShape)
+              }
+            }
+          },
+          onPredictiveShapeRecognized = { kind ->
+            Toast.makeText(context, "নিখুঁত ${kind.labelBn} • আনডু করলে আগের দাগ ফিরবে", Toast.LENGTH_SHORT).show()
           }
         )
+
+        // Subtle Active Fill Tool Pill (Settings + Back to Brush so user never gets stuck)
+        if (activeCanvasTool == ActiveCanvasTool.FLOOD_FILL ||
+          activeCanvasTool == ActiveCanvasTool.LASSO_FILL ||
+          activeCanvasTool == ActiveCanvasTool.GRADIENT_FILL
+        ) {
+          androidx.compose.material3.Surface(
+            color = AkibukiColors.LightSurface.copy(alpha = 0.96f),
+            shape = RoundedCornerShape(24.dp),
+            shadowElevation = 4.dp,
+            border = androidx.compose.foundation.BorderStroke(1.dp, AkibukiColors.LightPrimary.copy(alpha = 0.35f)),
+            modifier = Modifier
+              .align(Alignment.BottomCenter)
+              .padding(bottom = 12.dp)
+              .zIndex(28f)
+              .alpha(chromeAlpha)
+              .testTag("active_fill_pill")
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
+            ) {
+              Text(
+                text = activeCanvasTool.labelBn,
+                fontFamily = HindSiliguri,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = AkibukiColors.LightPrimary
+              )
+              if (activeCanvasTool == ActiveCanvasTool.FLOOD_FILL || activeCanvasTool == ActiveCanvasTool.GRADIENT_FILL) {
+                TextButton(
+                  onClick = {
+                    if (activeCanvasTool == ActiveCanvasTool.FLOOD_FILL) isFloodFillSheetOpen = true
+                    else isGradientSheetOpen = true
+                  }
+                ) {
+                  Text("সেটিংস", fontFamily = HindSiliguri, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AkibukiColors.LightAmber)
+                }
+              }
+              TextButton(onClick = { activeCanvasTool = ActiveCanvasTool.BRUSH }) {
+                Text("ব্রাশে ফিরুন", fontFamily = HindSiliguri, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AkibukiColors.LightInk)
+              }
+            }
+          }
+        }
+
+        // Brief progress indicator only shown if large flood fill takes > 150ms
+        if (isFillingProgress) {
+          androidx.compose.material3.Surface(
+            color = AkibukiColors.LightInk.copy(alpha = 0.90f),
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.align(Alignment.Center).zIndex(40f)
+          ) {
+            Text(
+              text = "রঙ ভরাট হচ্ছে…",
+              fontFamily = HindSiliguri,
+              fontSize = 13.sp,
+              fontWeight = FontWeight.Bold,
+              color = Color.White,
+              modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+            )
+          }
+        }
 
         // Ultra-Compact Live Recording Active Banner
         if (isLiveRecording) {
@@ -1489,7 +1818,12 @@ fun SketchbookAppScreen() {
             .align(Alignment.BottomCenter)
             .zIndex(30f)
             .alpha(chromeAlpha),
-          activeToolLabel = activePencil.code,
+          activeToolLabel = when (activeCanvasTool) {
+            ActiveCanvasTool.FLOOD_FILL -> "বালতি"
+            ActiveCanvasTool.LASSO_FILL -> "ল্যাসো"
+            ActiveCanvasTool.GRADIENT_FILL -> "গ্রেড"
+            else -> if (activePencil.code.startsWith("custom_")) activePencil.name.take(6) else activePencil.code
+          },
           brushColor = brushColor,
           brushSize = brushSize,
           isEraser = isEraser,
@@ -1499,6 +1833,7 @@ fun SketchbookAppScreen() {
           isColorOpen = isColorQuickSheetOpen,
           isSizeOpen = isSizeQuickSheetOpen,
           onBrushClick = {
+            activeCanvasTool = ActiveCanvasTool.BRUSH
             if (isEraser) {
               isEraser = false
               brushSize = activePencil.baseWidth
@@ -1507,6 +1842,7 @@ fun SketchbookAppScreen() {
             isBrushLibraryOpen = true
           },
           onEraserClick = {
+            activeCanvasTool = ActiveCanvasTool.ERASER
             if (isEraser) {
               isEraserQuickSheetOpen = true
             } else {
@@ -1517,6 +1853,7 @@ fun SketchbookAppScreen() {
             }
           },
           onEraserLongClick = {
+            activeCanvasTool = ActiveCanvasTool.ERASER
             isEraser = true
             isEraserQuickSheetOpen = true
           },
@@ -1832,7 +2169,83 @@ fun SketchbookAppScreen() {
         },
         onResetCanvas = { showCanvasResetConfirmDialog = true },
         onClearLayer = { showClearLayerConfirmDialog = true },
-        onDismiss = { isToolsMenuOpen = false }
+        onDismiss = { isToolsMenuOpen = false },
+        activeCanvasTool = activeCanvasTool,
+        activeGuideType = guideState.activeType,
+        predictiveStrokeEnabled = predictiveStrokeEnabled,
+        onSelectFillTool = { tool ->
+          activeCanvasTool = tool
+          isEraser = false
+          isPanMode = false
+          isImageEditMode = false
+          isEyedropperMode = false
+          Toast.makeText(context, "${tool.labelBn} চালু হয়েছে", Toast.LENGTH_SHORT).show()
+        },
+        onOpenFloodFillSettings = { isFloodFillSheetOpen = true },
+        onOpenGradientSettings = { isGradientSheetOpen = true },
+        onSelectGuideType = { gType ->
+          guideState = guideState.ensureInitialized(currentCanvasSize.width, currentCanvasSize.height).copy(
+            activeType = gType,
+            isVisible = true
+          )
+          if (gType != GuideType.NONE) {
+            isPanMode = false
+            isImageEditMode = false
+            Toast.makeText(context, "${gType.labelBn} চালু হয়েছে", Toast.LENGTH_SHORT).show()
+          }
+        },
+        onTogglePredictiveStroke = { enabled ->
+          predictiveStrokeEnabled = enabled
+          StudioPreferences.savePredictiveStrokeEnabled(context, enabled)
+        }
+      )
+    }
+
+    // Flood Fill Settings Sheet ("বালতি ভরাট সেটিংস")
+    if (isFloodFillSheetOpen) {
+      FloodFillSettingsSheet(
+        config = floodFillConfig,
+        onChange = { floodFillConfig = it },
+        onDismiss = { isFloodFillSheetOpen = false }
+      )
+    }
+
+    // Gradient Fill Settings Sheet ("গ্রেডিয়েন্ট সেটিংস")
+    if (isGradientSheetOpen) {
+      GradientFillSettingsSheet(
+        config = gradientFillConfig,
+        currentBrushColor = brushColor,
+        favorites = favoriteGradients,
+        onChange = { gradientFillConfig = it },
+        onPickStopColor = { slot ->
+          gradientStopColorPickerSlot = slot
+          isColorWheelOpen = true
+        },
+        onSaveFavorite = {
+          if (favoriteGradients.size >= CustomBrushManager.MAX_FAVORITE_GRADIENTS) {
+            Toast.makeText(context, "সর্বোচ্চ ৮টি প্রিয় গ্রেডিয়েন্ট রাখা যায়", Toast.LENGTH_SHORT).show()
+          } else {
+            val next = favoriteGradients + FavoriteGradientPreset(
+              name = "গ্রেডিয়েন্ট ${com.example.ui.toBanglaDigits(favoriteGradients.size + 1)}",
+              config = gradientFillConfig
+            )
+            favoriteGradients = next
+            CustomBrushManager.saveFavoriteGradients(context, next)
+            Toast.makeText(context, "প্রিয় গ্রেডিয়েন্টে সেভ হয়েছে", Toast.LENGTH_SHORT).show()
+          }
+        },
+        onApplyFavorite = { preset ->
+          gradientFillConfig = preset.config
+          activeCanvasTool = ActiveCanvasTool.GRADIENT_FILL
+          isEraser = false
+          Toast.makeText(context, "গ্রেডিয়েন্ট নির্বাচন করা হয়েছে", Toast.LENGTH_SHORT).show()
+        },
+        onDeleteFavorite = { preset ->
+          val next = favoriteGradients.filterNot { it.id == preset.id }
+          favoriteGradients = next
+          CustomBrushManager.saveFavoriteGradients(context, next)
+        },
+        onDismiss = { isGradientSheetOpen = false }
       )
     }
 
@@ -1941,7 +2354,66 @@ fun SketchbookAppScreen() {
         brushColor = brushColor,
         isEraser = isEraser,
         paperTexture = paperTexture,
+        favoriteCodes = favoriteBrushCodes,
+        recentCodes = recentBrushCodes,
+        customBrushes = customBrushes,
+        activeCanvasTool = activeCanvasTool,
+        onToggleFavorite = { code ->
+          favoriteBrushCodes = CustomBrushManager.toggleFavorite(context, code)
+        },
+        onSelectFillTool = { tool ->
+          activeCanvasTool = tool
+          isEraser = false
+          isPanMode = false
+          isImageEditMode = false
+          isEyedropperMode = false
+        },
+        onCreateCustomBrush = {
+          val baseSnap = customBrushes.firstOrNull { it.id == activePencil.code }?.params
+            ?: BrushParamSnapshot.fromGrade(activePencil)
+          editingCustomBrush = CustomBrushPreset(
+            name = "${activePencil.name.substringBefore(" (").take(18)} কাস্টম",
+            baseGradeCode = activePencil.code,
+            params = baseSnap.copy(isCustomBrush = true)
+          )
+          editingCustomBrushExists = false
+          isBrushLibraryOpen = false
+          isCustomBrushEditorOpen = true
+        },
+        onEditCustomBrush = { preset ->
+          editingCustomBrush = preset
+          editingCustomBrushExists = true
+          isBrushLibraryOpen = false
+          isCustomBrushEditorOpen = true
+        },
+        onDuplicateCustomBrush = { preset ->
+          val copy = preset.copy(
+            id = "custom_${UUID.randomUUID().toString().take(8)}",
+            name = "${preset.name} (কপি)",
+            params = preset.params.copy(isCustomBrush = true, customBrushName = "${preset.name} (কপি)")
+          )
+          val next = customBrushes + copy
+          customBrushes = next
+          CustomBrushManager.saveCustomBrushes(context, next)
+          Toast.makeText(context, "ব্রাশ কপি তৈরি হয়েছে", Toast.LENGTH_SHORT).show()
+        },
+        onDeleteCustomBrush = { preset ->
+          val next = customBrushes.filterNot { it.id == preset.id }
+          customBrushes = next
+          CustomBrushManager.saveCustomBrushes(context, next)
+          if (activePencil.code == preset.id) {
+            activePencil = PencilPalette.getGrade("2B")
+          }
+          Toast.makeText(context, "কাস্টম ব্রাশ মুছে ফেলা হয়েছে", Toast.LENGTH_SHORT).show()
+        },
+        onExportCustomBrushes = {
+          exportBrushesLauncher.launch("akibuki_brushes.json")
+        },
+        onImportCustomBrushes = {
+          importBrushesLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+        },
         onSelectPencil = { p ->
+          activeCanvasTool = if (p.isEraser) ActiveCanvasTool.ERASER else ActiveCanvasTool.BRUSH
           if (p.isEraser) {
             isEraser = true
             brushSize = 18f
@@ -1950,6 +2422,7 @@ fun SketchbookAppScreen() {
             activePencil = p
             brushColor = p.graphiteColor
             brushSize = p.baseWidth
+            recentBrushCodes = CustomBrushManager.recordRecent(context, p.code)
           }
         },
         onUpdateSize = { brushSize = it },
@@ -1963,17 +2436,81 @@ fun SketchbookAppScreen() {
       )
     }
 
-    // Hand/Touch Interactive Color Wheel
-    if (isColorWheelOpen) {
-      ColorWheelDialog(
-        initialColor = brushColor,
-        recentColors = recentColors.toList(),
-        onColorSelected = {
-          brushColor = it
-          recordRecentColor(it)
+    // Custom Brush Editor Dialog ("নিজের ব্রাশ বানান")
+    if (isCustomBrushEditorOpen && editingCustomBrush != null) {
+      CustomBrushEditorDialog(
+        initialPreset = editingCustomBrush!!,
+        isExistingPreset = editingCustomBrushExists,
+        previewColor = brushColor,
+        paperTexture = paperTexture,
+        onSave = { saved ->
+          val next = if (editingCustomBrushExists) {
+            customBrushes.map { if (it.id == saved.id) saved else it }
+          } else {
+            customBrushes + saved
+          }
+          customBrushes = next
+          CustomBrushManager.saveCustomBrushes(context, next)
+          activePencil = saved.toPencilGrade()
+          brushSize = saved.params.baseWidth
+          activeCanvasTool = ActiveCanvasTool.BRUSH
           isEraser = false
+          recentBrushCodes = CustomBrushManager.recordRecent(context, saved.id)
+          isCustomBrushEditorOpen = false
+          Toast.makeText(context, "“${saved.name}” সংরক্ষিত হয়েছে", Toast.LENGTH_SHORT).show()
         },
-        onDismiss = { isColorWheelOpen = false }
+        onDuplicate = { dup ->
+          val next = customBrushes + dup
+          customBrushes = next
+          CustomBrushManager.saveCustomBrushes(context, next)
+          activePencil = dup.toPencilGrade()
+          recentBrushCodes = CustomBrushManager.recordRecent(context, dup.id)
+          isCustomBrushEditorOpen = false
+          Toast.makeText(context, "কপি ব্রাশ সংরক্ষিত হয়েছে", Toast.LENGTH_SHORT).show()
+        },
+        onDelete = { doomed ->
+          val next = customBrushes.filterNot { it.id == doomed.id }
+          customBrushes = next
+          CustomBrushManager.saveCustomBrushes(context, next)
+          if (activePencil.code == doomed.id) {
+            activePencil = PencilPalette.getGrade("2B")
+          }
+          isCustomBrushEditorOpen = false
+          Toast.makeText(context, "“${doomed.name}” মুছে ফেলা হয়েছে", Toast.LENGTH_SHORT).show()
+        },
+        onDismiss = { isCustomBrushEditorOpen = false }
+      )
+    }
+
+    // Hand/Touch Interactive Color Wheel (also reused for Gradient Fill stop colors)
+    if (isColorWheelOpen) {
+      val stopSlot = gradientStopColorPickerSlot
+      val initialPickerColor = when (stopSlot) {
+        0 -> Color(gradientFillConfig.startColorArgb)
+        1 -> Color(gradientFillConfig.middleColorArgb)
+        2 -> Color(gradientFillConfig.endColorArgb)
+        else -> brushColor
+      }
+      ColorWheelDialog(
+        initialColor = initialPickerColor,
+        recentColors = recentColors.toList(),
+        onColorSelected = { selected ->
+          when (stopSlot) {
+            0 -> gradientFillConfig = gradientFillConfig.copy(startColorArgb = selected.toArgb())
+            1 -> gradientFillConfig = gradientFillConfig.copy(middleColorArgb = selected.toArgb())
+            2 -> gradientFillConfig = gradientFillConfig.copy(endColorArgb = selected.toArgb())
+            else -> {
+              brushColor = selected
+              recordRecentColor(selected)
+              isEraser = false
+            }
+          }
+          gradientStopColorPickerSlot = null
+        },
+        onDismiss = {
+          gradientStopColorPickerSlot = null
+          isColorWheelOpen = false
+        }
       )
     }
 

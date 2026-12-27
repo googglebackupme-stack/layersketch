@@ -272,16 +272,51 @@ object RealisticPencilEngine {
     paperTexture: PaperTextureType = PaperTextureType.COLD_PRESS,
     xfermode: PorterDuffXfermode? = null,
     eraseAsClear: Boolean = false,
-    eraserColor: Int = AndroidColor.WHITE
+    eraserColor: Int = AndroidColor.WHITE,
+    fillReveal: Float = 1.0f
   ) {
-    val pts = stroke.points
-    if (pts.isEmpty()) return
+    // Timestamped fill operations (flood / lasso / gradient)
+    if (stroke.isFillOperation) {
+      FillToolEngine.drawFillOperation(
+        canvas = canvas,
+        stroke = stroke,
+        scale = scale,
+        layerAlpha = layerAlpha,
+        revealProgress = fillReveal,
+        xfermode = xfermode
+      )
+      return
+    }
 
-    val effectiveAlpha = (stroke.opacity * layerAlpha).coerceIn(0f, 1f)
+    val rawPts = stroke.points
+    if (rawPts.isEmpty()) return
+
+    val snap = stroke.brushSnapshot
+    val effectiveFlow = (snap?.flow ?: 1.0f).coerceIn(0.05f, 1.0f)
+    val effectiveAlpha = (stroke.opacity * effectiveFlow * layerAlpha).coerceIn(0f, 1f)
     if (effectiveAlpha <= 0.004f) return
 
+    // Apply 3-point pressure curve from snapshot (never affects old strokes without snapshot)
+    val pts = if (snap != null && (snap.pressureToSize || snap.pressureToOpacity)) {
+      rawPts.map { pt ->
+        val mapped = snap.evalPressure(pt.pressure)
+        pt.copy(pressure = if (snap.pressureToSize) mapped else 0.65f)
+      }
+    } else {
+      rawPts
+    }
+
     val rawGrade = PencilPalette.getGrade(stroke.pencilGrade)
-    val grade = if (
+    val grade = if (snap != null) {
+      rawGrade.copy(
+        toolType = snap.baseToolType,
+        taperStart = snap.taperStart.coerceIn(0f, 0.44f),
+        taperEnd = snap.taperEnd.coerceIn(0f, 0.44f),
+        toothSensitivity = snap.toothSensitivity.coerceIn(0f, 1f),
+        buildupRate = snap.buildupRate.coerceIn(0.15f, 1f),
+        velocitySensitivity = snap.velocitySensitivity.coerceIn(0f, 1f)
+      )
+    } else if (
       stroke.taperStartOverride != null ||
       stroke.taperEndOverride != null ||
       stroke.toothOverride != null ||
@@ -307,6 +342,46 @@ object RealisticPencilEngine {
 
     if (pts.size == 1) {
       drawSingleTapDot(canvas, pts[0], scale, baseWidth, effectiveAlpha, opaqueRgb, grade, paperTexture, xfermode)
+      return
+    }
+
+    // Calligraphy flat-nib qalam mode (when snapshot specifies nibWidthRatio < 0.88)
+    if (snap != null && snap.usesCalligraphyNib) {
+      drawCalligraphyNibRibbon(
+        canvas = canvas,
+        rawPts = pts,
+        scale = scale,
+        baseWidth = baseWidth,
+        alpha = effectiveAlpha,
+        opaqueRgb = opaqueRgb,
+        nibAngleDeg = snap.nibAngleDeg,
+        nibWidthRatio = snap.nibWidthRatio,
+        toothSensitivity = grade.toothSensitivity,
+        paperTexture = paperTexture,
+        pressureToOpacity = snap.pressureToOpacity,
+        scatter = snap.scatter,
+        spacing = snap.spacing,
+        xfermode = xfermode
+      )
+      return
+    }
+
+    // Optional scatter stamp pass for custom brushes with scatter > 0.05
+    if (snap != null && snap.scatter > 0.05f) {
+      drawScatteredCustomDabs(
+        canvas = canvas,
+        rawPts = pts,
+        scale = scale,
+        baseWidth = baseWidth,
+        alpha = effectiveAlpha,
+        opaqueRgb = opaqueRgb,
+        scatter = snap.scatter,
+        spacing = snap.spacing,
+        rotationDeg = snap.rotationDeg,
+        pressureToOpacity = snap.pressureToOpacity,
+        strokeSeed = stroke.id.hashCode(),
+        xfermode = xfermode
+      )
       return
     }
 
@@ -400,6 +475,125 @@ object RealisticPencilEngine {
       }
       DrawingToolType.ERASER -> {
         drawEraserStroke(canvas, pts, scale, baseWidth, effectiveAlpha, xfermode, eraseAsClear, eraserColor)
+      }
+    }
+  }
+
+  /**
+   * Authentic flat-nib qalam calligraphy renderer driven by nib angle (0..90°) and nib width ratio.
+   * Produces genuine thick-thin Arabic/Bangla calligraphy strokes identically on canvas and video.
+   */
+  private fun drawCalligraphyNibRibbon(
+    canvas: Canvas,
+    rawPts: List<StrokePoint>,
+    scale: Float,
+    baseWidth: Float,
+    alpha: Float,
+    opaqueRgb: Int,
+    nibAngleDeg: Float,
+    nibWidthRatio: Float,
+    toothSensitivity: Float,
+    paperTexture: PaperTextureType,
+    pressureToOpacity: Boolean,
+    scatter: Float,
+    spacing: Float,
+    xfermode: PorterDuffXfermode?
+  ) {
+    val stepPx = (baseWidth * spacing.coerceIn(0.06f, 0.6f)).coerceIn(0.8f * scale, 4.5f * scale)
+    val samples = buildSmoothedSamples(rawPts, scale, maxSpacingPx = stepPx)
+    if (samples.isEmpty()) return
+
+    val rad = Math.toRadians(nibAngleDeg.coerceIn(0f, 90f).toDouble())
+    val nibUx = cos(rad).toFloat()
+    val nibUy = -sin(rad).toFloat()
+    val nibNx = -nibUy
+    val nibNy = nibUx
+    val halfThick = (baseWidth * nibWidthRatio.coerceIn(0.12f, 0.90f) * 0.5f).coerceAtLeast(0.45f * scale)
+
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.FILL
+      color = opaqueRgb
+      if (xfermode != null) this.xfermode = xfermode
+    }
+    if (toothSensitivity > 0.25f) {
+      val shader = getToothShaders(paperTexture).richShader
+      paint.shader = shader
+      paint.colorFilter = PorterDuffColorFilter(opaqueRgb, PorterDuff.Mode.SRC_IN)
+    }
+
+    val quad = Path()
+    for (i in 0 until samples.size - 1) {
+      val a = samples[i]
+      val b = samples[i + 1]
+      val halfW = (baseWidth * 0.5f) * (0.62f + 0.52f * a.pressure)
+      val segAlpha = if (pressureToOpacity) {
+        (alpha * (0.35f + 0.65f * a.pressure)).coerceIn(0f, 1f)
+      } else {
+        alpha
+      }
+      paint.alpha = (segAlpha * 255f).toInt().coerceIn(0, 255)
+      val jitter = if (scatter > 0.02f) sin((i * 12.9898).toDouble()).toFloat() * scatter * baseWidth * 0.35f else 0f
+      val ox = nibNx * jitter
+      val oy = nibNy * jitter
+
+      quad.reset()
+      quad.moveTo(a.x - nibUx * halfW + ox, a.y - nibUy * halfW + oy)
+      quad.lineTo(a.x + nibUx * halfW + ox, a.y + nibUy * halfW + oy)
+      quad.lineTo(b.x + nibUx * halfW + ox, b.y + nibUy * halfW + oy)
+      quad.lineTo(b.x - nibUx * halfW + ox, b.y - nibUy * halfW + oy)
+      quad.close()
+      canvas.drawPath(quad, paint)
+
+      // Subtle nib thickness cap so thin strokes never break apart
+      val cx = a.x + ox
+      val cy = a.y + oy
+      canvas.save()
+      canvas.translate(cx, cy)
+      canvas.rotate(-nibAngleDeg)
+      canvas.drawRect(-halfW, -halfThick, halfW, halfThick, paint)
+      canvas.restore()
+    }
+  }
+
+  private fun drawScatteredCustomDabs(
+    canvas: Canvas,
+    rawPts: List<StrokePoint>,
+    scale: Float,
+    baseWidth: Float,
+    alpha: Float,
+    opaqueRgb: Int,
+    scatter: Float,
+    spacing: Float,
+    rotationDeg: Float,
+    pressureToOpacity: Boolean,
+    strokeSeed: Int,
+    xfermode: PorterDuffXfermode?
+  ) {
+    val stepPx = (baseWidth * spacing.coerceIn(0.08f, 1.5f)).coerceIn(2.0f * scale, 48f * scale)
+    val samples = buildSmoothedSamples(rawPts, scale, maxSpacingPx = stepPx)
+    if (samples.isEmpty()) return
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.FILL
+      color = opaqueRgb
+      if (xfermode != null) this.xfermode = xfermode
+    }
+    val maxSpread = scatter.coerceIn(0f, 1f) * baseWidth * 1.4f
+    for ((i, s) in samples.withIndex()) {
+      val h1 = hash01(i, strokeSeed, 17) * 2f - 1f
+      val h2 = hash01(i, strokeSeed, 53) * 2f - 1f
+      val dx = h1 * maxSpread
+      val dy = h2 * maxSpread
+      val r = (baseWidth * 0.5f * (0.45f + 0.70f * s.pressure)).coerceAtLeast(0.8f * scale)
+      val dabAlpha = if (pressureToOpacity) (alpha * (0.25f + 0.75f * s.pressure)) else alpha
+      paint.alpha = (dabAlpha * 255f).toInt().coerceIn(0, 255)
+      if (rotationDeg > 1f) {
+        canvas.save()
+        canvas.translate(s.x + dx, s.y + dy)
+        canvas.rotate(rotationDeg + h1 * 18f)
+        canvas.drawOval(RectF(-r, -r * 0.58f, r, r * 0.58f), paint)
+        canvas.restore()
+      } else {
+        canvas.drawCircle(s.x + dx, s.y + dy, r, paint)
       }
     }
   }

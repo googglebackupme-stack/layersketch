@@ -112,6 +112,13 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.core.content.res.ResourcesCompat
+import androidx.compose.ui.graphics.Brush
+import com.example.model.ActiveCanvasTool
+import com.example.model.BrushParamSnapshot
+import com.example.model.GradientFillConfig
+import com.example.model.GradientFillType
+import com.example.model.GuideType
+import com.example.model.PrecisionGuideState
 import com.example.model.TracingFontStyle
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -384,9 +391,10 @@ fun drawSharpPencilStroke(
   stroke: PencilStroke,
   parentAlpha: Float,
   blendMode: androidx.compose.ui.graphics.BlendMode = androidx.compose.ui.graphics.BlendMode.SrcOver,
-  paperTexture: PaperTextureType = PaperTextureType.COLD_PRESS
+  paperTexture: PaperTextureType = PaperTextureType.COLD_PRESS,
+  fillReveal: Float = 1.0f
 ) {
-  if (stroke.points.isEmpty()) return
+  if (!stroke.isFillOperation && stroke.points.isEmpty()) return
   val xfer = toPorterDuffXfermode(blendMode)
   drawScope.drawIntoCanvas { canvas ->
     RealisticPencilEngine.drawStroke(
@@ -395,7 +403,8 @@ fun drawSharpPencilStroke(
       scale = 1.0f,
       layerAlpha = parentAlpha,
       paperTexture = paperTexture,
-      xfermode = xfer
+      xfermode = xfer,
+      fillReveal = fillReveal
     )
   }
 }
@@ -631,7 +640,20 @@ fun SketchbookCanvas(
   selectionMode: SelectionMode = SelectionMode.OFF,
   onSelectionModeChange: (SelectionMode) -> Unit = {},
   onApplySelectionBatch: (layerId: String, before: List<PencilStroke>, after: List<PencilStroke>) -> Unit = { _, _, _ -> },
-  onDrawingActiveChange: (Boolean) -> Unit = {}
+  onDrawingActiveChange: (Boolean) -> Unit = {},
+  // Phase 1: Fill tools, precision guides, predictive stroke, and brush parameter snapshots
+  activeCanvasTool: ActiveCanvasTool = ActiveCanvasTool.BRUSH,
+  activeBrushSnapshot: BrushParamSnapshot? = null,
+  gradientFillConfig: GradientFillConfig = GradientFillConfig(),
+  onFloodFillTap: (Offset) -> Unit = {},
+  onLassoFillCompleted: (List<Offset>) -> Unit = {},
+  onGradientFillCompleted: (start: Offset, end: Offset, clipPoly: List<Offset>) -> Unit = { _, _, _ -> },
+  onLockedLayerAttempt: () -> Unit = {},
+  guideState: PrecisionGuideState = PrecisionGuideState(),
+  onGuideStateChange: (PrecisionGuideState) -> Unit = {},
+  predictiveStrokeEnabled: Boolean = true,
+  onPredictiveStrokeCompleted: (rawOriginal: PencilStroke, cleanShape: PencilStroke) -> Unit = { _, c -> onStrokeCompleted(c) },
+  onPredictiveShapeRecognized: (RecognizedShapeKind) -> Unit = {}
 ) {
   val paperWidth = canvasSize.width
   val paperHeight = canvasSize.height
@@ -642,12 +664,40 @@ fun SketchbookCanvas(
   val currentCanvasFlipped by rememberUpdatedState(isCanvasFlipped)
   val currentSelectionMode by rememberUpdatedState(selectionMode)
   val currentOnDrawingActiveChange by rememberUpdatedState(onDrawingActiveChange)
+  val currentActiveCanvasTool by rememberUpdatedState(activeCanvasTool)
+  val currentActiveBrushSnapshot by rememberUpdatedState(activeBrushSnapshot)
+  val currentGradientFillConfig by rememberUpdatedState(gradientFillConfig)
+  val currentOnFloodFillTap by rememberUpdatedState(onFloodFillTap)
+  val currentOnLassoFillCompleted by rememberUpdatedState(onLassoFillCompleted)
+  val currentOnGradientFillCompleted by rememberUpdatedState(onGradientFillCompleted)
+  val currentOnLockedLayerAttempt by rememberUpdatedState(onLockedLayerAttempt)
+  val currentGuideState by rememberUpdatedState(guideState)
+  val currentOnGuideStateChange by rememberUpdatedState(onGuideStateChange)
+  val currentPredictiveStrokeEnabled by rememberUpdatedState(predictiveStrokeEnabled)
+  val currentOnPredictiveStrokeCompleted by rememberUpdatedState(onPredictiveStrokeCompleted)
+  val currentOnPredictiveShapeRecognized by rememberUpdatedState(onPredictiveShapeRecognized)
+  val currentSymmetryMode by rememberUpdatedState(symmetryMode)
+  val currentStabilizerStrength by rememberUpdatedState(stabilizerStrength)
   var lastReportedDrawingActive by remember { mutableStateOf(false) }
   val notifyDrawingActive: (Boolean) -> Unit = { active ->
     if (lastReportedDrawingActive != active) {
       lastReportedDrawingActive = active
       currentOnDrawingActiveChange(active)
     }
+  }
+  val lassoFillPoints = remember { mutableStateListOf<Offset>() }
+  var gradientDragStart by remember { mutableStateOf<Offset?>(null) }
+  var gradientDragEnd by remember { mutableStateOf<Offset?>(null) }
+  var isRotatingGuide by remember { mutableStateOf(false) }
+  LaunchedEffect(guideState.activeType, paperWidth, paperHeight) {
+    if (guideState.activeType != GuideType.NONE && !guideState.initializedForSize) {
+      currentOnGuideStateChange(guideState.ensureInitialized(paperWidth, paperHeight))
+    }
+  }
+  LaunchedEffect(activeCanvasTool) {
+    lassoFillPoints.clear()
+    gradientDragStart = null
+    gradientDragEnd = null
   }
   var selectionSession by remember { mutableStateOf(SelectionSessionState()) }
   var selectionDragHandle by remember { mutableStateOf(SelectionDragHandle.NONE) }
@@ -801,6 +851,8 @@ fun SketchbookCanvas(
       .background(Color(0xFFE8EDF2)) // Light Modern studio stone desk
       .pointerInput(
         activeLayer?.id,
+        activeLayer?.locked,
+        activeLayer?.visible,
         activePencil.code,
         brushColor,
         brushSize,
@@ -808,6 +860,11 @@ fun SketchbookCanvas(
         isEraser,
         isPanMode,
         isImageEditMode,
+        activeCanvasTool,
+        guideState.activeType,
+        guideState.isVisible,
+        guideState.snapEnabled,
+        predictiveStrokeEnabled,
         zoomScale,
         panOffset,
         canvasRotation,
@@ -828,6 +885,10 @@ fun SketchbookCanvas(
           var lastRecordedPos = Offset.Zero
           var lastPointTimeMs = 0L
           var lastEstimatedPressure = 0.44f
+          var activeGuideHandle = GuideHandle.NONE
+          var lockedPerspectiveRayDir: Offset? = null
+          var lockedAttemptNotified = false
+          var floodTapDownCanvas = Offset.Zero
 
           while (true) {
             val event = awaitPointerEvent()
@@ -836,6 +897,12 @@ fun SketchbookCanvas(
             if (changes.size >= 2) {
               isMultiTouch = true
               activeStrokePoints.clear()
+              lassoFillPoints.clear()
+              gradientDragStart = null
+              gradientDragEnd = null
+              activeGuideHandle = GuideHandle.NONE
+              isRotatingGuide = false
+              lockedPerspectiveRayDir = null
               liveStrokeStartTime = 0L
               strokeStartTimeMs = 0L
               strokeStartPos = Offset.Zero
@@ -1109,8 +1176,22 @@ fun SketchbookCanvas(
                   prevCanvasPos = Offset.Zero
                 }
                 change.consume()
-              } else if (!isMultiTouch && activeLayer != null && !activeLayer.locked && activeLayer.visible) {
-                // Drawing / Erasing Mode with 100% accurate coordinate alignment
+              } else if (activeGuideHandle != GuideHandle.NONE || (prevSinglePos == Offset.Zero && change.pressed && currentGuideState.activeType != GuideType.NONE && currentGuideState.isVisible && run {
+                  val cp = screenToCanvas(
+                    change.position,
+                    panOffset,
+                    zoomScale,
+                    canvasRotation,
+                    paperWidth,
+                    paperHeight,
+                    isFlipped = currentCanvasFlipped
+                  )
+                  val hit = PrecisionGuidesEngine.hitTestHandle(cp, currentGuideState, zoomScale)
+                  if (hit != GuideHandle.NONE) {
+                    activeGuideHandle = hit
+                    true
+                  } else false
+                })) {
                 val canvasPos = screenToCanvas(
                   change.position,
                   panOffset,
@@ -1120,13 +1201,167 @@ fun SketchbookCanvas(
                   paperHeight,
                   isFlipped = currentCanvasFlipped
                 )
+                if (change.pressed) {
+                  val updated = PrecisionGuidesEngine.applyHandleDrag(currentGuideState, activeGuideHandle, canvasPos)
+                  isRotatingGuide = activeGuideHandle == GuideHandle.RULER_ROTATE ||
+                    activeGuideHandle == GuideHandle.ELLIPSE_ROTATE ||
+                    activeGuideHandle == GuideHandle.FREE_SYM_ROTATE
+                  currentOnGuideStateChange(updated)
+                  prevSinglePos = change.position
+                  prevCanvasPos = canvasPos
+                } else {
+                  activeGuideHandle = GuideHandle.NONE
+                  isRotatingGuide = false
+                  prevSinglePos = Offset.Zero
+                  prevCanvasPos = Offset.Zero
+                }
+                change.consume()
+              } else if (!isMultiTouch && activeLayer != null && activeLayer.locked && activeLayer.visible &&
+                (currentActiveCanvasTool == ActiveCanvasTool.FLOOD_FILL ||
+                  currentActiveCanvasTool == ActiveCanvasTool.LASSO_FILL ||
+                  currentActiveCanvasTool == ActiveCanvasTool.GRADIENT_FILL)
+              ) {
+                if (change.pressed && !lockedAttemptNotified) {
+                  lockedAttemptNotified = true
+                  currentOnLockedLayerAttempt()
+                }
+                if (!change.pressed) {
+                  lockedAttemptNotified = false
+                  prevSinglePos = Offset.Zero
+                } else {
+                  prevSinglePos = change.position
+                }
+                change.consume()
+              } else if (!isMultiTouch && activeLayer != null && !activeLayer.locked && activeLayer.visible &&
+                currentActiveCanvasTool == ActiveCanvasTool.FLOOD_FILL
+              ) {
+                val canvasPos = screenToCanvas(
+                  change.position,
+                  panOffset,
+                  zoomScale,
+                  canvasRotation,
+                  paperWidth,
+                  paperHeight,
+                  isFlipped = currentCanvasFlipped
+                )
+                if (change.pressed) {
+                  if (prevSinglePos == Offset.Zero) {
+                    floodTapDownCanvas = canvasPos
+                  }
+                  prevSinglePos = change.position
+                  prevCanvasPos = canvasPos
+                } else {
+                  val dragDist = kotlin.math.hypot(
+                    canvasPos.x - floodTapDownCanvas.x,
+                    canvasPos.y - floodTapDownCanvas.y
+                  )
+                  if (dragDist < 28f / zoomScale.coerceAtLeast(0.2f)) {
+                    currentOnFloodFillTap(floodTapDownCanvas)
+                  }
+                  prevSinglePos = Offset.Zero
+                  prevCanvasPos = Offset.Zero
+                }
+                change.consume()
+              } else if (!isMultiTouch && activeLayer != null && !activeLayer.locked && activeLayer.visible &&
+                currentActiveCanvasTool == ActiveCanvasTool.LASSO_FILL
+              ) {
+                val canvasPos = screenToCanvas(
+                  change.position,
+                  panOffset,
+                  zoomScale,
+                  canvasRotation,
+                  paperWidth,
+                  paperHeight,
+                  isFlipped = currentCanvasFlipped
+                )
+                if (change.pressed) {
+                  notifyDrawingActive(true)
+                  if (lassoFillPoints.isEmpty()) {
+                    lassoFillPoints.add(canvasPos)
+                  } else {
+                    val last = lassoFillPoints.last()
+                    if (kotlin.math.hypot(canvasPos.x - last.x, canvasPos.y - last.y) >= 3f) {
+                      lassoFillPoints.add(canvasPos)
+                    }
+                  }
+                  prevSinglePos = change.position
+                  prevCanvasPos = canvasPos
+                } else {
+                  notifyDrawingActive(false)
+                  if (lassoFillPoints.size >= 3) {
+                    currentOnLassoFillCompleted(lassoFillPoints.toList())
+                  }
+                  lassoFillPoints.clear()
+                  prevSinglePos = Offset.Zero
+                  prevCanvasPos = Offset.Zero
+                }
+                change.consume()
+              } else if (!isMultiTouch && activeLayer != null && !activeLayer.locked && activeLayer.visible &&
+                currentActiveCanvasTool == ActiveCanvasTool.GRADIENT_FILL
+              ) {
+                val canvasPos = screenToCanvas(
+                  change.position,
+                  panOffset,
+                  zoomScale,
+                  canvasRotation,
+                  paperWidth,
+                  paperHeight,
+                  isFlipped = currentCanvasFlipped
+                )
+                if (change.pressed) {
+                  notifyDrawingActive(true)
+                  if (gradientDragStart == null) {
+                    gradientDragStart = canvasPos
+                  }
+                  gradientDragEnd = canvasPos
+                  prevSinglePos = change.position
+                  prevCanvasPos = canvasPos
+                } else {
+                  notifyDrawingActive(false)
+                  val s = gradientDragStart
+                  val e = gradientDragEnd ?: canvasPos
+                  if (s != null && kotlin.math.hypot(e.x - s.x, e.y - s.y) >= 8f) {
+                    val clipPoly = if (selectionSession.pathPoints.size >= 3) selectionSession.pathPoints else emptyList()
+                    currentOnGradientFillCompleted(s, e, clipPoly)
+                  }
+                  gradientDragStart = null
+                  gradientDragEnd = null
+                  prevSinglePos = Offset.Zero
+                  prevCanvasPos = Offset.Zero
+                }
+                change.consume()
+              } else if (!isMultiTouch && activeLayer != null && !activeLayer.locked && activeLayer.visible) {
+                // Drawing / Erasing Mode with 100% accurate coordinate alignment
+                val rawCanvasPos = screenToCanvas(
+                  change.position,
+                  panOffset,
+                  zoomScale,
+                  canvasRotation,
+                  paperWidth,
+                  paperHeight,
+                  isFlipped = currentCanvasFlipped
+                )
+                val guideSnapResult = if (!isEraser && currentGuideState.activeType != GuideType.NONE && currentGuideState.snapEnabled) {
+                  PrecisionGuidesEngine.snapPoint(
+                    point = rawCanvasPos,
+                    state = currentGuideState,
+                    strokeStart = if (activeStrokePoints.isNotEmpty()) strokeStartPos else rawCanvasPos,
+                    lockedPerspectiveRayDir = lockedPerspectiveRayDir
+                  )
+                } else {
+                  rawCanvasPos to null
+                }
+                val canvasPos = guideSnapResult.first
+                if (guideSnapResult.second != null && lockedPerspectiveRayDir == null) {
+                  lockedPerspectiveRayDir = guideSnapResult.second
+                }
 
                 if (isEraser) {
                   if (change.pressed) {
                     notifyDrawingActive(true)
                     eraseStrokesUnderPoint(
                       layer = activeLayer,
-                      point = canvasPos,
+                      point = rawCanvasPos,
                       eraserRadius = (brushSize * 2.2f).coerceAtLeast(10f),
                       onStrokeErased = onStrokeErased
                     )
@@ -1161,6 +1396,7 @@ fun SketchbookCanvas(
                       lastPointTimeMs = nowMs
                       liveStrokeStartTime = strokeStartTimeMs
                       strokeStartPos = canvasPos
+                      lockedPerspectiveRayDir = null
                       strokeMaxDist = 0f
                       lastRecordedPos = canvasPos
                       val startPressure = if (isStylus) stylusPressure else 0.42f
@@ -1187,8 +1423,7 @@ fun SketchbookCanvas(
                         strokeMaxDist = distFromStart
                       }
 
-                      // Professional Streamline Stabilizer algorithm: eliminates hand & stylus jitter
-                      val minThresh = when (stabilizerStrength) {
+                      val minThresh = when (currentStabilizerStrength) {
                         com.example.model.StabilizerStrength.OFF -> 1.5f
                         com.example.model.StabilizerStrength.LIGHT -> 2.0f
                         com.example.model.StabilizerStrength.SMOOTH -> 2.6f
@@ -1209,10 +1444,17 @@ fun SketchbookCanvas(
                         lastEstimatedPressure = pressure
                         lastPointTimeMs = nowMs
 
-                        val w = stabilizerStrength.weight // 0.0f, 0.35f, 0.65f, 0.85f
-                        val smoothX = if (w > 0.05f) lastRecordedPos.x * w + canvasPos.x * (1f - w) else (lastRecordedPos.x * 0.20f + canvasPos.x * 0.80f)
-                        val smoothY = if (w > 0.05f) lastRecordedPos.y * w + canvasPos.y * (1f - w) else (lastRecordedPos.y * 0.20f + canvasPos.y * 0.80f)
-                        val smoothedPos = Offset(smoothX, smoothY)
+                        val smoothedPos = if (currentGuideState.activeType != GuideType.NONE &&
+                          currentGuideState.activeType != GuideType.FREE_SYMMETRY &&
+                          currentGuideState.snapEnabled
+                        ) {
+                          canvasPos
+                        } else {
+                          val w = currentStabilizerStrength.weight
+                          val smoothX = if (w > 0.05f) lastRecordedPos.x * w + canvasPos.x * (1f - w) else (lastRecordedPos.x * 0.20f + canvasPos.x * 0.80f)
+                          val smoothY = if (w > 0.05f) lastRecordedPos.y * w + canvasPos.y * (1f - w) else (lastRecordedPos.y * 0.20f + canvasPos.y * 0.80f)
+                          Offset(smoothX, smoothY)
+                        }
                         activeStrokePoints.add(StrokePoint(smoothedPos, pressure, nowMs))
                         lastRecordedPos = smoothedPos
                         if (currentLiveSoundEnabled) {
@@ -1235,12 +1477,7 @@ fun SketchbookCanvas(
                     if (currentLiveSoundEnabled) {
                       AsmrSketchAudioGenerator.pausePreviewSound()
                     }
-                    // Finger lifted: evaluate if this was an accidental contact or a deliberate stroke
                     val durationMs = if (strokeStartTimeMs > 0L) System.currentTimeMillis() - strokeStartTimeMs else 0L
-
-                    // অনাকাঙ্ক্ষিত ফোটা ও ছোট ছোট ডট পড়া সম্পূর্ণ বন্ধ করার ইন্টেলিজেন্ট ফিল্টার:
-                    // ১. সাধারণ আঙুলের ক্ষণিক স্পর্শ (< 300ms) যাতে কোনো দাগ/ফোটা না পড়ে
-                    // ২. ইচ্ছাকৃত ডট আঁকতে চাইলে আঙুল ধরে রাখতে হবে (>= 320ms) অথবা স্টাইলাস ব্যবহার করতে হবে
                     val isAccidentalTap = if (isStylus) {
                       activeStrokePoints.isEmpty()
                     } else {
@@ -1251,8 +1488,10 @@ fun SketchbookCanvas(
 
                     if (!isAccidentalTap && activeStrokePoints.isNotEmpty()) {
                       val baseGrade = PencilPalette.getGrade(activePencil.code)
-                      val newStroke = PencilStroke(
-                        points = activeStrokePoints.toList(),
+                      val snapshot = currentActiveBrushSnapshot ?: BrushParamSnapshot.fromGrade(activePencil)
+                      val rawPoints = activeStrokePoints.toList()
+                      val rawStroke = PencilStroke(
+                        points = rawPoints,
                         color = brushColor,
                         width = brushSize * (activePencil.baseWidth / 4.0f),
                         opacity = brushOpacity * activePencil.baseOpacity,
@@ -1262,20 +1501,52 @@ fun SketchbookCanvas(
                         taperStartOverride = if (kotlin.math.abs(activePencil.taperStart - baseGrade.taperStart) > 0.005f) activePencil.taperStart else null,
                         taperEndOverride = if (kotlin.math.abs(activePencil.taperEnd - baseGrade.taperEnd) > 0.005f) activePencil.taperEnd else null,
                         toothOverride = if (kotlin.math.abs(activePencil.toothSensitivity - baseGrade.toothSensitivity) > 0.005f) activePencil.toothSensitivity else null,
-                        buildupOverride = if (kotlin.math.abs(activePencil.buildupRate - baseGrade.buildupRate) > 0.005f) activePencil.buildupRate else null
+                        buildupOverride = if (kotlin.math.abs(activePencil.buildupRate - baseGrade.buildupRate) > 0.005f) activePencil.buildupRate else null,
+                        brushSnapshot = snapshot
                       )
-                      onStrokeCompleted(newStroke)
 
-                      // Automatic Symmetrical Mirrored Strokes!
-                      if (symmetryMode != com.example.model.SymmetryMode.OFF) {
+                      // Predictive Stroke: convert rough shapes when enabled & no precision guide active
+                      val recognized = if (currentPredictiveStrokeEnabled &&
+                        currentGuideState.activeType == GuideType.NONE &&
+                        currentSymmetryMode == com.example.model.SymmetryMode.OFF &&
+                        rawPoints.size >= 6
+                      ) {
+                        PredictiveStrokeRecognizer.recognize(rawPoints)
+                      } else null
+
+                      if (recognized != null) {
+                        val cleanStroke = rawStroke.copy(
+                          id = java.util.UUID.randomUUID().toString(),
+                          points = recognized.points
+                        )
+                        currentOnPredictiveStrokeCompleted(rawStroke, cleanStroke)
+                        currentOnPredictiveShapeRecognized(recognized.kind)
+                      } else {
+                        onStrokeCompleted(rawStroke)
+                      }
+
+                      // Free Symmetry arbitrary axis reflection
+                      if (currentGuideState.activeType == GuideType.FREE_SYMMETRY) {
+                        val reflectedPts = PrecisionGuidesEngine.reflectAcrossFreeAxis(
+                          points = rawPoints,
+                          axisCenter = currentGuideState.freeSymCenter,
+                          axisAngleDeg = currentGuideState.freeSymAngleDeg
+                        )
+                        onStrokeCompleted(
+                          rawStroke.copy(
+                            id = java.util.UUID.randomUUID().toString(),
+                            points = reflectedPts
+                          )
+                        )
+                      } else if (currentSymmetryMode != com.example.model.SymmetryMode.OFF) {
                         val symmetricSets = com.example.model.SymmetryCalculator.computeSymmetricSets(
-                          activeStrokePoints.toList(),
-                          symmetryMode,
+                          rawPoints,
+                          currentSymmetryMode,
                           paperWidth,
                           paperHeight
                         )
                         for (symPts in symmetricSets) {
-                          val symStroke = newStroke.copy(
+                          val symStroke = rawStroke.copy(
                             id = java.util.UUID.randomUUID().toString(),
                             points = symPts
                           )
@@ -1287,6 +1558,7 @@ fun SketchbookCanvas(
                     liveStrokeStartTime = 0L
                     strokeStartTimeMs = 0L
                     strokeStartPos = Offset.Zero
+                    lockedPerspectiveRayDir = null
                     strokeMaxDist = 0f
                     lastRecordedPos = Offset.Zero
                     change.consume()
@@ -1297,6 +1569,10 @@ fun SketchbookCanvas(
               if (!change.pressed) {
                 notifyDrawingActive(false)
                 isMultiTouch = false
+                activeGuideHandle = GuideHandle.NONE
+                isRotatingGuide = false
+                lockedPerspectiveRayDir = null
+                lockedAttemptNotified = false
                 prevDist = 0f
                 prevCentroid = Offset.Zero
                 prevSinglePos = Offset.Zero
@@ -1310,6 +1586,10 @@ fun SketchbookCanvas(
             } else {
               notifyDrawingActive(false)
               isMultiTouch = false
+              activeGuideHandle = GuideHandle.NONE
+              isRotatingGuide = false
+              lockedPerspectiveRayDir = null
+              lockedAttemptNotified = false
               prevDist = 0f
               prevCentroid = Offset.Zero
               prevSinglePos = Offset.Zero
@@ -1505,13 +1785,21 @@ fun SketchbookCanvas(
                     taperStartOverride = if (kotlin.math.abs(activePencil.taperStart - baseGrade.taperStart) > 0.005f) activePencil.taperStart else null,
                     taperEndOverride = if (kotlin.math.abs(activePencil.taperEnd - baseGrade.taperEnd) > 0.005f) activePencil.taperEnd else null,
                     toothOverride = if (kotlin.math.abs(activePencil.toothSensitivity - baseGrade.toothSensitivity) > 0.005f) activePencil.toothSensitivity else null,
-                    buildupOverride = if (kotlin.math.abs(activePencil.buildupRate - baseGrade.buildupRate) > 0.005f) activePencil.buildupRate else null
+                    buildupOverride = if (kotlin.math.abs(activePencil.buildupRate - baseGrade.buildupRate) > 0.005f) activePencil.buildupRate else null,
+                    brushSnapshot = currentActiveBrushSnapshot ?: BrushParamSnapshot.fromGrade(activePencil)
                   )
                   val liveBlend = if (activeLayer.isAlphaLocked && activeLayer.strokes.isNotEmpty()) androidx.compose.ui.graphics.BlendMode.SrcAtop else androidx.compose.ui.graphics.BlendMode.SrcOver
                   drawSharpPencilStroke(this, liveStroke, activeLayer.opacity, blendMode = liveBlend, paperTexture = cachedEffectivePaperTexture)
 
-                  // Live Symmetrical Mirror Rendering!
-                  if (symmetryMode != com.example.model.SymmetryMode.OFF) {
+                  // Live Free Symmetry Mirror Rendering
+                  if (guideState.activeType == GuideType.FREE_SYMMETRY) {
+                    val reflectedPts = PrecisionGuidesEngine.reflectAcrossFreeAxis(
+                      points = activeStrokePoints.toList(),
+                      axisCenter = guideState.freeSymCenter,
+                      axisAngleDeg = guideState.freeSymAngleDeg
+                    )
+                    drawSharpPencilStroke(this, liveStroke.copy(points = reflectedPts), activeLayer.opacity, blendMode = liveBlend, paperTexture = cachedEffectivePaperTexture)
+                  } else if (symmetryMode != com.example.model.SymmetryMode.OFF) {
                     val symmetricSets = com.example.model.SymmetryCalculator.computeSymmetricSets(
                       activeStrokePoints.toList(),
                       symmetryMode,
@@ -1525,6 +1813,68 @@ fun SketchbookCanvas(
                   }
                 }
               }
+
+              // Live Lasso Fill translucent preview polygon
+              if (lassoFillPoints.size >= 2) {
+                val lassoPath = Path().apply {
+                  moveTo(lassoFillPoints.first().x, lassoFillPoints.first().y)
+                  for (i in 1 until lassoFillPoints.size) {
+                    lineTo(lassoFillPoints[i].x, lassoFillPoints[i].y)
+                  }
+                  close()
+                }
+                drawPath(path = lassoPath, color = brushColor.copy(alpha = (brushOpacity * 0.45f).coerceIn(0.12f, 0.55f)))
+                drawPath(
+                  path = lassoPath,
+                  color = Color(0xFF0E6B4F),
+                  style = Stroke(
+                    width = (2.0f / zoomScale.coerceAtLeast(0.2f)),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f / zoomScale.coerceAtLeast(0.2f), 7f / zoomScale.coerceAtLeast(0.2f)))
+                  )
+                )
+              }
+
+              // Live Gradient Fill drag preview
+              val gStart = gradientDragStart
+              val gEnd = gradientDragEnd
+              if (gStart != null && gEnd != null && kotlin.math.hypot(gEnd.x - gStart.x, gEnd.y - gStart.y) >= 8f) {
+                val stops = gradientFillConfig.toStops()
+                val previewBrush = if (gradientFillConfig.type == GradientFillType.LINEAR) {
+                  Brush.linearGradient(
+                    colorStops = stops.map { it.position to Color(it.colorArgb) }.toTypedArray(),
+                    start = gStart,
+                    end = gEnd
+                  )
+                } else {
+                  Brush.radialGradient(
+                    colorStops = stops.map { it.position to Color(it.colorArgb) }.toTypedArray(),
+                    center = gStart,
+                    radius = kotlin.math.hypot(gEnd.x - gStart.x, gEnd.y - gStart.y).coerceAtLeast(8f)
+                  )
+                }
+                drawRect(brush = previewBrush, topLeft = Offset.Zero, size = Size(paperWidth, paperHeight), alpha = brushOpacity.coerceIn(0.15f, 0.85f))
+                drawLine(
+                  color = Color(0xFF0E6B4F),
+                  start = gStart,
+                  end = gEnd,
+                  strokeWidth = 2.4f / zoomScale.coerceAtLeast(0.2f),
+                  pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f / zoomScale.coerceAtLeast(0.2f), 6f / zoomScale.coerceAtLeast(0.2f)))
+                )
+                drawCircle(color = Color.White, radius = 9f / zoomScale.coerceAtLeast(0.2f), center = gStart)
+                drawCircle(color = Color(0xFF0E6B4F), radius = 5f / zoomScale.coerceAtLeast(0.2f), center = gStart)
+                drawCircle(color = Color.White, radius = 9f / zoomScale.coerceAtLeast(0.2f), center = gEnd)
+                drawCircle(color = Color(0xFFD97706), radius = 5f / zoomScale.coerceAtLeast(0.2f), center = gEnd)
+              }
+            }
+
+            // Precision Guide Overlay (never exported to PNG or video!)
+            if (guideState.activeType != GuideType.NONE && guideState.isVisible) {
+              drawPrecisionGuideOverlay(
+                state = guideState,
+                paperWidth = paperWidth,
+                paperHeight = paperHeight,
+                zoomScale = zoomScale
+              )
             }
 
             // Sketchbook Frame Overlay (Ring-Bound metal coils or Washi Tape corner strips)
@@ -2210,6 +2560,21 @@ fun SketchbookCanvas(
             .padding(bottom = 14.dp, start = 12.dp, end = 12.dp)
         )
       }
+    }
+
+    // 3d. Precision Guide Floating Pill (hide/show, snap toggle, perspective grid toggle, live rotation angle)
+    if (guideState.activeType != GuideType.NONE) {
+      ActiveGuideFloatingPill(
+        state = guideState,
+        isRotating = isRotatingGuide,
+        onToggleVisible = { onGuideStateChange(guideState.copy(isVisible = !guideState.isVisible)) },
+        onToggleSnap = { onGuideStateChange(guideState.copy(snapEnabled = !guideState.snapEnabled)) },
+        onTogglePerspectiveGrid = { onGuideStateChange(guideState.copy(showPerspectiveGrid = !guideState.showPerspectiveGrid)) },
+        onClose = { onGuideStateChange(guideState.copy(activeType = GuideType.NONE)) },
+        modifier = Modifier
+          .align(Alignment.TopCenter)
+          .padding(top = if (selectionMode != SelectionMode.OFF || isImageEditMode || isEyedropperMode) 58.dp else 10.dp)
+      )
     }
 
     // 4. Floating Zoom & Rotation Controls (Far Top-Right Corner)

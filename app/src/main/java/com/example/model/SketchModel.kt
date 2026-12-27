@@ -875,15 +875,22 @@ data class PencilStroke(
   val taperStartOverride: Float? = null,
   val taperEndOverride: Float? = null,
   val toothOverride: Float? = null,
-  val buildupOverride: Float? = null
-)
+  val buildupOverride: Float? = null,
+  // Phase 1: full immutable brush parameter snapshot + timestamped fill operation
+  val brushSnapshot: BrushParamSnapshot? = null,
+  val fillOp: FillOperationData? = null
+) {
+  val isFillOperation: Boolean get() = fillOp != null
+}
 
 data class UndoActionItem(
   val layerId: String,
   val stroke: PencilStroke? = null,
   val isErased: Boolean = false,
   val batchLayerBefore: List<PencilStroke>? = null,
-  val batchLayerAfter: List<PencilStroke>? = null
+  val batchLayerAfter: List<PencilStroke>? = null,
+  // When predictive stroke converts a rough stroke into a clean shape, 1st undo restores this exact original
+  val replacedOriginalStroke: PencilStroke? = null
 ) {
   val isBatch: Boolean get() = batchLayerBefore != null && batchLayerAfter != null
 }

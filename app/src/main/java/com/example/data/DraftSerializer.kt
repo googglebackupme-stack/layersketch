@@ -163,6 +163,44 @@ object DraftSerializer {
     stroke.taperEndOverride?.let { sObj.put("taperEndOvr", it.toDouble()) }
     stroke.toothOverride?.let { sObj.put("toothOvr", it.toDouble()) }
     stroke.buildupOverride?.let { sObj.put("buildupOvr", it.toDouble()) }
+    stroke.brushSnapshot?.let { snap ->
+      sObj.put("brushSnap", com.example.ui.CustomBrushManager.encodeBrushSnapshot(snap))
+    }
+    stroke.fillOp?.let { fop ->
+      val fObj = JSONObject().apply {
+        put("kind", fop.kind.name)
+        put("sw", fop.sourceWidth.toDouble())
+        put("sh", fop.sourceHeight.toDouble())
+        put("tx", fop.tapX.toDouble())
+        put("ty", fop.tapY.toDouble())
+        fop.maskPngBase64?.let { put("mask", it) }
+        put("gType", fop.gradientType.name)
+        put("gsx", fop.gradStartX.toDouble())
+        put("gsy", fop.gradStartY.toDouble())
+        put("gex", fop.gradEndX.toDouble())
+        put("gey", fop.gradEndY.toDouble())
+        put("alphaLock", fop.respectAlphaLock)
+        if (fop.gradStops.isNotEmpty()) {
+          val stopsArr = JSONArray()
+          fop.gradStops.forEach { st ->
+            stopsArr.put(JSONObject().apply {
+              put("p", st.position.toDouble())
+              put("c", st.colorArgb)
+            })
+          }
+          put("stops", stopsArr)
+        }
+        if (fop.clipPolygon.isNotEmpty()) {
+          val polyArr = JSONArray()
+          fop.clipPolygon.forEach { pt ->
+            polyArr.put(pt.x.toDouble())
+            polyArr.put(pt.y.toDouble())
+          }
+          put("clipPoly", polyArr)
+        }
+      }
+      sObj.put("fillOp", fObj)
+    }
 
     // Compact flat numeric array [x, y, pressure, ts, ...] keeps JSON small and blazingly fast
     val ptsArr = JSONArray()
@@ -332,7 +370,57 @@ object DraftSerializer {
       taperStartOverride = if (sObj.has("taperStartOvr")) sObj.optDouble("taperStartOvr").toFloat() else null,
       taperEndOverride = if (sObj.has("taperEndOvr")) sObj.optDouble("taperEndOvr").toFloat() else null,
       toothOverride = if (sObj.has("toothOvr")) sObj.optDouble("toothOvr").toFloat() else null,
-      buildupOverride = if (sObj.has("buildupOvr")) sObj.optDouble("buildupOvr").toFloat() else null
+      buildupOverride = if (sObj.has("buildupOvr")) sObj.optDouble("buildupOvr").toFloat() else null,
+      brushSnapshot = sObj.optJSONObject("brushSnap")?.let {
+        com.example.ui.CustomBrushManager.decodeBrushSnapshot(it)
+      },
+      fillOp = sObj.optJSONObject("fillOp")?.let { fObj ->
+        val kind = try {
+          com.example.model.FillOpKind.valueOf(fObj.optString("kind", com.example.model.FillOpKind.FLOOD.name))
+        } catch (_: Exception) {
+          com.example.model.FillOpKind.FLOOD
+        }
+        val gType = try {
+          com.example.model.GradientFillType.valueOf(fObj.optString("gType", com.example.model.GradientFillType.LINEAR.name))
+        } catch (_: Exception) {
+          com.example.model.GradientFillType.LINEAR
+        }
+        val stopsArr = fObj.optJSONArray("stops")
+        val stops = buildList {
+          if (stopsArr != null) {
+            for (k in 0 until stopsArr.length()) {
+              val so = stopsArr.optJSONObject(k) ?: continue
+              add(com.example.model.GradientStopData(so.optDouble("p", 0.0).toFloat(), so.optInt("c", 0)))
+            }
+          }
+        }
+        val polyArr = fObj.optJSONArray("clipPoly")
+        val poly = buildList {
+          if (polyArr != null) {
+            var k = 0
+            while (k + 1 < polyArr.length()) {
+              add(Offset(polyArr.optDouble(k, 0.0).toFloat(), polyArr.optDouble(k + 1, 0.0).toFloat()))
+              k += 2
+            }
+          }
+        }
+        com.example.model.FillOperationData(
+          kind = kind,
+          sourceWidth = fObj.optDouble("sw", 1080.0).toFloat(),
+          sourceHeight = fObj.optDouble("sh", 1920.0).toFloat(),
+          tapX = fObj.optDouble("tx", 0.0).toFloat(),
+          tapY = fObj.optDouble("ty", 0.0).toFloat(),
+          maskPngBase64 = if (fObj.has("mask")) fObj.optString("mask") else null,
+          gradientType = gType,
+          gradStartX = fObj.optDouble("gsx", 0.0).toFloat(),
+          gradStartY = fObj.optDouble("gsy", 0.0).toFloat(),
+          gradEndX = fObj.optDouble("gex", 0.0).toFloat(),
+          gradEndY = fObj.optDouble("gey", 0.0).toFloat(),
+          gradStops = stops,
+          clipPolygon = poly,
+          respectAlphaLock = fObj.optBoolean("alphaLock", false)
+        )
+      }
     )
   }
 

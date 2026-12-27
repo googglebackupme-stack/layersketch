@@ -52,6 +52,27 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.FormatColorFill
+import androidx.compose.material.icons.filled.Gesture
+import androidx.compose.material.icons.filled.Gradient
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarOutline
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import com.example.model.ActiveCanvasTool
+import com.example.model.CustomBrushPreset
 import com.example.model.PaperTextureType
 import com.example.model.PencilGrade
 import com.example.model.PencilPalette
@@ -76,7 +97,20 @@ fun BrushLibraryDialog(
   onUpdateOpacity: (Float) -> Unit,
   onUpdatePencilPhysics: (PencilGrade) -> Unit = {},
   onColorWheelClick: () -> Unit,
-  onDismiss: () -> Unit
+  onDismiss: () -> Unit,
+  // Phase 1: Favorites, Recent 8, Custom Brushes & Fill Tools quick access
+  favoriteCodes: List<String> = emptyList(),
+  recentCodes: List<String> = emptyList(),
+  customBrushes: List<CustomBrushPreset> = emptyList(),
+  activeCanvasTool: ActiveCanvasTool = ActiveCanvasTool.BRUSH,
+  onToggleFavorite: (String) -> Unit = {},
+  onSelectFillTool: (ActiveCanvasTool) -> Unit = {},
+  onCreateCustomBrush: () -> Unit = {},
+  onEditCustomBrush: (CustomBrushPreset) -> Unit = {},
+  onDuplicateCustomBrush: (CustomBrushPreset) -> Unit = {},
+  onDeleteCustomBrush: (CustomBrushPreset) -> Unit = {},
+  onExportCustomBrushes: () -> Unit = {},
+  onImportCustomBrushes: () -> Unit = {}
 ) {
   var selectedTab by remember { mutableIntStateOf(0) } // 0 = Library, 1 = Settings
 
@@ -241,6 +275,19 @@ fun BrushLibraryDialog(
             color = AkibukiColors.LightSecondary
           )
         }
+        if (!isEraser) {
+          val isCurFav = activePencil.code in favoriteCodes
+          IconButton(
+            onClick = { onToggleFavorite(activePencil.code) },
+            modifier = Modifier.testTag("brush_header_star_btn")
+          ) {
+            Icon(
+              imageVector = if (isCurFav) Icons.Default.Star else Icons.Default.StarOutline,
+              contentDescription = if (isCurFav) "প্রিয় থেকে সরান" else "প্রিয় ব্রাশে যোগ করুন",
+              tint = if (isCurFav) AkibukiColors.LightAmber else AkibukiColors.LightSecondary
+            )
+          }
+        }
       }
 
       Box(
@@ -259,6 +306,236 @@ fun BrushLibraryDialog(
             .padding(12.dp),
           verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+          // --- FILL TOOLS QUICK ROW ("রঙ ভরাট") ---
+          item {
+            Text(
+              text = "রঙ ভরাট",
+              fontFamily = HindSiliguri,
+              fontSize = 14.sp,
+              fontWeight = FontWeight.Bold,
+              color = AkibukiColors.LightPrimary,
+              modifier = Modifier.padding(bottom = 8.dp)
+            )
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+              val fillChoices = listOf(
+                Triple(ActiveCanvasTool.FLOOD_FILL, "বালতি ভরাট", Icons.Default.FormatColorFill),
+                Triple(ActiveCanvasTool.LASSO_FILL, "ল্যাসো ভরাট", Icons.Default.Gesture),
+                Triple(ActiveCanvasTool.GRADIENT_FILL, "গ্রেডিয়েন্ট", Icons.Default.Gradient)
+              )
+              fillChoices.forEach { (tool, label, icon) ->
+                val selected = activeCanvasTool == tool
+                Surface(
+                  onClick = {
+                    onSelectFillTool(tool)
+                    onDismiss()
+                  },
+                  shape = AkibukiRadii.Chip,
+                  color = if (selected) AkibukiColors.LightPrimary else AkibukiColors.LightSurface,
+                  border = BorderStroke(1.dp, if (selected) AkibukiColors.LightPrimary else AkibukiColors.LightBorder),
+                  modifier = Modifier.weight(1f).height(56.dp).testTag("lib_fill_${tool.name.lowercase()}")
+                ) {
+                  Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                  ) {
+                    Icon(
+                      imageVector = icon,
+                      contentDescription = label,
+                      tint = if (selected) Color.White else AkibukiColors.LightPrimary,
+                      modifier = Modifier.size(19.dp)
+                    )
+                    Text(
+                      text = label,
+                      fontFamily = HindSiliguri,
+                      fontSize = 11.sp,
+                      fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                      color = if (selected) Color.White else AkibukiColors.LightInk,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis
+                    )
+                  }
+                }
+              }
+            }
+          }
+
+          // --- FAVORITE BRUSHES ROW ("প্রিয় ব্রাশ") ---
+          if (favoriteCodes.isNotEmpty()) {
+            item {
+              Text(
+                text = "প্রিয় ব্রাশ",
+                fontFamily = HindSiliguri,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = AkibukiColors.LightAmber,
+                modifier = Modifier.padding(bottom = 8.dp)
+              )
+              LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(favoriteCodes, key = { "fav_$it" }) { code ->
+                  val g = CustomBrushManager.resolveGrade(code, customBrushes)
+                  QuickBrushChip(
+                    label = g.name.substringBefore(" (").take(14),
+                    isSelected = !isEraser && activePencil.code == g.code,
+                    isFavorite = true,
+                    onClick = { onSelectPencil(g) },
+                    onToggleFavorite = { onToggleFavorite(code) }
+                  )
+                }
+              }
+            }
+          }
+
+          // --- RECENT BRUSHES ROW ("সাম্প্রতিক") ---
+          if (recentCodes.isNotEmpty()) {
+            item {
+              Text(
+                text = "সাম্প্রতিক",
+                fontFamily = HindSiliguri,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = AkibukiColors.LightSecondary,
+                modifier = Modifier.padding(bottom = 8.dp)
+              )
+              LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(recentCodes.take(CustomBrushManager.MAX_RECENT_BRUSHES), key = { "rec_$it" }) { code ->
+                  val g = CustomBrushManager.resolveGrade(code, customBrushes)
+                  QuickBrushChip(
+                    label = g.name.substringBefore(" (").take(14),
+                    isSelected = !isEraser && activePencil.code == g.code,
+                    isFavorite = code in favoriteCodes,
+                    onClick = { onSelectPencil(g) },
+                    onToggleFavorite = { onToggleFavorite(code) }
+                  )
+                }
+              }
+            }
+          }
+
+          // --- CUSTOM BRUSHES ("আমার ব্রাশ") ---
+          item {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              Text(
+                text = "আমার ব্রাশ",
+                fontFamily = HindSiliguri,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = AkibukiColors.LightPrimary
+              )
+              Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                IconButton(onClick = onImportCustomBrushes, modifier = Modifier.testTag("custom_brush_import_btn")) {
+                  Icon(Icons.Default.FileUpload, contentDescription = "ব্রাশ ইম্পোর্ট", tint = AkibukiColors.LightInk, modifier = Modifier.size(19.dp))
+                }
+                IconButton(
+                  onClick = onExportCustomBrushes,
+                  enabled = customBrushes.isNotEmpty(),
+                  modifier = Modifier.testTag("custom_brush_export_btn")
+                ) {
+                  Icon(
+                    Icons.Default.FileDownload,
+                    contentDescription = "ব্রাশ এক্সপোর্ট",
+                    tint = if (customBrushes.isNotEmpty()) AkibukiColors.LightPrimary else AkibukiColors.LightSecondary,
+                    modifier = Modifier.size(19.dp)
+                  )
+                }
+              }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              OutlinedButton(
+                onClick = onCreateCustomBrush,
+                shape = AkibukiRadii.Button,
+                border = BorderStroke(1.dp, AkibukiColors.LightPrimary),
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("create_custom_brush_btn")
+              ) {
+                Icon(Icons.Default.Add, contentDescription = null, tint = AkibukiColors.LightPrimary, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                  text = "নিজের ব্রাশ বানান",
+                  fontFamily = HindSiliguri,
+                  fontSize = 13.sp,
+                  fontWeight = FontWeight.Bold,
+                  color = AkibukiColors.LightPrimary
+                )
+              }
+
+              if (customBrushes.isEmpty()) {
+                Text(
+                  text = "যেকোনো ব্রাশ কপি করে নিজের মতো নাম, নিব অ্যাঙ্গেল ও চাপ কার্ভ সেট করুন।",
+                  fontFamily = HindSiliguri,
+                  fontSize = 11.sp,
+                  color = AkibukiColors.LightSecondary
+                )
+              } else {
+                customBrushes.forEach { preset ->
+                  val isSel = !isEraser && activePencil.code == preset.id
+                  val isFav = preset.id in favoriteCodes
+                  Surface(
+                    onClick = { onSelectPencil(preset.toPencilGrade()) },
+                    shape = AkibukiRadii.Chip,
+                    color = if (isSel) AkibukiColors.LightPrimaryContainer else AkibukiColors.LightSurface,
+                    border = BorderStroke(if (isSel) 2.dp else 1.dp, if (isSel) AkibukiColors.LightPrimary else AkibukiColors.LightBorder),
+                    modifier = Modifier.fillMaxWidth()
+                  ) {
+                    Row(
+                      modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+                      verticalAlignment = Alignment.CenterVertically
+                    ) {
+                      Icon(
+                        imageVector = Icons.Default.Brush,
+                        contentDescription = null,
+                        tint = if (isSel) AkibukiColors.LightPrimary else AkibukiColors.LightInk,
+                        modifier = Modifier.size(18.dp)
+                      )
+                      Spacer(Modifier.width(8.dp))
+                      Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                          text = preset.name,
+                          fontFamily = HindSiliguri,
+                          fontSize = 13.sp,
+                          fontWeight = FontWeight.Bold,
+                          color = AkibukiColors.LightInk,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                          text = if (preset.params.usesCalligraphyNib) "ক্যালিগ্রাফি নিব ${toBanglaDigits(preset.params.nibAngleDeg.toInt())}°" else "কাস্টম ব্রাশ",
+                          fontFamily = HindSiliguri,
+                          fontSize = 11.sp,
+                          color = AkibukiColors.LightSecondary
+                        )
+                      }
+                      IconButton(onClick = { onToggleFavorite(preset.id) }) {
+                        Icon(
+                          imageVector = if (isFav) Icons.Default.Star else Icons.Default.StarOutline,
+                          contentDescription = "প্রিয় করুন",
+                          tint = if (isFav) AkibukiColors.LightAmber else AkibukiColors.LightSecondary,
+                          modifier = Modifier.size(18.dp)
+                        )
+                      }
+                      IconButton(onClick = { onEditCustomBrush(preset) }) {
+                        Icon(Icons.Default.Edit, contentDescription = "সম্পাদনা", tint = AkibukiColors.LightPrimary, modifier = Modifier.size(18.dp))
+                      }
+                      IconButton(onClick = { onDuplicateCustomBrush(preset) }) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = "কপি", tint = AkibukiColors.LightInk, modifier = Modifier.size(17.dp))
+                      }
+                      IconButton(onClick = { onDeleteCustomBrush(preset) }) {
+                        Icon(Icons.Default.Delete, contentDescription = "মুছুন", tint = AkibukiColors.RecordRed, modifier = Modifier.size(17.dp))
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+
           // --- PORTRAIT & SKETCHING SECTION (Inspired by Image 1: Pen, Brush Pen, Charcoal, Blender) ---
           item {
             Text(
@@ -1115,6 +1392,49 @@ private fun PhysicsSliderRow(
       ),
       modifier = Modifier.fillMaxWidth()
     )
+  }
+}
+
+@Composable
+private fun QuickBrushChip(
+  label: String,
+  isSelected: Boolean,
+  isFavorite: Boolean,
+  onClick: () -> Unit,
+  onToggleFavorite: () -> Unit
+) {
+  Surface(
+    onClick = onClick,
+    shape = RoundedCornerShape(12.dp),
+    color = if (isSelected) AkibukiColors.LightPrimaryContainer else AkibukiColors.LightSurface,
+    border = BorderStroke(
+      width = if (isSelected) 2.dp else 1.dp,
+      color = if (isSelected) AkibukiColors.LightPrimary else AkibukiColors.LightBorder
+    ),
+    modifier = Modifier.height(48.dp)
+  ) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      modifier = Modifier.padding(start = 10.dp, end = 2.dp)
+    ) {
+      Text(
+        text = label,
+        fontFamily = HindSiliguri,
+        fontSize = 12.sp,
+        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+        color = if (isSelected) AkibukiColors.LightPrimary else AkibukiColors.LightInk,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+      )
+      IconButton(onClick = onToggleFavorite) {
+        Icon(
+          imageVector = if (isFavorite) Icons.Default.Star else Icons.Default.StarOutline,
+          contentDescription = "প্রিয় করুন",
+          tint = if (isFavorite) AkibukiColors.LightAmber else AkibukiColors.LightSecondary,
+          modifier = Modifier.size(16.dp)
+        )
+      }
+    }
   }
 }
 

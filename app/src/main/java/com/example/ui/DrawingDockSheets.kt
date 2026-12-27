@@ -76,6 +76,20 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.filled.Architecture
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Circle
+import androidx.compose.material.icons.filled.FormatColorFill
+import androidx.compose.material.icons.filled.Gradient
+import androidx.compose.material.icons.filled.LinearScale
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Straighten
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.ViewQuilt
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import com.example.model.ActiveCanvasTool
+import com.example.model.GuideType
 import com.example.model.StabilizerStrength
 import com.example.model.SymmetryMode
 import com.example.ui.theme.AkibukiColors
@@ -560,7 +574,16 @@ fun MoreToolsBottomSheet(
   onOpenCreatorStudio: () -> Unit,
   onResetCanvas: () -> Unit,
   onClearLayer: () -> Unit,
-  onDismiss: () -> Unit
+  onDismiss: () -> Unit,
+  // Phase 1: Fill tools, precision guides & predictive stroke
+  activeCanvasTool: ActiveCanvasTool = ActiveCanvasTool.BRUSH,
+  activeGuideType: GuideType = GuideType.NONE,
+  predictiveStrokeEnabled: Boolean = true,
+  onSelectFillTool: (ActiveCanvasTool) -> Unit = {},
+  onOpenFloodFillSettings: () -> Unit = {},
+  onOpenGradientSettings: () -> Unit = {},
+  onSelectGuideType: (GuideType) -> Unit = {},
+  onTogglePredictiveStroke: (Boolean) -> Unit = {}
 ) {
   ModalBottomSheet(
     onDismissRequest = onDismiss,
@@ -606,6 +629,114 @@ fun MoreToolsBottomSheet(
           MoreActionTile("ইতিহাস", Icons.Default.History, onClick = { onDismiss(); onOpenUndoHistory() }, tag = "more_history")
         )
       )
+
+      // Group 1b: রঙ ভরাট (Phase 1 Fill Tools)
+      MoreGroupSection(
+        title = "রঙ ভরাট",
+        items = listOf(
+          MoreActionTile(
+            label = "বালতি ভরাট",
+            icon = Icons.Default.FormatColorFill,
+            isActive = activeCanvasTool == ActiveCanvasTool.FLOOD_FILL,
+            onClick = { onDismiss(); onSelectFillTool(ActiveCanvasTool.FLOOD_FILL) },
+            tag = "more_flood_fill"
+          ),
+          MoreActionTile(
+            label = "ল্যাসো ভরাট",
+            icon = Icons.Default.Gesture,
+            isActive = activeCanvasTool == ActiveCanvasTool.LASSO_FILL,
+            onClick = { onDismiss(); onSelectFillTool(ActiveCanvasTool.LASSO_FILL) },
+            tag = "more_lasso_fill"
+          ),
+          MoreActionTile(
+            label = "গ্রেডিয়েন্ট",
+            icon = Icons.Default.Gradient,
+            isActive = activeCanvasTool == ActiveCanvasTool.GRADIENT_FILL,
+            onClick = { onDismiss(); onSelectFillTool(ActiveCanvasTool.GRADIENT_FILL) },
+            tag = "more_gradient_fill"
+          ),
+          MoreActionTile(
+            label = "বালতি সেটিংস",
+            icon = Icons.Default.Tune,
+            onClick = { onDismiss(); onOpenFloodFillSettings() },
+            tag = "more_flood_settings"
+          ),
+          MoreActionTile(
+            label = "গ্রেডিয়েন্ট সেটিংস",
+            icon = Icons.Default.Palette,
+            onClick = { onDismiss(); onOpenGradientSettings() },
+            tag = "more_grad_settings"
+          )
+        )
+      )
+
+      // Group 1c: গাইড ও নিখুঁত আকার (Phase 1 Precision Guides + Predictive Stroke)
+      MoreGroupSection(
+        title = "গাইড",
+        items = listOf(
+          MoreActionTile("সোজা রুলার", Icons.Default.Straighten, isActive = activeGuideType == GuideType.STRAIGHT_RULER, onClick = { onDismiss(); onSelectGuideType(GuideType.STRAIGHT_RULER) }, tag = "more_guide_straight"),
+          MoreActionTile("বৃত্ত রুলার", Icons.Default.RadioButtonUnchecked, isActive = activeGuideType == GuideType.CIRCLE, onClick = { onDismiss(); onSelectGuideType(GuideType.CIRCLE) }, tag = "more_guide_circle"),
+          MoreActionTile("উপবৃত্ত", Icons.Default.Circle, isActive = activeGuideType == GuideType.ELLIPSE, onClick = { onDismiss(); onSelectGuideType(GuideType.ELLIPSE) }, tag = "more_guide_ellipse"),
+          MoreActionTile("বক্র রুলার", Icons.Default.LinearScale, isActive = activeGuideType == GuideType.CURVE_BEZIER, onClick = { onDismiss(); onSelectGuideType(GuideType.CURVE_BEZIER) }, tag = "more_guide_bezier"),
+          MoreActionTile("১-পয়েন্ট", Icons.Default.Architecture, isActive = activeGuideType == GuideType.PERSPECTIVE_1PT, onClick = { onDismiss(); onSelectGuideType(GuideType.PERSPECTIVE_1PT) }, tag = "more_guide_p1"),
+          MoreActionTile("২-পয়েন্ট", Icons.Default.ViewQuilt, isActive = activeGuideType == GuideType.PERSPECTIVE_2PT, onClick = { onDismiss(); onSelectGuideType(GuideType.PERSPECTIVE_2PT) }, tag = "more_guide_p2"),
+          MoreActionTile("৩-পয়েন্ট", Icons.Default.BorderOuter, isActive = activeGuideType == GuideType.PERSPECTIVE_3PT, onClick = { onDismiss(); onSelectGuideType(GuideType.PERSPECTIVE_3PT) }, tag = "more_guide_p3"),
+          MoreActionTile("মুক্ত সিমেট্রি", Icons.Default.Flip, isActive = activeGuideType == GuideType.FREE_SYMMETRY, onClick = { onDismiss(); onSelectGuideType(GuideType.FREE_SYMMETRY) }, tag = "more_guide_freesym"),
+          MoreActionTile("গাইড বন্ধ", Icons.Default.Close, isActive = false, onClick = { onDismiss(); onSelectGuideType(GuideType.NONE) }, tag = "more_guide_off")
+        )
+      )
+
+      Surface(
+        color = AkibukiColors.LightSurface,
+        shape = AkibukiRadii.Card,
+        border = BorderStroke(1.dp, AkibukiColors.LightBorder),
+        modifier = Modifier.fillMaxWidth()
+      ) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+          Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            Icon(
+              imageVector = Icons.Default.AutoAwesome,
+              contentDescription = null,
+              tint = AkibukiColors.LightAmber,
+              modifier = Modifier.size(20.dp)
+            )
+            Column {
+              Text(
+                text = "নিখুঁত আকার",
+                fontFamily = HindSiliguri,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = AkibukiColors.LightInk
+              )
+              Text(
+                text = "রাফ রেখা, বৃত্ত, ত্রিভুজ বা চতুর্ভুজ নিজে থেকেই সোজা হবে",
+                fontFamily = HindSiliguri,
+                fontSize = 11.sp,
+                color = AkibukiColors.LightSecondary
+              )
+            }
+          }
+          Switch(
+            checked = predictiveStrokeEnabled,
+            onCheckedChange = onTogglePredictiveStroke,
+            colors = SwitchDefaults.colors(
+              checkedThumbColor = Color.White,
+              checkedTrackColor = AkibukiColors.LightPrimary
+            ),
+            modifier = Modifier.testTag("more_predictive_stroke_switch")
+          )
+        }
+      }
 
       // Group 2: কাগজ ও গাইড
       MoreGroupSection(

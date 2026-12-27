@@ -774,7 +774,12 @@ fun CreatorStudioScreen(
                                         drawSharpPencilStroke(this, if (s.isEraser) s.copy(color = canvasColor) else s, 1.0f)
                                       }
                                       sample.activePartialStroke?.let { partial ->
-                                        drawSharpPencilStroke(this, if (partial.isEraser) partial.copy(color = canvasColor) else partial, 1.0f)
+                                        drawSharpPencilStroke(
+                                          this,
+                                          if (partial.isEraser) partial.copy(color = canvasColor) else partial,
+                                          1.0f,
+                                          fillReveal = sample.activeStrokeReveal
+                                        )
                                       }
                                       if (isWetInkSheenEnabled) {
                                         StudioSceneRenderer.drawWetInkSheenToDrawScope(this, sample.freshWetStrokes)

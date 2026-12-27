@@ -36,7 +36,8 @@ data class TimelineSample(
   val penPressure: Float = 0.65f,
   val activeToolType: DrawingToolType = DrawingToolType.PENCIL,
   val activeStrokeIndex: Int = -1,
-  val deskProp: DeskPropFrameState = DeskPropFrameState()
+  val deskProp: DeskPropFrameState = DeskPropFrameState(),
+  val activeStrokeReveal: Float = 1.0f
 )
 
 /**
@@ -154,8 +155,33 @@ object ExportCameraEngine {
           )
         }
 
-        // Inside this stroke: map local fraction [0..1] onto arc length
+        // Inside this stroke: map local fraction [0..1]
         val localFrac = ((targetW - ps.startWeight) / ps.weight).coerceIn(0f, 1f)
+        // Fill operations (flood / lasso / gradient) reveal smoothly from tap/axis instead of popping in
+        if (ps.stroke.isFillOperation) {
+          val fop = ps.stroke.fillOp!!
+          val tip = if (fop.kind == com.example.model.FillOpKind.GRADIENT) {
+            Offset(
+              fop.gradStartX + (fop.gradEndX - fop.gradStartX) * localFrac,
+              fop.gradStartY + (fop.gradEndY - fop.gradStartY) * localFrac
+            )
+          } else {
+            Offset(fop.tapX, fop.tapY)
+          }
+          return TimelineSample(
+            completedStrokes = completed,
+            activePartialStroke = ps.stroke,
+            penTip = tip,
+            isPenTouching = false,
+            penSpeedNorm = 0.2f,
+            penTiltDeltaDeg = 0f,
+            freshWetStrokes = wetList,
+            penPressure = 0.5f,
+            activeToolType = DrawingToolType.WATERCOLOR,
+            activeStrokeIndex = sIdx,
+            activeStrokeReveal = localFrac
+          )
+        }
         val pts = ps.stroke.points
         if (pts.size <= 1 || ps.totalLength <= 0.01f) {
           wetList.add(ps.stroke to 1.0f)
@@ -265,6 +291,30 @@ object ExportCameraEngine {
     var hasBounds = false
 
     for (raw in rawStrokes) {
+      if (raw.isFillOperation) {
+        val fop = raw.fillOp!!
+        val fillWeight = 220f
+        if (fop.kind != com.example.model.FillOpKind.GRADIENT) {
+          minX = min(minX, fop.tapX.coerceIn(0f, paperWidth))
+          maxX = max(maxX, fop.tapX.coerceIn(0f, paperWidth))
+          minY = min(minY, fop.tapY.coerceIn(0f, paperHeight))
+          maxY = max(maxY, fop.tapY.coerceIn(0f, paperHeight))
+          hasBounds = true
+        }
+        val cleanFill = raw.copy(startTimeMs = 0L)
+        prepared.add(
+          PreparedStroke(
+            stroke = cleanFill,
+            cumulativeDistances = FloatArray(cleanFill.points.size.coerceAtLeast(1)),
+            totalLength = fillWeight,
+            weight = fillWeight,
+            startWeight = runningWeight,
+            endWeight = runningWeight + fillWeight
+          )
+        )
+        runningWeight += fillWeight
+        continue
+      }
       if (raw.points.isEmpty()) continue
 
       // Deduplicate consecutive stationary points so the pen never stalls in place
