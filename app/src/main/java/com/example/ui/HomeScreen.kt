@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Movie
@@ -106,6 +107,7 @@ fun HomeScreen(
   onOpenDrawTab: () -> Unit,
   onOpenSettings: () -> Unit,
   onScanSketch: () -> Unit = {},
+  onExportDraft: (DraftEntity) -> Unit = {},
   modifier: Modifier = Modifier
 ) {
   var renameTarget by remember { mutableStateOf<DraftEntity?>(null) }
@@ -428,6 +430,7 @@ fun HomeScreen(
                   },
                   onDuplicate = { onDuplicateDraft(draft) },
                   onDelete = { deleteTarget = draft },
+                  onExport = { onExportDraft(draft) },
                   modifier = Modifier.weight(1f)
                 )
               }
@@ -729,6 +732,7 @@ private fun HomeDraftCard(
   onRename: () -> Unit,
   onDuplicate: () -> Unit,
   onDelete: () -> Unit,
+  onExport: () -> Unit = {},
   modifier: Modifier = Modifier
 ) {
   var menuExpanded by remember { mutableStateOf(false) }
@@ -845,6 +849,14 @@ private fun HomeDraftCard(
               onClick = {
                 menuExpanded = false
                 onOpen()
+              }
+            )
+            DropdownMenuItem(
+              text = { Text("রপ্তানি করুন", fontFamily = HindSiliguri, color = AkibukiColors.LightPrimary, fontWeight = FontWeight.SemiBold) },
+              leadingIcon = { Icon(Icons.Default.FileDownload, contentDescription = null, tint = AkibukiColors.LightPrimary) },
+              onClick = {
+                menuExpanded = false
+                onExport()
               }
             )
             DropdownMenuItem(

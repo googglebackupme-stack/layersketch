@@ -254,6 +254,73 @@ object StudioPreferences {
     prefs(context).edit().putBoolean("predictive_stroke_enabled", enabled).apply()
   }
 
+  // Phase 3: Color palettes, gesture settings, UI customization & custom canvas presets
+  fun loadColorPalettesJson(context: Context): String? =
+    prefs(context).getString("color_palettes_json", null)
+
+  fun saveColorPalettesJson(context: Context, json: String) {
+    prefs(context).edit().putString("color_palettes_json", json).apply()
+  }
+
+  fun loadCustomCanvasPresetsJson(context: Context): String? =
+    prefs(context).getString("custom_canvas_presets_json", null)
+
+  fun saveCustomCanvasPresetsJson(context: Context, json: String) {
+    prefs(context).edit().putString("custom_canvas_presets_json", json).apply()
+  }
+
+  fun loadGestureSettings(context: Context): com.example.model.GestureSettings {
+    val p = prefs(context)
+    return com.example.model.GestureSettings(
+      twoFingerTapUndo = p.getBoolean("gesture_2f_undo", true),
+      threeFingerTapRedo = p.getBoolean("gesture_3f_redo", true),
+      longPressEyedropper = p.getBoolean("gesture_lp_eyedropper", true),
+      pinchZoom = p.getBoolean("gesture_pinch_zoom", true),
+      twoFingerRotateView = p.getBoolean("gesture_2f_rotate", true),
+      twoFingerDoubleTapFit = p.getBoolean("gesture_2f_double_fit", true),
+      palmRejection = p.getBoolean("gesture_palm_rejection", true)
+    )
+  }
+
+  fun saveGestureSettings(context: Context, g: com.example.model.GestureSettings) {
+    prefs(context).edit().apply {
+      putBoolean("gesture_2f_undo", g.twoFingerTapUndo)
+      putBoolean("gesture_3f_redo", g.threeFingerTapRedo)
+      putBoolean("gesture_lp_eyedropper", g.longPressEyedropper)
+      putBoolean("gesture_pinch_zoom", g.pinchZoom)
+      putBoolean("gesture_2f_rotate", g.twoFingerRotateView)
+      putBoolean("gesture_2f_double_fit", g.twoFingerDoubleTapFit)
+      putBoolean("gesture_palm_rejection", g.palmRejection)
+    }.apply()
+  }
+
+  fun loadUiCustomization(context: Context): com.example.model.UiCustomizationSettings {
+    val p = prefs(context)
+    val pinnedRaw = p.getString("ui_pinned_more_tools_csv", null)
+    val pinned = if (pinnedRaw.isNullOrBlank()) {
+      emptyList()
+    } else {
+      pinnedRaw.split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        .take(com.example.model.UiCustomizationSettings.MAX_PINNED_TOOLS)
+    }
+    return com.example.model.UiCustomizationSettings(
+      autoHideWhileDrawing = p.getBoolean("ui_auto_hide_drawing", true),
+      dockPosition = enumOrDefault(p.getString("ui_dock_position", null), com.example.model.DockPosition.BOTTOM),
+      pinnedMoreTools = pinned
+    )
+  }
+
+  fun saveUiCustomization(context: Context, ui: com.example.model.UiCustomizationSettings) {
+    val csv = ui.pinnedMoreTools.distinct()
+      .take(com.example.model.UiCustomizationSettings.MAX_PINNED_TOOLS)
+      .joinToString(",")
+    prefs(context).edit().apply {
+      putBoolean("ui_auto_hide_drawing", ui.autoHideWhileDrawing)
+      putString("ui_dock_position", ui.dockPosition.name)
+      putString("ui_pinned_more_tools_csv", csv)
+    }.apply()
+  }
+
   /**
    * Stores metadata for videos exported by this app into MediaStore ("mahfujdrawing")
    * so Home can display and share them without requesting READ_MEDIA_VIDEO.

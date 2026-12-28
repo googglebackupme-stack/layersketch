@@ -1,10 +1,12 @@
 package com.example.ui
 
 import android.graphics.BitmapFactory
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,13 +29,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -71,7 +77,7 @@ import java.io.File
 /**
  * Light "আঁকিবুঁকি" Draft Gallery bottom sheet matching Concept C cards.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun DraftGalleryDialog(
   drafts: List<DraftEntity>,
@@ -83,11 +89,15 @@ fun DraftGalleryDialog(
   onRenameDraft: (DraftEntity, String) -> Unit,
   onDuplicateDraft: (DraftEntity) -> Unit,
   onDeleteDraft: (DraftEntity) -> Unit,
-  onDismiss: () -> Unit
+  onDismiss: () -> Unit,
+  onExportDraft: (DraftEntity) -> Unit = {}
 ) {
   var renameTarget by remember { mutableStateOf<DraftEntity?>(null) }
   var renameText by remember { mutableStateOf("") }
   var deleteTarget by remember { mutableStateOf<DraftEntity?>(null) }
+  var isSelectionMode by remember { mutableStateOf(false) }
+  var selectedIds by remember { mutableStateOf(setOf<String>()) }
+  var showBatchDialog by remember { mutableStateOf(false) }
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
   ModalBottomSheet(
@@ -158,62 +168,136 @@ fun DraftGalleryDialog(
         }
       }
 
-      Spacer(modifier = Modifier.height(16.dp))
+      Spacer(modifier = Modifier.height(14.dp))
 
-      // Quick Actions: Save Now + New Canvas
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-      ) {
-        Button(
-          onClick = onSaveNow,
-          modifier = Modifier
-            .weight(1f)
-            .heightIn(min = 48.dp)
-            .testTag("draft_save_now_button"),
-          shape = AkibukiRadii.Button,
-          colors = ButtonDefaults.buttonColors(
-            containerColor = AkibukiColors.LightPrimary,
-            contentColor = Color.White
-          )
+      // Quick Actions: Save Now + New Canvas (or Batch Multi-Select Bar)
+      if (isSelectionMode) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically
         ) {
-          Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(
-            "সংরক্ষণ করুন",
-            fontFamily = HindSiliguri,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold
-          )
+          OutlinedButton(
+            onClick = {
+              selectedIds = if (selectedIds.size == drafts.size) emptySet() else drafts.map { it.id }.toSet()
+            },
+            shape = AkibukiRadii.Button,
+            modifier = Modifier.heightIn(min = 48.dp).testTag("draft_select_all_btn")
+          ) {
+            Icon(Icons.Default.SelectAll, contentDescription = null, modifier = Modifier.size(18.dp), tint = AkibukiColors.LightPrimary)
+            Spacer(Modifier.width(4.dp))
+            Text(
+              if (selectedIds.size == drafts.size) "বাদ দিন" else "সব (${toBanglaDigits(drafts.size)})",
+              fontFamily = HindSiliguri,
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Bold,
+              color = AkibukiColors.LightPrimary
+            )
+          }
+          Button(
+            onClick = { if (selectedIds.isNotEmpty()) showBatchDialog = true },
+            enabled = selectedIds.isNotEmpty(),
+            shape = AkibukiRadii.Button,
+            colors = ButtonDefaults.buttonColors(containerColor = AkibukiColors.LightPrimary),
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("draft_batch_export_btn")
+          ) {
+            Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+              "একসঙ্গে রপ্তানি (${toBanglaDigits(selectedIds.size)})",
+              fontFamily = HindSiliguri,
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Bold
+            )
+          }
+          IconButton(
+            onClick = {
+              isSelectionMode = false
+              selectedIds = emptySet()
+            }
+          ) {
+            Icon(Icons.Default.Close, contentDescription = "বাছাই বন্ধ করুন", tint = AkibukiColors.LightSecondary)
+          }
         }
-        OutlinedButton(
-          onClick = {
-            onNewCanvas()
-            onDismiss()
-          },
-          modifier = Modifier
-            .weight(1f)
-            .heightIn(min = 48.dp)
-            .testTag("draft_new_canvas_button"),
-          shape = AkibukiRadii.Button,
-          colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = AkibukiColors.LightSurface,
-            contentColor = AkibukiColors.LightInk
-          ),
-          border = androidx.compose.foundation.BorderStroke(1.dp, AkibukiColors.LightBorder)
+      } else {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-          Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(
-            "নতুন ক্যানভাস",
-            fontFamily = HindSiliguri,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold
-          )
+          Button(
+            onClick = onSaveNow,
+            modifier = Modifier
+              .weight(1f)
+              .heightIn(min = 48.dp)
+              .testTag("draft_save_now_button"),
+            shape = AkibukiRadii.Button,
+            colors = ButtonDefaults.buttonColors(
+              containerColor = AkibukiColors.LightPrimary,
+              contentColor = Color.White
+            )
+          ) {
+            Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              "সংরক্ষণ করুন",
+              fontFamily = HindSiliguri,
+              fontSize = 13.sp,
+              fontWeight = FontWeight.Bold
+            )
+          }
+          OutlinedButton(
+            onClick = {
+              onNewCanvas()
+              onDismiss()
+            },
+            modifier = Modifier
+              .weight(1f)
+              .heightIn(min = 48.dp)
+              .testTag("draft_new_canvas_button"),
+            shape = AkibukiRadii.Button,
+            colors = ButtonDefaults.outlinedButtonColors(
+              containerColor = AkibukiColors.LightSurface,
+              contentColor = AkibukiColors.LightInk
+            ),
+            border = androidx.compose.foundation.BorderStroke(1.dp, AkibukiColors.LightBorder)
+          ) {
+            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              "নতুন ক্যানভাস",
+              fontFamily = HindSiliguri,
+              fontSize = 13.sp,
+              fontWeight = FontWeight.Bold
+            )
+          }
+        }
+        if (drafts.isNotEmpty()) {
+          Spacer(modifier = Modifier.height(6.dp))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Text(
+              text = "একাধিক বাছাই করতে কার্ড দীর্ঘ চেপে ধরুন",
+              fontFamily = HindSiliguri,
+              fontSize = 11.sp,
+              color = AkibukiColors.LightSecondary
+            )
+            androidx.compose.material3.TextButton(
+              onClick = {
+                isSelectionMode = true
+                selectedIds = setOf(drafts.first().id)
+              },
+              modifier = Modifier.testTag("draft_enter_batch_mode_btn")
+            ) {
+              Text("একসঙ্গে রপ্তানি", fontFamily = HindSiliguri, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AkibukiColors.LightPrimary)
+            }
+          }
         }
       }
 
-      Spacer(modifier = Modifier.height(16.dp))
+      Spacer(modifier = Modifier.height(10.dp))
 
       if (drafts.isEmpty()) {
         Box(
@@ -280,20 +364,41 @@ fun DraftGalleryDialog(
               } else null
             }
 
+            val isChecked = draft.id in selectedIds
             Column(
               modifier = Modifier
                 .fillMaxWidth()
                 .clip(AkibukiRadii.Card)
-                .background(if (isCurrent) AkibukiColors.LightPrimaryContainer else AkibukiColors.LightSurface)
+                .background(
+                  when {
+                    isSelectionMode && isChecked -> AkibukiColors.LightPrimaryContainer
+                    isCurrent -> AkibukiColors.LightPrimaryContainer
+                    else -> AkibukiColors.LightSurface
+                  }
+                )
                 .border(
-                  width = if (isCurrent) 2.dp else 1.dp,
-                  color = if (isCurrent) AkibukiColors.LightPrimary else AkibukiColors.LightBorder,
+                  width = if ((isSelectionMode && isChecked) || isCurrent) 2.dp else 1.dp,
+                  color = if ((isSelectionMode && isChecked) || isCurrent) AkibukiColors.LightPrimary else AkibukiColors.LightBorder,
                   shape = AkibukiRadii.Card
                 )
-                .clickable {
-                  onOpenDraft(draft)
-                  onDismiss()
-                }
+                .combinedClickable(
+                  onClick = {
+                    if (isSelectionMode) {
+                      selectedIds = if (isChecked) selectedIds - draft.id else selectedIds + draft.id
+                    } else {
+                      onOpenDraft(draft)
+                      onDismiss()
+                    }
+                  },
+                  onLongClick = {
+                    if (!isSelectionMode) {
+                      isSelectionMode = true
+                      selectedIds = setOf(draft.id)
+                    } else {
+                      selectedIds = if (isChecked) selectedIds - draft.id else selectedIds + draft.id
+                    }
+                  }
+                )
                 .testTag("draft_card_${draft.id}")
             ) {
               Box(
@@ -316,6 +421,24 @@ fun DraftGalleryDialog(
                       contentDescription = null,
                       tint = AkibukiColors.LightSecondary,
                       modifier = Modifier.size(28.dp)
+                    )
+                  }
+                }
+                if (isSelectionMode) {
+                  Box(
+                    modifier = Modifier
+                      .align(Alignment.TopEnd)
+                      .padding(8.dp)
+                      .size(26.dp)
+                      .clip(CircleShape)
+                      .background(if (isChecked) Color.White else AkibukiColors.LightInk.copy(alpha = 0.4f)),
+                    contentAlignment = Alignment.Center
+                  ) {
+                    Icon(
+                      imageVector = if (isChecked) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                      contentDescription = if (isChecked) "নির্বাচিত" else "অনির্বাচিত",
+                      tint = if (isChecked) AkibukiColors.LightPrimary else Color.White,
+                      modifier = Modifier.size(22.dp)
                     )
                   }
                 }
@@ -369,6 +492,17 @@ fun DraftGalleryDialog(
                 verticalAlignment = Alignment.CenterVertically
               ) {
                 IconButton(
+                  onClick = { onExportDraft(draft) },
+                  modifier = Modifier.testTag("draft_export_btn_${draft.id}")
+                ) {
+                  Icon(
+                    Icons.Default.FileDownload,
+                    contentDescription = "রপ্তানি করুন",
+                    tint = AkibukiColors.LightPrimary,
+                    modifier = Modifier.size(18.dp)
+                  )
+                }
+                IconButton(
                   onClick = {
                     renameTarget = draft
                     renameText = draft.title
@@ -385,7 +519,7 @@ fun DraftGalleryDialog(
                   Icon(
                     Icons.Default.ContentCopy,
                     contentDescription = "কপি করুন",
-                    tint = AkibukiColors.LightPrimary,
+                    tint = AkibukiColors.LightAmber,
                     modifier = Modifier.size(18.dp)
                   )
                 }
@@ -502,6 +636,17 @@ fun DraftGalleryDialog(
         ) {
           Text("বাতিল", fontFamily = HindSiliguri, fontSize = 13.sp, color = AkibukiColors.LightSecondary)
         }
+      }
+    )
+  }
+
+  if (showBatchDialog) {
+    BatchExportDialog(
+      selectedDrafts = drafts.filter { it.id in selectedIds },
+      onDismiss = {
+        showBatchDialog = false
+        isSelectionMode = false
+        selectedIds = emptySet()
       }
     )
   }

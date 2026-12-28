@@ -36,6 +36,8 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,9 +66,64 @@ fun SettingsSheet(
   onOpenDrafts: () -> Unit,
   onOpenPaperSettings: () -> Unit,
   onOpenCreator: () -> Unit,
-  onDismiss: () -> Unit
+  onDismiss: () -> Unit,
+  // Phase 3C: Gestures, UI customization & settings backup/restore
+  gestureSettings: com.example.model.GestureSettings = com.example.model.GestureSettings(),
+  onUpdateGestureSettings: (com.example.model.GestureSettings) -> Unit = {},
+  uiCustomization: com.example.model.UiCustomizationSettings = com.example.model.UiCustomizationSettings(),
+  onUpdateUiCustomization: (com.example.model.UiCustomizationSettings) -> Unit = {},
+  onAfterSettingsRestored: () -> Unit = {}
 ) {
+  val context = androidx.compose.ui.platform.LocalContext.current
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  var backupPreview by androidx.compose.runtime.remember {
+    androidx.compose.runtime.mutableStateOf<Pair<com.example.data.SettingsBackupPayload, com.example.model.BackupPreviewSummary>?>(null)
+  }
+  var backupMergeMode by androidx.compose.runtime.remember {
+    androidx.compose.runtime.mutableStateOf(com.example.model.BackupMergeMode.MERGE)
+  }
+  var backupError by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+
+  val exportBackupLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+    contract = androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")
+  ) { uri ->
+    if (uri != null) {
+      try {
+        val json = com.example.data.SettingsBackupManager.exportBackupJson(context)
+        context.contentResolver.openOutputStream(uri)?.use { out ->
+          out.write(json.toByteArray(Charsets.UTF_8))
+        }
+        android.widget.Toast.makeText(context, "সেটিংস ব্যাকআপ সংরক্ষিত হয়েছে", android.widget.Toast.LENGTH_SHORT).show()
+      } catch (_: Exception) {
+        backupError = "ব্যাকআপ ফাইলটি সংরক্ষণ করা যায়নি।"
+      }
+    }
+  }
+
+  val importBackupLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+    contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+  ) { uri ->
+    if (uri != null) {
+      try {
+        val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+        if (raw.isNullOrBlank()) {
+          backupError = "ব্যাকআপ ফাইলটি খালি বা পড়া যায়নি।"
+        } else {
+          when (val parsed = com.example.data.SettingsBackupManager.parseAndPreview(raw)) {
+            is com.example.data.BackupParseResult.Success -> {
+              backupMergeMode = com.example.model.BackupMergeMode.MERGE
+              backupPreview = parsed.payload to parsed.summary
+            }
+            is com.example.data.BackupParseResult.Error -> {
+              backupError = parsed.messageBn
+            }
+          }
+        }
+      } catch (_: Exception) {
+        backupError = "ফাইলটি পড়তে সমস্যা হয়েছে।"
+      }
+    }
+  }
 
   ModalBottomSheet(
     onDismissRequest = onDismiss,
@@ -119,44 +176,108 @@ fun SettingsSheet(
 
       // Audio Preference Card
       SettingsCard {
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-          SettingsIconBadge(
-            icon = Icons.Default.GraphicEq,
-            bg = AkibukiColors.LightPrimaryContainer,
-            tint = AkibukiColors.LightPrimary
-          )
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = "আঁকার লাইভ ASMR শব্দ",
-              fontFamily = HindSiliguri,
-              fontSize = 14.sp,
-              fontWeight = FontWeight.SemiBold,
-              color = AkibukiColors.LightInk
-            )
-            Text(
-              text = "কাগজে কলম ও ব্রাশ চলার বাস্তব শব্দ",
-              fontFamily = HindSiliguri,
-              fontSize = 12.sp,
-              color = AkibukiColors.LightSecondary
-            )
+        SettingsToggleRow(
+          title = "আঁকার লাইভ ASMR শব্দ",
+          subtitle = "কাগজে কলম ও ব্রাশ চলার বাস্তব শব্দ",
+          checked = isLiveSoundEnabled,
+          onCheckedChange = onToggleLiveSound,
+          tag = "settings_asmr_switch"
+        )
+      }
+
+      // Phase 3C: Gestures ("ইশারা")
+      SettingsCard {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text("ইশারা", fontFamily = HindSiliguri, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = AkibukiColors.LightInk)
+          Text("ইচ্ছেমতো চালু বা বন্ধ করুন", fontFamily = HindSiliguri, fontSize = 11.sp, color = AkibukiColors.LightSecondary)
+        }
+        HorizontalDivider(color = AkibukiColors.LightBorder, modifier = Modifier.padding(horizontal = 16.dp))
+        SettingsToggleRow("দুই আঙুল ট্যাপ = আনডু", "দ্রুত শেষ কাজ ফিরিয়ে নিন", gestureSettings.twoFingerTapUndo, { onUpdateGestureSettings(gestureSettings.copy(twoFingerTapUndo = it)) }, "gesture_2f_undo")
+        HorizontalDivider(color = AkibukiColors.LightBorder, modifier = Modifier.padding(horizontal = 16.dp))
+        SettingsToggleRow("তিন আঙুল ট্যাপ = রিডু", "ফিরিয়ে নেওয়া কাজ আবার আনুন", gestureSettings.threeFingerTapRedo, { onUpdateGestureSettings(gestureSettings.copy(threeFingerTapRedo = it)) }, "gesture_3f_redo")
+        HorizontalDivider(color = AkibukiColors.LightBorder, modifier = Modifier.padding(horizontal = 16.dp))
+        SettingsToggleRow("দীর্ঘ চাপে রঙ পিকার", "ম্যাগনিফায়ারসহ ক্যানভাস থেকে রঙ নিন", gestureSettings.longPressEyedropper, { onUpdateGestureSettings(gestureSettings.copy(longPressEyedropper = it)) }, "gesture_lp_eyedropper")
+        HorizontalDivider(color = AkibukiColors.LightBorder, modifier = Modifier.padding(horizontal = 16.dp))
+        SettingsToggleRow("পিঞ্চ করে জুম", "দুই আঙুলে বড়-ছোট করুন", gestureSettings.pinchZoom, { onUpdateGestureSettings(gestureSettings.copy(pinchZoom = it)) }, "gesture_pinch_zoom")
+        HorizontalDivider(color = AkibukiColors.LightBorder, modifier = Modifier.padding(horizontal = 16.dp))
+        SettingsToggleRow("দুই আঙুলে ভিউ ঘোরানো", "আসল ছবি ঘোরে না, “সোজা করুন” বাটন আসবে", gestureSettings.twoFingerRotateView, { onUpdateGestureSettings(gestureSettings.copy(twoFingerRotateView = it)) }, "gesture_2f_rotate")
+        HorizontalDivider(color = AkibukiColors.LightBorder, modifier = Modifier.padding(horizontal = 16.dp))
+        SettingsToggleRow("দুই আঙুলে ডাবল ট্যাপ = ফিট", "ক্যানভাস পুরো স্ক্রিনে আনুন", gestureSettings.twoFingerDoubleTapFit, { onUpdateGestureSettings(gestureSettings.copy(twoFingerDoubleTapFit = it)) }, "gesture_2f_double_fit")
+        HorizontalDivider(color = AkibukiColors.LightBorder, modifier = Modifier.padding(horizontal = 16.dp))
+        SettingsToggleRow("পাম রিজেকশন", "হাতের তালুর স্পর্শে অযাচিত দাগ বন্ধ রাখবে", gestureSettings.palmRejection, { onUpdateGestureSettings(gestureSettings.copy(palmRejection = it)) }, "gesture_palm_rejection")
+      }
+
+      // Phase 3C: UI Customization ("ইন্টারফেস")
+      SettingsCard {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text("ইন্টারফেস", fontFamily = HindSiliguri, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = AkibukiColors.LightInk)
+          Text("ডক অবস্থান ও অটো-হাইড কাস্টমাইজ করুন", fontFamily = HindSiliguri, fontSize = 11.sp, color = AkibukiColors.LightSecondary)
+        }
+        HorizontalDivider(color = AkibukiColors.LightBorder, modifier = Modifier.padding(horizontal = 16.dp))
+        SettingsToggleRow("আঁকার সময় বার লুকানো", "স্ট্রোক শেষ হলেই বার ফিরে আসবে", uiCustomization.autoHideWhileDrawing, { onUpdateUiCustomization(uiCustomization.copy(autoHideWhileDrawing = it)) }, "ui_auto_hide_switch")
+        HorizontalDivider(color = AkibukiColors.LightBorder, modifier = Modifier.padding(horizontal = 16.dp))
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text("টুল ডকের অবস্থান", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AkibukiColors.LightInk)
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            com.example.model.DockPosition.values().forEach { pos ->
+              val sel = pos == uiCustomization.dockPosition
+              androidx.compose.material3.Surface(
+                onClick = { onUpdateUiCustomization(uiCustomization.copy(dockPosition = pos)) },
+                shape = RoundedCornerShape(12.dp),
+                color = if (sel) AkibukiColors.LightPrimary else AkibukiColors.LightSurfaceSoft,
+                modifier = Modifier.weight(1f).height(48.dp).testTag("dock_pos_${pos.name}")
+              ) {
+                Box(contentAlignment = Alignment.Center) {
+                  Text(pos.labelBn, fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else AkibukiColors.LightInk)
+                }
+              }
+            }
           }
-          Switch(
-            checked = isLiveSoundEnabled,
-            onCheckedChange = onToggleLiveSound,
-            colors = SwitchDefaults.colors(
-              checkedThumbColor = Color.White,
-              checkedTrackColor = AkibukiColors.LightPrimary,
-              uncheckedThumbColor = AkibukiColors.LightSecondary,
-              uncheckedTrackColor = AkibukiColors.LightSurfaceSoft
-            ),
-            modifier = Modifier.testTag("settings_asmr_switch")
+          if (uiCustomization.pinnedMoreTools.isNotEmpty()) {
+            androidx.compose.material3.TextButton(
+              onClick = { onUpdateUiCustomization(uiCustomization.copy(pinnedMoreTools = emptyList())) },
+              modifier = Modifier.align(Alignment.End)
+            ) {
+              Text(
+                "পিন করা টুল সাফ করুন (${toBanglaDigits(uiCustomization.pinnedMoreTools.size)})",
+                fontFamily = HindSiliguri,
+                fontSize = 12.sp,
+                color = AkibukiColors.RecordRed
+              )
+            }
+          }
+        }
+      }
+
+      // Phase 3C: Settings Backup / Restore ("সেটিংস ব্যাকআপ")
+      SettingsCard {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text("সেটিংস ব্যাকআপ ও রিস্টোর", fontFamily = HindSiliguri, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = AkibukiColors.LightInk)
+          Text(
+            "ব্রাশ, প্যালেট, গ্রেডিয়েন্ট, ইশারা ও ইন্টারফেস সেটিংস একটি JSON ফাইলে সংরক্ষণ করুন। লক্ষ্য করুন: এতে কোনো ড্রাফট বা আঁকা ছবি থাকে না।",
+            fontFamily = HindSiliguri,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            color = AkibukiColors.LightSecondary
           )
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.material3.Button(
+              onClick = { exportBackupLauncher.launch("akibuki_settings_backup.json") },
+              colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = AkibukiColors.LightPrimary),
+              shape = AkibukiRadii.Button,
+              modifier = Modifier.weight(1f).height(48.dp).testTag("settings_backup_export_btn")
+            ) {
+              Text("ব্যাকআপ নিন", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+            androidx.compose.material3.OutlinedButton(
+              onClick = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
+              shape = AkibukiRadii.Button,
+              border = androidx.compose.foundation.BorderStroke(1.dp, AkibukiColors.LightPrimary),
+              modifier = Modifier.weight(1f).height(48.dp).testTag("settings_backup_restore_btn")
+            ) {
+              Text("রিস্টোর করুন", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AkibukiColors.LightPrimary)
+            }
+          }
         }
       }
 
@@ -231,7 +352,7 @@ fun SettingsSheet(
               color = AkibukiColors.LightInk
             )
             Text(
-              text = "আপনার সব ড্রাফট এই ডিভাইসেই নিরাপদে সংরক্ষিত থাকে। এক্সপোর্ট করা MP4 ভিডিও গ্যালারির mahfujdrawing ফোল্ডারে জমা হয়।",
+              text = "আপনার সব ড্রাফট এই ডিভাইসেই নিরাপদে সংরক্ষিত থাকে। এক্সপোর্ট করা MP4 ও ছবি গ্যালারির mahfujdrawing ফোল্ডারে জমা হয়।",
               fontFamily = HindSiliguri,
               fontSize = 12.sp,
               lineHeight = 18.sp,
@@ -241,6 +362,140 @@ fun SettingsSheet(
         }
       }
     }
+  }
+
+  backupPreview?.let { (payload, summary) ->
+    androidx.compose.material3.AlertDialog(
+      onDismissRequest = { backupPreview = null },
+      containerColor = AkibukiColors.LightSurface,
+      title = { Text("ব্যাকআপ রিস্টোর প্রিভিউ", fontFamily = HindSiliguri, fontWeight = FontWeight.Bold, fontSize = 17.sp) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            "ভার্সন ${summary.appVersion} • তারিখ: ${summary.backupDateLabel}",
+            fontFamily = HindSiliguri,
+            fontSize = 12.sp,
+            color = AkibukiColors.LightSecondary
+          )
+          Text(
+            "যা ফিরবে:\n• কাস্টম ব্রাশ: ${toBanglaDigits(summary.customBrushCount)}টি\n• রঙের প্যালেট: ${toBanglaDigits(summary.paletteCount)}টি\n• সাম্প্রতিক রঙ: ${toBanglaDigits(summary.recentColorCount)}টি\n• ইশারা ও ইন্টারফেস সেটিংস: ${if (summary.hasGestureSettings || summary.hasUiCustomization) "হ্যাঁ" else "না"}",
+            fontFamily = HindSiliguri,
+            fontSize = 13.sp,
+            lineHeight = 20.sp,
+            color = AkibukiColors.LightInk
+          )
+          Text(
+            "আপনার কোনো ড্রাফট বা ভিডিও রেকর্ডিং মুছবে না।",
+            fontFamily = HindSiliguri,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = AkibukiColors.LightPrimary
+          )
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            com.example.model.BackupMergeMode.values().forEach { mode ->
+              val sel = mode == backupMergeMode
+              androidx.compose.material3.Surface(
+                onClick = { backupMergeMode = mode },
+                shape = RoundedCornerShape(10.dp),
+                color = if (sel) AkibukiColors.LightPrimary else AkibukiColors.LightSurfaceSoft,
+                modifier = Modifier.weight(1f).height(48.dp)
+              ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+                  Text(
+                    text = if (mode == com.example.model.BackupMergeMode.MERGE) "একত্র করুন" else "প্রতিস্থাপন",
+                    fontFamily = HindSiliguri,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (sel) Color.White else AkibukiColors.LightInk
+                  )
+                }
+              }
+            }
+          }
+        }
+      },
+      confirmButton = {
+        androidx.compose.material3.Button(
+          onClick = {
+            com.example.data.SettingsBackupManager.applyRestore(context, payload, backupMergeMode)
+            onAfterSettingsRestored()
+            backupPreview = null
+            android.widget.Toast.makeText(context, "সেটিংস সফলভাবে রিস্টোর হয়েছে", android.widget.Toast.LENGTH_SHORT).show()
+          },
+          colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = AkibukiColors.LightPrimary),
+          shape = AkibukiRadii.Button
+        ) {
+          Text("প্রয়োগ করুন", fontFamily = HindSiliguri, fontWeight = FontWeight.Bold)
+        }
+      },
+      dismissButton = {
+        androidx.compose.material3.TextButton(onClick = { backupPreview = null }) {
+          Text("বাতিল", fontFamily = HindSiliguri, color = AkibukiColors.LightSecondary)
+        }
+      }
+    )
+  }
+
+  backupError?.let { err ->
+    androidx.compose.material3.AlertDialog(
+      onDismissRequest = { backupError = null },
+      containerColor = AkibukiColors.LightSurface,
+      title = { Text("ব্যাকআপ ত্রুটি", fontFamily = HindSiliguri, fontWeight = FontWeight.Bold, color = AkibukiColors.RecordRed) },
+      text = { Text(err, fontFamily = HindSiliguri, fontSize = 14.sp, color = AkibukiColors.LightInk) },
+      confirmButton = {
+        androidx.compose.material3.Button(
+          onClick = { backupError = null },
+          colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = AkibukiColors.LightPrimary),
+          shape = AkibukiRadii.Button
+        ) {
+          Text("ঠিক আছে", fontFamily = HindSiliguri, fontWeight = FontWeight.Bold)
+        }
+      }
+    )
+  }
+}
+
+@Composable
+private fun SettingsToggleRow(
+  title: String,
+  subtitle: String,
+  checked: Boolean,
+  onCheckedChange: (Boolean) -> Unit,
+  tag: String
+) {
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(horizontal = 16.dp, vertical = 10.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(12.dp)
+  ) {
+    Column(modifier = Modifier.weight(1f)) {
+      Text(
+        text = title,
+        fontFamily = HindSiliguri,
+        fontSize = 14.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = AkibukiColors.LightInk
+      )
+      Text(
+        text = subtitle,
+        fontFamily = HindSiliguri,
+        fontSize = 12.sp,
+        color = AkibukiColors.LightSecondary
+      )
+    }
+    Switch(
+      checked = checked,
+      onCheckedChange = onCheckedChange,
+      colors = SwitchDefaults.colors(
+        checkedThumbColor = Color.White,
+        checkedTrackColor = AkibukiColors.LightPrimary,
+        uncheckedThumbColor = AkibukiColors.LightSecondary,
+        uncheckedTrackColor = AkibukiColors.LightSurfaceSoft
+      ),
+      modifier = Modifier.testTag(tag)
+    )
   }
 }
 

@@ -65,8 +65,78 @@ fun StudioToolDock(
   onColorClick: () -> Unit,
   onSizeClick: () -> Unit,
   onLayersClick: () -> Unit,
-  onMoreClick: () -> Unit
+  onMoreClick: () -> Unit,
+  dockPosition: com.example.model.DockPosition = com.example.model.DockPosition.BOTTOM
 ) {
+  if (dockPosition != com.example.model.DockPosition.BOTTOM) {
+    Surface(
+      shape = AkibukiRadii.Dock,
+      color = AkibukiColors.LightSurface,
+      border = BorderStroke(1.dp, AkibukiColors.LightBorder),
+      shadowElevation = 6.dp,
+      modifier = modifier
+        .padding(horizontal = 8.dp, vertical = 10.dp)
+        .width(68.dp)
+    ) {
+      Column(
+        modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+      ) {
+        DockSlotItem(
+          label = "ব্রাশ",
+          description = "ব্রাশ নির্বাচন করুন",
+          icon = Icons.Default.Brush,
+          isSelected = !isEraser && !isLayerPanelOpen && !isMoreOpen && !isColorOpen && !isSizeOpen,
+          onClick = onBrushClick,
+          modifier = Modifier.fillMaxWidth().testTag("dock_brush")
+        )
+        DockSlotItem(
+          label = "মুছনি",
+          description = "মুছনি ব্যবহার করুন",
+          icon = Icons.Default.AutoFixHigh,
+          isSelected = isEraser,
+          onClick = onEraserClick,
+          onLongClick = onEraserLongClick,
+          modifier = Modifier.fillMaxWidth().testTag("dock_eraser")
+        )
+        DockColorSlot(
+          label = "রঙ",
+          color = brushColor,
+          isSelected = isColorOpen,
+          onClick = onColorClick,
+          modifier = Modifier.fillMaxWidth().testTag("dock_color")
+        )
+        DockSlotItem(
+          label = "সাইজ",
+          description = "সাইজ ও অপ্যাসিটি বদলান",
+          icon = Icons.Default.Tune,
+          isSelected = isSizeOpen,
+          onClick = onSizeClick,
+          modifier = Modifier.fillMaxWidth().testTag("dock_size")
+        )
+        DockSlotItem(
+          label = "লেয়ার",
+          description = "লেয়ার প্যানেল খুলুন ($layersCount)",
+          icon = Icons.Default.Layers,
+          badgeText = toBanglaDigits(layersCount),
+          isSelected = isLayerPanelOpen,
+          onClick = onLayersClick,
+          modifier = Modifier.fillMaxWidth().testTag("dock_layers")
+        )
+        DockSlotItem(
+          label = "আরও",
+          description = "আরও সরঞ্জাম দেখুন",
+          icon = Icons.Default.MoreHoriz,
+          isSelected = isMoreOpen,
+          onClick = onMoreClick,
+          modifier = Modifier.fillMaxWidth().testTag("dock_more")
+        )
+      }
+    }
+    return
+  }
+
   Column(
     modifier = modifier
       .fillMaxWidth()

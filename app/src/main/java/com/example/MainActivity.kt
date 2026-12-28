@@ -92,6 +92,8 @@ import kotlinx.coroutines.delay
 import com.example.model.CanvasPresets
 import com.example.model.CanvasSize
 import com.example.model.CanvasStateSnapshot
+import com.example.model.DockPosition
+import com.example.model.GestureSettings
 import com.example.model.Layer
 import com.example.model.LayerAdjustmentParams
 import com.example.model.LayerType
@@ -101,7 +103,12 @@ import com.example.model.ScanImportRole
 import com.example.model.StrokePoint
 import com.example.model.TimelineLayerEvent
 import com.example.model.TimelineLayerEventType
+import com.example.model.UiCustomizationSettings
 import com.example.model.UndoActionItem
+import com.example.ui.ColorPaletteManager
+import com.example.ui.ExtractableImageSource
+import com.example.ui.Phase3ModalsHost
+import androidx.compose.ui.graphics.asAndroidBitmap
 import com.example.ui.AddShapeDialog
 import com.example.ui.CanvasCropDialog
 import com.example.ui.CanvasCropResizeEngine
@@ -327,8 +334,19 @@ fun SketchbookAppScreen() {
   var isAddTextDialogOpen by remember { mutableStateOf(false) }
   var isAddShapeDialogOpen by remember { mutableStateOf(false) }
   var isActivelyDrawing by remember { mutableStateOf(false) }
+  // Phase 3: Color palettes, gestures, UI customization & file export modals
+  var colorPalettes by remember { mutableStateOf(ColorPaletteManager.loadPalettes(context)) }
+  var gestureSettings by remember { mutableStateOf(StudioPreferences.loadGestureSettings(context)) }
+  var uiCustomization by remember { mutableStateOf(StudioPreferences.loadUiCustomization(context)) }
+  var isExportMenuOpen by remember { mutableStateOf(false) }
+  var exportMenuDraftTarget by remember { mutableStateOf<com.example.data.DraftEntity?>(null) }
+  var isAlbumPdfOpen by remember { mutableStateOf(false) }
   val chromeAlpha by animateFloatAsState(
-    targetValue = if (isActivelyDrawing) 0.18f else 1f,
+    targetValue = when {
+      uiCustomization.autoHideWhileDrawing && isActivelyDrawing -> 0f
+      isActivelyDrawing -> 0.18f
+      else -> 1f
+    },
     animationSpec = tween(durationMillis = 160),
     label = "drawing_chrome_alpha"
   )
@@ -1230,6 +1248,10 @@ fun SketchbookAppScreen() {
         },
         onScanSketch = {
           showSketchScanDialog = true
+        },
+        onExportDraft = { draft ->
+          exportMenuDraftTarget = draft
+          isExportMenuOpen = true
         }
       )
     }
@@ -1582,6 +1604,15 @@ fun SketchbookAppScreen() {
                 )
               )
             }
+          },
+          gestureSettings = gestureSettings,
+          onEyedropperColorPicked = { picked ->
+            brushColor = picked
+            recordRecentColor(picked)
+            isEraser = false
+            isPanMode = false
+            val hex = String.format("#%06X", 0xFFFFFF and picked.toArgb())
+            Toast.makeText(context, "রঙ তোলা হয়েছে: $hex", Toast.LENGTH_SHORT).show()
           }
         )
 
@@ -1748,12 +1779,18 @@ fun SketchbookAppScreen() {
             onClose = { isLayerPanelOpen = false }
           )
         }
-        // 3. Concept A Floating 6-slot Bottom Dock + tool/size/color pill (fades alpha while drawing)
+        // 3. Concept A Floating 6-slot Dock (Bottom / Left / Right per UI customization)
+        val dockAlignment = when (uiCustomization.dockPosition) {
+          DockPosition.BOTTOM -> Alignment.BottomCenter
+          DockPosition.LEFT -> Alignment.CenterStart
+          DockPosition.RIGHT -> Alignment.CenterEnd
+        }
         StudioToolDock(
           modifier = Modifier
-            .align(Alignment.BottomCenter)
+            .align(dockAlignment)
             .zIndex(30f)
             .alpha(chromeAlpha),
+          dockPosition = uiCustomization.dockPosition,
           activeToolLabel = when (activeCanvasTool) {
             ActiveCanvasTool.FLOOD_FILL -> "বালতি"
             ActiveCanvasTool.LASSO_FILL -> "ল্যাসো"
@@ -1806,6 +1843,21 @@ fun SketchbookAppScreen() {
             isToolsMenuOpen = true
           }
         )
+
+        // Minimal floating Undo + Active Tool pill visible while auto-hide hides the chrome
+        if (uiCustomization.autoHideWhileDrawing && isActivelyDrawing) {
+          com.example.ui.AutoHideFloatingPill(
+            isEraser = isEraser,
+            brushColor = brushColor,
+            brushSize = brushSize,
+            onRestoreChrome = { isActivelyDrawing = false },
+            onUndo = performUndo,
+            modifier = Modifier
+              .align(Alignment.BottomCenter)
+              .padding(bottom = 14.dp)
+              .zIndex(32f)
+          )
+        }
       }
       }
     }
@@ -2014,75 +2066,61 @@ fun SketchbookAppScreen() {
       )
     }
 
-    // Grouped "আরও" Tools Bottom Sheet (4 Bangla sections, every existing action preserved)
-    if (isToolsMenuOpen) {
-      MoreToolsBottomSheet(
-        isPanMode = isPanMode,
-        isCanvasFlipped = isCanvasFlipped,
-        isSelectionActive = selectionMode != com.example.ui.SelectionMode.OFF,
-        isGridActive = artistGridConfig.type != com.example.model.ProportionGridType.OFF,
-        symmetryMode = symmetryMode,
-        isTracingTextActive = layers.any { it.type == LayerType.TEXT && it.visible },
-        hasActiveImageLayer = activeLayer?.type == LayerType.IMAGE,
-        onSelectBlend = {
+    // Grouped "আরও" Tools Bottom Sheet (delegated to own class file to stay well under JVM 64KB limit)
+    val moreToolsCallbacks = remember {
+      object : com.example.ui.MoreToolsCallbacks {
+        override fun onSelectBlend() {
           activePencil = PencilPalette.BLENDER
           isEraser = false
           isPanMode = false
           isImageEditMode = false
           brushSize = activePencil.baseWidth
           Toast.makeText(context, "ব্লেন্ডার চালু হয়েছে", Toast.LENGTH_SHORT).show()
-        },
-        onAddShape = { isAddShapeDialogOpen = true },
-        onAddTracingText = { isAddTextDialogOpen = true },
-        onToggleSelection = {
+        }
+        override fun onAddShape() { isAddShapeDialogOpen = true }
+        override fun onAddTracingText() { isAddTextDialogOpen = true }
+        override fun onToggleSelection() {
           if (selectionMode == com.example.ui.SelectionMode.OFF) {
-            if (activeLayer?.type != LayerType.DRAWING || activeLayer.locked) {
+            val cur = layers.find { it.id == activeLayerId }
+            if (cur?.type != LayerType.DRAWING || cur.locked) {
               Toast.makeText(context, "সিলেকশন করতে আনলক করা ড্রয়িং লেয়ার নির্বাচন করুন", Toast.LENGTH_SHORT).show()
             } else {
               selectionMode = com.example.ui.SelectionMode.LASSO
-              isPanMode = false
-              isEraser = false
-              isEyedropperMode = false
-              isImageEditMode = false
+              isPanMode = false; isEraser = false; isEyedropperMode = false; isImageEditMode = false
             }
           } else {
             selectionMode = com.example.ui.SelectionMode.OFF
           }
-        },
-        onOpenPaperTexture = { isPaperTextureDialogOpen = true },
-        onOpenGrid = { isArtistGridDialogOpen = true },
-        onOpenSymmetry = { isSymmetryStabilizerDialogOpen = true },
-        onOpenCanvasSetup = { isCanvasSizeDialogOpen = true },
-        onTogglePanMode = {
+        }
+        override fun onOpenPaperTexture() { isPaperTextureDialogOpen = true }
+        override fun onOpenGrid() { isArtistGridDialogOpen = true }
+        override fun onOpenSymmetry() { isSymmetryStabilizerDialogOpen = true }
+        override fun onOpenCanvasSetup() { isCanvasSizeDialogOpen = true }
+        override fun onTogglePanMode() {
           isPanMode = !isPanMode
-          if (isPanMode) {
-            isEyedropperMode = false
-            isImageEditMode = false
-          }
-        },
-        onFitCanvas = { fitCanvasToViewport(currentCanvasSize) },
-        onToggleFlip = {
+          if (isPanMode) { isEyedropperMode = false; isImageEditMode = false }
+        }
+        override fun onFitCanvas() { fitCanvasToViewport(currentCanvasSize) }
+        override fun onToggleFlip() {
           isCanvasFlipped = !isCanvasFlipped
           Toast.makeText(
             context,
             if (isCanvasFlipped) "ক্যানভাস মিরর ফ্লিপ চালু" else "ক্যানভাস স্বাভাবিক ভিউতে ফিরেছে",
             Toast.LENGTH_SHORT
           ).show()
-        },
-        onAddPhoto = {
-          photoPickerLauncher.launch(
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-          )
-        },
-        onTransformPhoto = {
-          if (activeLayer?.type == LayerType.IMAGE) {
+        }
+        override fun onAddPhoto() {
+          photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        }
+        override fun onTransformPhoto() {
+          if (layers.find { it.id == activeLayerId }?.type == LayerType.IMAGE) {
             isImageEditMode = true
           } else {
             Toast.makeText(context, "প্রথমে একটি ছবি লেয়ার নির্বাচন করুন", Toast.LENGTH_SHORT).show()
           }
-        },
-        onSaveDraftNow = { saveCurrentDraft(true) },
-        onSavePng = {
+        }
+        override fun onSaveDraftNow() { saveCurrentDraft(true) }
+        override fun onSavePng() {
           coroutineScope.launch {
             GalleryExporter.saveCanvasAsPhoto(
               context = context,
@@ -2093,52 +2131,72 @@ fun SketchbookAppScreen() {
               canvasBgImage = canvasBackgroundImage
             )
           }
-        },
-        onOpenDraftGallery = {
-          saveCurrentDraft(false)
-          isDraftGalleryOpen = true
-        },
-        onOpenUndoHistory = { showUndoHistoryDialog = true },
-        onOpenCreatorStudio = {
-          saveCurrentDraft(false)
-          currentDestination = AppDestination.CREATOR
-        },
-        onResetCanvas = { showCanvasResetConfirmDialog = true },
-        onClearLayer = { showClearLayerConfirmDialog = true },
-        onDismiss = { isToolsMenuOpen = false },
-        activeCanvasTool = activeCanvasTool,
-        activeGuideType = guideState.activeType,
-        predictiveStrokeEnabled = predictiveStrokeEnabled,
-        onSelectFillTool = { tool ->
-          activeCanvasTool = tool
-          isEraser = false
-          isPanMode = false
-          isImageEditMode = false
-          isEyedropperMode = false
+        }
+        override fun onOpenDraftGallery() { saveCurrentDraft(false); isDraftGalleryOpen = true }
+        override fun onOpenUndoHistory() { showUndoHistoryDialog = true }
+        override fun onOpenCreatorStudio() { saveCurrentDraft(false); currentDestination = AppDestination.CREATOR }
+        override fun onResetCanvas() { showCanvasResetConfirmDialog = true }
+        override fun onClearLayer() { showClearLayerConfirmDialog = true }
+        override fun onDismiss() { isToolsMenuOpen = false }
+        override fun onSelectFillTool(tool: ActiveCanvasTool) {
+          activeCanvasTool = tool; isEraser = false; isPanMode = false; isImageEditMode = false; isEyedropperMode = false
           Toast.makeText(context, "${tool.labelBn} চালু হয়েছে", Toast.LENGTH_SHORT).show()
-        },
-        onOpenFloodFillSettings = { isFloodFillSheetOpen = true },
-        onOpenGradientSettings = { isGradientSheetOpen = true },
-        onSelectGuideType = { gType ->
+        }
+        override fun onOpenFloodFillSettings() { isFloodFillSheetOpen = true }
+        override fun onOpenGradientSettings() { isGradientSheetOpen = true }
+        override fun onSelectGuideType(guideType: GuideType) {
           guideState = guideState.ensureInitialized(currentCanvasSize.width, currentCanvasSize.height).copy(
-            activeType = gType,
+            activeType = guideType,
             isVisible = true
           )
-          if (gType != GuideType.NONE) {
-            isPanMode = false
-            isImageEditMode = false
-            Toast.makeText(context, "${gType.labelBn} চালু হয়েছে", Toast.LENGTH_SHORT).show()
+          if (guideType != GuideType.NONE) {
+            isPanMode = false; isImageEditMode = false
+            Toast.makeText(context, "${guideType.labelBn} চালু হয়েছে", Toast.LENGTH_SHORT).show()
           }
-        },
-        onTogglePredictiveStroke = { enabled ->
+        }
+        override fun onTogglePredictiveStroke(enabled: Boolean) {
           predictiveStrokeEnabled = enabled
           StudioPreferences.savePredictiveStrokeEnabled(context, enabled)
-        },
-        onOpenCanvasCrop = { showCanvasCropDialog = true },
-        onOpenCanvasResize = { showCanvasResizeSheet = true },
-        onOpenSketchScanner = { showSketchScanDialog = true }
-      )
+        }
+        override fun onOpenCanvasCrop() { showCanvasCropDialog = true }
+        override fun onOpenCanvasResize() { showCanvasResizeSheet = true }
+        override fun onOpenSketchScanner() { showSketchScanDialog = true }
+        override fun onOpenExportMenu() { exportMenuDraftTarget = null; isExportMenuOpen = true }
+        override fun onTogglePinTool(toolId: String) {
+          val current = uiCustomization.pinnedMoreTools
+          val next = if (toolId in current) {
+            Toast.makeText(context, "প্রিয় টুল থেকে সরানো হয়েছে", Toast.LENGTH_SHORT).show()
+            current - toolId
+          } else if (current.size >= 6) {
+            Toast.makeText(context, "সর্বোচ্চ ৬টি প্রিয় টুল পিন করা যায়", Toast.LENGTH_SHORT).show()
+            current
+          } else {
+            Toast.makeText(context, "প্রিয় টুলে পিন হয়েছে", Toast.LENGTH_SHORT).show()
+            current + toolId
+          }
+          if (next != current) {
+            val updated = uiCustomization.copy(pinnedMoreTools = next)
+            uiCustomization = updated
+            StudioPreferences.saveUiCustomization(context, updated)
+          }
+        }
+      }
     }
+    com.example.ui.MainMoreToolsSheetHost(
+      isOpen = isToolsMenuOpen,
+      isPanMode = isPanMode,
+      isCanvasFlipped = isCanvasFlipped,
+      isSelectionActive = selectionMode != com.example.ui.SelectionMode.OFF,
+      isGridActive = artistGridConfig.type != com.example.model.ProportionGridType.OFF,
+      symmetryMode = symmetryMode,
+      isTracingTextActive = layers.any { it.type == LayerType.TEXT && it.visible },
+      hasActiveImageLayer = activeLayer?.type == LayerType.IMAGE,
+      activeCanvasTool = activeCanvasTool,
+      activeGuideType = guideState.activeType,
+      predictiveStrokeEnabled = predictiveStrokeEnabled,
+      pinnedToolIds = uiCustomization.pinnedMoreTools,
+      callbacks = moreToolsCallbacks
+    )
 
     // Flood Fill Settings Sheet ("বালতি ভরাট সেটিংস")
     if (isFloodFillSheetOpen) {
@@ -2287,12 +2345,41 @@ fun SketchbookAppScreen() {
       onDismissSketchScanner = { showSketchScanDialog = false }
     )
 
-    // Color Quick Sheet ("রঙ")
+    // Phase 3 Modals Host (Export Format Menu + Album PDF Builder)
+    Phase3ModalsHost(
+      context = context,
+      draftRepository = draftRepository,
+      allDrafts = savedDrafts,
+      isExportMenuOpen = isExportMenuOpen,
+      exportMenuDraftTarget = exportMenuDraftTarget,
+      liveTitle = currentDraftTitle,
+      liveLayers = layers.toList(),
+      liveCanvasSize = currentCanvasSize,
+      liveCanvasBgColor = canvasBackgroundColor,
+      isAlbumPdfOpen = isAlbumPdfOpen,
+      onDismissExportMenu = {
+        isExportMenuOpen = false
+      },
+      onOpenAlbumPdfFromMenu = {
+        isAlbumPdfOpen = true
+      },
+      onDismissAlbumPdf = {
+        isAlbumPdfOpen = false
+      },
+      onToastMessage = { msg ->
+        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+      }
+    )
+
+    // Color Quick Sheet ("রঙ" + Phase 3A palettes/extract/harmonies)
     if (isColorQuickSheetOpen) {
-      ColorQuickSheet(
+      com.example.ui.Phase3ColorQuickSheetHost(
+        layers = layers.toList(),
+        canvasRevision = canvasRevision,
         currentColor = brushColor,
         recentColors = recentColors.toList(),
         isEyedropperActive = isEyedropperMode,
+        palettes = colorPalettes,
         onSelectColor = { c ->
           brushColor = c
           recordRecentColor(c)
@@ -2308,105 +2395,97 @@ fun SketchbookAppScreen() {
           }
         },
         onOpenFullColorWheel = { isColorWheelOpen = true },
+        onUpdatePalettes = { updated ->
+          colorPalettes = updated
+          ColorPaletteManager.saveUserPalettes(context, updated)
+        },
         onDismiss = { isColorQuickSheetOpen = false }
       )
     }
 
-    // Size / Opacity / Stabilizer Quick Sheet ("সাইজ")
-    if (isSizeQuickSheetOpen) {
-      SizeQuickSheet(
-        brushSize = brushSize,
-        brushOpacity = brushOpacity,
-        stabilizerStrength = stabilizerStrength,
-        onUpdateSize = { brushSize = it },
-        onUpdateOpacity = { brushOpacity = it },
-        onUpdateStabilizer = { stabilizerStrength = it },
-        onDismiss = { isSizeQuickSheetOpen = false }
-      )
-    }
-
-    // Eraser Quick Sheet ("মুছনি")
-    if (isEraserQuickSheetOpen) {
-      EraserQuickSheet(
-        brushSize = brushSize,
-        onUpdateSize = { brushSize = it },
-        onOpenClearLayerConfirm = { showClearLayerConfirmDialog = true },
-        onDismiss = { isEraserQuickSheetOpen = false }
-      )
-    }
-
-    // Rename Current Draft Dialog (from Concept A slim top bar title tap)
-    if (isDraftRenameDialogOpen) {
-      AlertDialog(
-        onDismissRequest = { isDraftRenameDialogOpen = false },
-        containerColor = AkibukiColors.LightSurface,
-        shape = AkibukiRadii.Card,
-        title = {
-          Text(
-            text = "কাজের নাম বদলান",
-            fontFamily = HindSiliguri,
-            fontSize = 17.sp,
-            fontWeight = FontWeight.Bold,
-            color = AkibukiColors.LightInk
-          )
-        },
-        text = {
-          androidx.compose.material3.OutlinedTextField(
-            value = draftRenameInput,
-            onValueChange = { draftRenameInput = it },
-            singleLine = true,
-            label = { Text("নতুন নাম", fontFamily = HindSiliguri, fontSize = 12.sp) },
-            modifier = Modifier.fillMaxWidth().testTag("draw_rename_input")
-          )
-        },
-        confirmButton = {
-          Button(
-            onClick = {
-              val trimmed = draftRenameInput.trim()
-              if (trimmed.isNotEmpty()) {
-                currentDraftTitle = trimmed
-                saveCurrentDraft(false)
-              }
-              isDraftRenameDialogOpen = false
-            },
-            colors = ButtonDefaults.buttonColors(containerColor = AkibukiColors.LightPrimary),
-            shape = AkibukiRadii.Button
-          ) {
-            Text("সংরক্ষণ", fontFamily = HindSiliguri, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+    // Quick sheets, Draft rename, Symmetry, Grid & Paper dialogs (extracted to reduce SketchbookAppScreen bytecode)
+    PaperAndQuickControlsHost(
+      context = context,
+      isSizeQuickSheetOpen = isSizeQuickSheetOpen,
+      brushSize = brushSize,
+      brushOpacity = brushOpacity,
+      stabilizerStrength = stabilizerStrength,
+      onUpdateSize = { brushSize = it },
+      onUpdateOpacity = { brushOpacity = it },
+      onUpdateStabilizer = { stabilizerStrength = it },
+      onDismissSizeQuickSheet = { isSizeQuickSheetOpen = false },
+      isEraserQuickSheetOpen = isEraserQuickSheetOpen,
+      onOpenClearLayerConfirm = { showClearLayerConfirmDialog = true },
+      onDismissEraserQuickSheet = { isEraserQuickSheetOpen = false },
+      isDraftRenameDialogOpen = isDraftRenameDialogOpen,
+      draftRenameInput = draftRenameInput,
+      onDraftRenameInputChange = { draftRenameInput = it },
+      onConfirmDraftRename = { trimmed ->
+        if (trimmed.isNotEmpty()) {
+          currentDraftTitle = trimmed
+          saveCurrentDraft(false)
+        }
+        isDraftRenameDialogOpen = false
+      },
+      onDismissDraftRename = { isDraftRenameDialogOpen = false },
+      isSymmetryStabilizerDialogOpen = isSymmetryStabilizerDialogOpen,
+      symmetryMode = symmetryMode,
+      onSelectSymmetry = { symmetryMode = it },
+      onDismissSymmetry = { isSymmetryStabilizerDialogOpen = false },
+      isArtistGridDialogOpen = isArtistGridDialogOpen,
+      artistGridConfig = artistGridConfig,
+      onUpdateArtistGridConfig = {
+        artistGridConfig = it
+        canvasRevision++
+      },
+      onDismissArtistGrid = { isArtistGridDialogOpen = false },
+      isPaperTextureDialogOpen = isPaperTextureDialogOpen,
+      paperTexture = paperTexture,
+      paperFormat = paperFormat,
+      paperFrameStyle = paperFrameStyle,
+      layers = layers,
+      currentCanvasSize = currentCanvasSize,
+      onSelectPaperTexture = { tex ->
+        paperTexture = tex
+        val bgLayer = layers.find { l -> l.type == LayerType.BACKGROUND }
+        if (bgLayer != null) {
+          bgLayer.paperTexture = tex
+          tex.suggestedTintHex?.let { tintHex ->
+            val tinted = Color(tintHex)
+            canvasBackgroundColor = tinted
+            bgLayer.backgroundColor = tinted
           }
-        },
-        dismissButton = {
-          TextButton(onClick = { isDraftRenameDialogOpen = false }) {
-            Text("বাতিল", fontFamily = HindSiliguri, fontSize = 14.sp, color = AkibukiColors.LightSecondary)
+        } else {
+          tex.suggestedTintHex?.let { tintHex ->
+            canvasBackgroundColor = Color(tintHex)
           }
         }
-      )
-    }
+        canvasRevision++
+      },
+      onSelectPaperFormat = { preset, newSize ->
+        paperFormat = preset
+        currentCanvasSize = newSize
+        fitCanvasToViewport(newSize)
+        canvasRevision++
+      },
+      onSelectPaperFrame = { frame ->
+        paperFrameStyle = frame
+        com.example.ui.StudioSceneRenderer.activePaperFrameStyle = frame
+        canvasRevision++
+      },
+      onDismissPaperTexture = { isPaperTextureDialogOpen = false }
+    )
 
-    // Brush Library Modal
-    if (isBrushLibraryOpen) {
-      BrushLibraryDialog(
-        activePencil = activePencil,
-        brushSize = brushSize,
-        brushOpacity = brushOpacity * activePencil.baseOpacity,
-        brushColor = brushColor,
-        isEraser = isEraser,
-        paperTexture = paperTexture,
-        favoriteCodes = favoriteBrushCodes,
-        recentCodes = recentBrushCodes,
-        customBrushes = customBrushes,
-        activeCanvasTool = activeCanvasTool,
-        onToggleFavorite = { code ->
+    // Brush Library, Custom Brush Editor & Color Wheel modals (delegated to own class file)
+    val brushColorCallbacks = remember {
+      object : com.example.ui.BrushColorModalsCallbacks {
+        override fun onToggleFavorite(code: String) {
           favoriteBrushCodes = CustomBrushManager.toggleFavorite(context, code)
-        },
-        onSelectFillTool = { tool ->
-          activeCanvasTool = tool
-          isEraser = false
-          isPanMode = false
-          isImageEditMode = false
-          isEyedropperMode = false
-        },
-        onCreateCustomBrush = {
+        }
+        override fun onSelectFillTool(tool: ActiveCanvasTool) {
+          activeCanvasTool = tool; isEraser = false; isPanMode = false; isImageEditMode = false; isEyedropperMode = false
+        }
+        override fun onCreateCustomBrush() {
           val baseSnap = customBrushes.firstOrNull { it.id == activePencil.code }?.params
             ?: BrushParamSnapshot.fromGrade(activePencil)
           editingCustomBrush = CustomBrushPreset(
@@ -2414,17 +2493,12 @@ fun SketchbookAppScreen() {
             baseGradeCode = activePencil.code,
             params = baseSnap.copy(isCustomBrush = true)
           )
-          editingCustomBrushExists = false
-          isBrushLibraryOpen = false
-          isCustomBrushEditorOpen = true
-        },
-        onEditCustomBrush = { preset ->
-          editingCustomBrush = preset
-          editingCustomBrushExists = true
-          isBrushLibraryOpen = false
-          isCustomBrushEditorOpen = true
-        },
-        onDuplicateCustomBrush = { preset ->
+          editingCustomBrushExists = false; isBrushLibraryOpen = false; isCustomBrushEditorOpen = true
+        }
+        override fun onEditCustomBrush(preset: CustomBrushPreset) {
+          editingCustomBrush = preset; editingCustomBrushExists = true; isBrushLibraryOpen = false; isCustomBrushEditorOpen = true
+        }
+        override fun onDuplicateCustomBrush(preset: CustomBrushPreset) {
           val copy = preset.copy(
             id = "custom_${UUID.randomUUID().toString().take(8)}",
             name = "${preset.name} (কপি)",
@@ -2434,70 +2508,41 @@ fun SketchbookAppScreen() {
           customBrushes = next
           CustomBrushManager.saveCustomBrushes(context, next)
           Toast.makeText(context, "ব্রাশ কপি তৈরি হয়েছে", Toast.LENGTH_SHORT).show()
-        },
-        onDeleteCustomBrush = { preset ->
+        }
+        override fun onDeleteCustomBrush(preset: CustomBrushPreset) {
           val next = customBrushes.filterNot { it.id == preset.id }
           customBrushes = next
           CustomBrushManager.saveCustomBrushes(context, next)
-          if (activePencil.code == preset.id) {
-            activePencil = PencilPalette.getGrade("2B")
-          }
+          if (activePencil.code == preset.id) activePencil = PencilPalette.getGrade("2B")
           Toast.makeText(context, "কাস্টম ব্রাশ মুছে ফেলা হয়েছে", Toast.LENGTH_SHORT).show()
-        },
-        onExportCustomBrushes = {
-          exportBrushesLauncher.launch("akibuki_brushes.json")
-        },
-        onImportCustomBrushes = {
-          importBrushesLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-        },
-        onSelectPencil = { p ->
-          activeCanvasTool = if (p.isEraser) ActiveCanvasTool.ERASER else ActiveCanvasTool.BRUSH
-          if (p.isEraser) {
-            isEraser = true
-            brushSize = 18f
+        }
+        override fun onExportCustomBrushes() { exportBrushesLauncher.launch("akibuki_brushes.json") }
+        override fun onImportCustomBrushes() { importBrushesLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }
+        override fun onSelectPencil(pencil: com.example.model.PencilGrade) {
+          activeCanvasTool = if (pencil.isEraser) ActiveCanvasTool.ERASER else ActiveCanvasTool.BRUSH
+          if (pencil.isEraser) {
+            isEraser = true; brushSize = 18f
           } else {
-            isEraser = false
-            activePencil = p
-            brushColor = p.graphiteColor
-            brushSize = p.baseWidth
-            recentBrushCodes = CustomBrushManager.recordRecent(context, p.code)
+            isEraser = false; activePencil = pencil; brushColor = pencil.graphiteColor; brushSize = pencil.baseWidth
+            recentBrushCodes = CustomBrushManager.recordRecent(context, pencil.code)
           }
-        },
-        onUpdateSize = { brushSize = it },
-        onUpdateOpacity = { brushOpacity = it },
-        onUpdatePencilPhysics = { tuned -> activePencil = tuned },
-        onColorWheelClick = {
-          isBrushLibraryOpen = false
-          isColorWheelOpen = true
-        },
-        onDismiss = { isBrushLibraryOpen = false }
-      )
-    }
-
-    // Custom Brush Editor Dialog ("নিজের ব্রাশ বানান")
-    if (isCustomBrushEditorOpen && editingCustomBrush != null) {
-      CustomBrushEditorDialog(
-        initialPreset = editingCustomBrush!!,
-        isExistingPreset = editingCustomBrushExists,
-        previewColor = brushColor,
-        paperTexture = paperTexture,
-        onSave = { saved ->
-          val next = if (editingCustomBrushExists) {
-            customBrushes.map { if (it.id == saved.id) saved else it }
-          } else {
-            customBrushes + saved
-          }
+        }
+        override fun onUpdateSize(size: Float) { brushSize = size }
+        override fun onUpdateOpacity(opacity: Float) { brushOpacity = opacity }
+        override fun onUpdatePencilPhysics(tuned: com.example.model.PencilGrade) { activePencil = tuned }
+        override fun onOpenColorWheelFromBrushLibrary() { isBrushLibraryOpen = false; isColorWheelOpen = true }
+        override fun onDismissBrushLibrary() { isBrushLibraryOpen = false }
+        override fun onSaveCustomBrush(saved: CustomBrushPreset) {
+          val next = if (editingCustomBrushExists) customBrushes.map { if (it.id == saved.id) saved else it } else customBrushes + saved
           customBrushes = next
           CustomBrushManager.saveCustomBrushes(context, next)
-          activePencil = saved.toPencilGrade()
-          brushSize = saved.params.baseWidth
-          activeCanvasTool = ActiveCanvasTool.BRUSH
-          isEraser = false
+          activePencil = saved.toPencilGrade(); brushSize = saved.params.baseWidth
+          activeCanvasTool = ActiveCanvasTool.BRUSH; isEraser = false
           recentBrushCodes = CustomBrushManager.recordRecent(context, saved.id)
           isCustomBrushEditorOpen = false
           Toast.makeText(context, "“${saved.name}” সংরক্ষিত হয়েছে", Toast.LENGTH_SHORT).show()
-        },
-        onDuplicate = { dup ->
+        }
+        override fun onDuplicateFromEditor(dup: CustomBrushPreset) {
           val next = customBrushes + dup
           customBrushes = next
           CustomBrushManager.saveCustomBrushes(context, next)
@@ -2505,145 +2550,49 @@ fun SketchbookAppScreen() {
           recentBrushCodes = CustomBrushManager.recordRecent(context, dup.id)
           isCustomBrushEditorOpen = false
           Toast.makeText(context, "কপি ব্রাশ সংরক্ষিত হয়েছে", Toast.LENGTH_SHORT).show()
-        },
-        onDelete = { doomed ->
+        }
+        override fun onDeleteFromEditor(doomed: CustomBrushPreset) {
           val next = customBrushes.filterNot { it.id == doomed.id }
           customBrushes = next
           CustomBrushManager.saveCustomBrushes(context, next)
-          if (activePencil.code == doomed.id) {
-            activePencil = PencilPalette.getGrade("2B")
-          }
+          if (activePencil.code == doomed.id) activePencil = PencilPalette.getGrade("2B")
           isCustomBrushEditorOpen = false
           Toast.makeText(context, "“${doomed.name}” মুছে ফেলা হয়েছে", Toast.LENGTH_SHORT).show()
-        },
-        onDismiss = { isCustomBrushEditorOpen = false }
-      )
-    }
-
-    // Hand/Touch Interactive Color Wheel (also reused for Gradient Fill stop colors)
-    if (isColorWheelOpen) {
-      val stopSlot = gradientStopColorPickerSlot
-      val initialPickerColor = when (stopSlot) {
-        0 -> Color(gradientFillConfig.startColorArgb)
-        1 -> Color(gradientFillConfig.middleColorArgb)
-        2 -> Color(gradientFillConfig.endColorArgb)
-        else -> brushColor
-      }
-      ColorWheelDialog(
-        initialColor = initialPickerColor,
-        recentColors = recentColors.toList(),
-        onColorSelected = { selected ->
-          when (stopSlot) {
-            0 -> gradientFillConfig = gradientFillConfig.copy(startColorArgb = selected.toArgb())
-            1 -> gradientFillConfig = gradientFillConfig.copy(middleColorArgb = selected.toArgb())
-            2 -> gradientFillConfig = gradientFillConfig.copy(endColorArgb = selected.toArgb())
-            else -> {
-              brushColor = selected
-              recordRecentColor(selected)
-              isEraser = false
-            }
-          }
-          gradientStopColorPickerSlot = null
-        },
-        onDismiss = {
-          gradientStopColorPickerSlot = null
-          isColorWheelOpen = false
         }
-      )
-    }
-
-    // Smart Symmetry Mirror & Streamline Stroke Stabilizer Dialog
-    if (isSymmetryStabilizerDialogOpen) {
-      com.example.ui.SymmetryStabilizerDialog(
-        currentSymmetry = symmetryMode,
-        currentStabilizer = stabilizerStrength,
-        onSelectSymmetry = { symmetryMode = it },
-        onSelectStabilizer = { stabilizerStrength = it },
-        onDismiss = { isSymmetryStabilizerDialogOpen = false }
-      )
-    }
-
-    // Artist Proportion Grid Dialog (৩x৩ / ৪x৪ / ৮x৮ ও ডায়াগনাল অনুপাত গাইড)
-    if (isArtistGridDialogOpen) {
-      com.example.ui.ArtistGridDialog(
-        currentConfig = artistGridConfig,
-        onUpdateConfig = {
-          artistGridConfig = it
-          canvasRevision++
-        },
-        onDismiss = { isArtistGridDialogOpen = false }
-      )
-    }
-
-    // Textured Canvas Paper Dialog (Textures, Ratios 9:16/4:5/1:1/A4 & Ring-Bound/Washi Tape Frames)
-    if (isPaperTextureDialogOpen) {
-      com.example.ui.PaperTextureDialog(
-        currentTexture = paperTexture,
-        onSelectTexture = {
-          paperTexture = it
-          val bgLayer = layers.find { l -> l.type == LayerType.BACKGROUND }
-          if (bgLayer != null) {
-            bgLayer.paperTexture = it
-            it.suggestedTintHex?.let { tintHex ->
-              val tinted = Color(tintHex)
-              canvasBackgroundColor = tinted
-              bgLayer.backgroundColor = tinted
-            }
-          } else {
-            it.suggestedTintHex?.let { tintHex ->
-              canvasBackgroundColor = Color(tintHex)
-            }
+        override fun onDismissCustomBrushEditor() { isCustomBrushEditorOpen = false }
+        override fun onSelectWheelColor(color: Color, stopSlot: Int?) {
+          when (stopSlot) {
+            0 -> gradientFillConfig = gradientFillConfig.copy(startColorArgb = color.toArgb())
+            1 -> gradientFillConfig = gradientFillConfig.copy(middleColorArgb = color.toArgb())
+            2 -> gradientFillConfig = gradientFillConfig.copy(endColorArgb = color.toArgb())
+            else -> { brushColor = color; recordRecentColor(color); isEraser = false }
           }
-          canvasRevision++
-          Toast.makeText(context, "${it.title} পেপার টেক্সচার সক্রিয় হয়েছে", Toast.LENGTH_SHORT).show()
-        },
-        currentFormat = paperFormat,
-        onSelectFormat = { preset ->
-          val oldSize = currentCanvasSize
-          val newW = 1080f
-          val newH = (newW / preset.ratio).toInt().toFloat().coerceIn(720f, 2160f)
-          val newSize = com.example.model.CanvasSize(
-            name = "${preset.label} (${preset.subtitle})",
-            width = newW,
-            height = newH,
-            description = "${newW.toInt()} × ${newH.toInt()} px"
-          )
-          val dx = (newSize.width - oldSize.width) / 2f
-          val dy = (newSize.height - oldSize.height) / 2f
-          if (dx != 0f || dy != 0f) {
-            layers.forEach { layer ->
-              if (layer.type == LayerType.DRAWING && layer.strokes.isNotEmpty()) {
-                val shifted = layer.strokes.map { stroke ->
-                  stroke.copy(
-                    points = stroke.points.map { pt ->
-                      pt.copy(offset = Offset(pt.offset.x + dx, pt.offset.y + dy))
-                    }
-                  )
-                }
-                layer.strokes.clear()
-                layer.strokes.addAll(shifted)
-              } else if (layer.type == LayerType.TEXT) {
-                layer.textOffsetX += dx
-                layer.textOffsetY += dy
-              }
-            }
-          }
-          paperFormat = preset
-          currentCanvasSize = newSize
-          fitCanvasToViewport(newSize)
-          canvasRevision++
-          Toast.makeText(context, "কাগজের সাইজ ${preset.label} (${preset.subtitle}) করা হয়েছে", Toast.LENGTH_SHORT).show()
-        },
-        currentFrame = paperFrameStyle,
-        onSelectFrame = { frame ->
-          paperFrameStyle = frame
-          com.example.ui.StudioSceneRenderer.activePaperFrameStyle = frame
-          canvasRevision++
-          Toast.makeText(context, "ফ্রেম স্টাইল: ${frame.title}", Toast.LENGTH_SHORT).show()
-        },
-        onDismiss = { isPaperTextureDialogOpen = false }
-      )
+          gradientStopColorPickerSlot = null
+        }
+        override fun onDismissColorWheel() { gradientStopColorPickerSlot = null; isColorWheelOpen = false }
+      }
     }
+    com.example.ui.MainBrushColorModalsHost(
+      isBrushLibraryOpen = isBrushLibraryOpen,
+      isCustomBrushEditorOpen = isCustomBrushEditorOpen,
+      editingCustomBrush = editingCustomBrush,
+      editingCustomBrushExists = editingCustomBrushExists,
+      isColorWheelOpen = isColorWheelOpen,
+      gradientStopColorPickerSlot = gradientStopColorPickerSlot,
+      gradientFillConfig = gradientFillConfig,
+      activePencil = activePencil,
+      brushSize = brushSize,
+      brushOpacity = brushOpacity,
+      brushColor = brushColor,
+      isEraser = isEraser,
+      paperTexture = paperTexture,
+      favoriteBrushCodes = favoriteBrushCodes,
+      recentBrushCodes = recentBrushCodes,
+      customBrushes = customBrushes,
+      activeCanvasTool = activeCanvasTool,
+      recentColors = recentColors.toList(),
+      callbacks = brushColorCallbacks
+    )
 
     ConfirmAndHistoryDialogsHost(
       showRecordStopConfirmDialog = showRecordStopConfirmDialog,
@@ -2739,7 +2688,35 @@ fun SketchbookAppScreen() {
       },
       onOpenPaperSettings = { isPaperTextureDialogOpen = true },
       onOpenCreatorFromSettings = { currentDestination = AppDestination.CREATOR },
-      onDismissSettings = { isSettingsSheetOpen = false }
+      onDismissSettings = { isSettingsSheetOpen = false },
+      onExportDraft = { draft ->
+        exportMenuDraftTarget = draft
+        isExportMenuOpen = true
+      },
+      gestureSettings = gestureSettings,
+      onUpdateGestureSettings = { updated ->
+        gestureSettings = updated
+        StudioPreferences.saveGestureSettings(context, updated)
+      },
+      uiCustomization = uiCustomization,
+      onUpdateUiCustomization = { updated ->
+        uiCustomization = updated
+        StudioPreferences.saveUiCustomization(context, updated)
+      },
+      onAfterSettingsRestored = {
+        isLiveCanvasSoundEnabled = StudioPreferences.loadLiveCanvasSoundEnabled(context)
+        predictiveStrokeEnabled = StudioPreferences.loadPredictiveStrokeEnabled(context)
+        favoriteBrushCodes = CustomBrushManager.loadFavoriteCodes(context)
+        recentBrushCodes = CustomBrushManager.loadRecentCodes(context)
+        customBrushes = CustomBrushManager.loadCustomBrushes(context)
+        favoriteGradients = CustomBrushManager.loadFavoriteGradients(context)
+        colorPalettes = ColorPaletteManager.loadPalettes(context)
+        gestureSettings = StudioPreferences.loadGestureSettings(context)
+        uiCustomization = StudioPreferences.loadUiCustomization(context)
+        recentColors.clear()
+        recentColors.addAll(StudioPreferences.loadRecentColors(context).map { Color(it) })
+        Toast.makeText(context, "সেটিংস সফলভাবে রিস্টোর হয়েছে", Toast.LENGTH_SHORT).show()
+      }
     )
   }
   }
@@ -2785,7 +2762,13 @@ private fun ConfirmAndHistoryDialogsHost(
   onOpenDraftsFromSettings: () -> Unit,
   onOpenPaperSettings: () -> Unit,
   onOpenCreatorFromSettings: () -> Unit,
-  onDismissSettings: () -> Unit
+  onDismissSettings: () -> Unit,
+  onExportDraft: (com.example.data.DraftEntity) -> Unit = {},
+  gestureSettings: GestureSettings = GestureSettings(),
+  onUpdateGestureSettings: (GestureSettings) -> Unit = {},
+  uiCustomization: UiCustomizationSettings = UiCustomizationSettings(),
+  onUpdateUiCustomization: (UiCustomizationSettings) -> Unit = {},
+  onAfterSettingsRestored: () -> Unit = {}
 ) {
   // 1. Safety Modal: Stop / Discard Recording Warning
   if (showRecordStopConfirmDialog) {
@@ -3009,7 +2992,8 @@ private fun ConfirmAndHistoryDialogsHost(
       onRenameDraft = onRenameDraft,
       onDuplicateDraft = onDuplicateDraft,
       onDeleteDraft = onDeleteDraft,
-      onDismiss = onDismissDraftGallery
+      onDismiss = onDismissDraftGallery,
+      onExportDraft = onExportDraft
     )
   }
 
@@ -3024,7 +3008,181 @@ private fun ConfirmAndHistoryDialogsHost(
       onOpenDrafts = onOpenDraftsFromSettings,
       onOpenPaperSettings = onOpenPaperSettings,
       onOpenCreator = onOpenCreatorFromSettings,
-      onDismiss = onDismissSettings
+      onDismiss = onDismissSettings,
+      gestureSettings = gestureSettings,
+      onUpdateGestureSettings = onUpdateGestureSettings,
+      uiCustomization = uiCustomization,
+      onUpdateUiCustomization = onUpdateUiCustomization,
+      onAfterSettingsRestored = onAfterSettingsRestored
     )
   }
 }
+
+@Composable
+private fun PaperAndQuickControlsHost(
+  context: android.content.Context,
+  isSizeQuickSheetOpen: Boolean,
+  brushSize: Float,
+  brushOpacity: Float,
+  stabilizerStrength: com.example.model.StabilizerStrength,
+  onUpdateSize: (Float) -> Unit,
+  onUpdateOpacity: (Float) -> Unit,
+  onUpdateStabilizer: (com.example.model.StabilizerStrength) -> Unit,
+  onDismissSizeQuickSheet: () -> Unit,
+  isEraserQuickSheetOpen: Boolean,
+  onOpenClearLayerConfirm: () -> Unit,
+  onDismissEraserQuickSheet: () -> Unit,
+  isDraftRenameDialogOpen: Boolean,
+  draftRenameInput: String,
+  onDraftRenameInputChange: (String) -> Unit,
+  onConfirmDraftRename: (String) -> Unit,
+  onDismissDraftRename: () -> Unit,
+  isSymmetryStabilizerDialogOpen: Boolean,
+  symmetryMode: com.example.model.SymmetryMode,
+  onSelectSymmetry: (com.example.model.SymmetryMode) -> Unit,
+  onDismissSymmetry: () -> Unit,
+  isArtistGridDialogOpen: Boolean,
+  artistGridConfig: com.example.model.ArtistGridConfig,
+  onUpdateArtistGridConfig: (com.example.model.ArtistGridConfig) -> Unit,
+  onDismissArtistGrid: () -> Unit,
+  isPaperTextureDialogOpen: Boolean,
+  paperTexture: com.example.model.PaperTextureType,
+  paperFormat: com.example.model.PaperFormatPreset,
+  paperFrameStyle: com.example.model.PaperFrameStyle,
+  layers: androidx.compose.runtime.snapshots.SnapshotStateList<Layer>,
+  currentCanvasSize: CanvasSize,
+  onSelectPaperTexture: (com.example.model.PaperTextureType) -> Unit,
+  onSelectPaperFormat: (com.example.model.PaperFormatPreset, CanvasSize) -> Unit,
+  onSelectPaperFrame: (com.example.model.PaperFrameStyle) -> Unit,
+  onDismissPaperTexture: () -> Unit
+) {
+  if (isSizeQuickSheetOpen) {
+    SizeQuickSheet(
+      brushSize = brushSize,
+      brushOpacity = brushOpacity,
+      stabilizerStrength = stabilizerStrength,
+      onUpdateSize = onUpdateSize,
+      onUpdateOpacity = onUpdateOpacity,
+      onUpdateStabilizer = onUpdateStabilizer,
+      onDismiss = onDismissSizeQuickSheet
+    )
+  }
+
+  if (isEraserQuickSheetOpen) {
+    EraserQuickSheet(
+      brushSize = brushSize,
+      onUpdateSize = onUpdateSize,
+      onOpenClearLayerConfirm = onOpenClearLayerConfirm,
+      onDismiss = onDismissEraserQuickSheet
+    )
+  }
+
+  if (isDraftRenameDialogOpen) {
+    AlertDialog(
+      onDismissRequest = onDismissDraftRename,
+      containerColor = AkibukiColors.LightSurface,
+      shape = AkibukiRadii.Card,
+      title = {
+        Text(
+          text = "কাজের নাম বদলান",
+          fontFamily = HindSiliguri,
+          fontSize = 17.sp,
+          fontWeight = FontWeight.Bold,
+          color = AkibukiColors.LightInk
+        )
+      },
+      text = {
+        androidx.compose.material3.OutlinedTextField(
+          value = draftRenameInput,
+          onValueChange = onDraftRenameInputChange,
+          singleLine = true,
+          label = { Text("নতুন নাম", fontFamily = HindSiliguri, fontSize = 12.sp) },
+          modifier = Modifier.fillMaxWidth().testTag("draw_rename_input")
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = { onConfirmDraftRename(draftRenameInput.trim()) },
+          colors = ButtonDefaults.buttonColors(containerColor = AkibukiColors.LightPrimary),
+          shape = AkibukiRadii.Button
+        ) {
+          Text("সংরক্ষণ", fontFamily = HindSiliguri, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = onDismissDraftRename) {
+          Text("বাতিল", fontFamily = HindSiliguri, fontSize = 14.sp, color = AkibukiColors.LightSecondary)
+        }
+      }
+    )
+  }
+
+  if (isSymmetryStabilizerDialogOpen) {
+    com.example.ui.SymmetryStabilizerDialog(
+      currentSymmetry = symmetryMode,
+      currentStabilizer = stabilizerStrength,
+      onSelectSymmetry = onSelectSymmetry,
+      onSelectStabilizer = onUpdateStabilizer,
+      onDismiss = onDismissSymmetry
+    )
+  }
+
+  if (isArtistGridDialogOpen) {
+    com.example.ui.ArtistGridDialog(
+      currentConfig = artistGridConfig,
+      onUpdateConfig = onUpdateArtistGridConfig,
+      onDismiss = onDismissArtistGrid
+    )
+  }
+
+  if (isPaperTextureDialogOpen) {
+    com.example.ui.PaperTextureDialog(
+      currentTexture = paperTexture,
+      onSelectTexture = {
+        onSelectPaperTexture(it)
+        Toast.makeText(context, "${it.title} পেপার টেক্সচার সক্রিয় হয়েছে", Toast.LENGTH_SHORT).show()
+      },
+      currentFormat = paperFormat,
+      onSelectFormat = { preset ->
+        val oldSize = currentCanvasSize
+        val newW = 1080f
+        val newH = (newW / preset.ratio).toInt().toFloat().coerceIn(720f, 2160f)
+        val newSize = CanvasSize(
+          name = "${preset.label} (${preset.subtitle})",
+          width = newW,
+          height = newH,
+          description = "${newW.toInt()} × ${newH.toInt()} px"
+        )
+        val dx = (newSize.width - oldSize.width) / 2f
+        val dy = (newSize.height - oldSize.height) / 2f
+        if (dx != 0f || dy != 0f) {
+          layers.forEach { layer ->
+            if (layer.type == LayerType.DRAWING && layer.strokes.isNotEmpty()) {
+              val shifted = layer.strokes.map { stroke ->
+                stroke.copy(
+                  points = stroke.points.map { pt ->
+                    pt.copy(offset = Offset(pt.offset.x + dx, pt.offset.y + dy))
+                  }
+                )
+              }
+              layer.strokes.clear()
+              layer.strokes.addAll(shifted)
+            } else if (layer.type == LayerType.TEXT) {
+              layer.textOffsetX += dx
+              layer.textOffsetY += dy
+            }
+          }
+        }
+        onSelectPaperFormat(preset, newSize)
+        Toast.makeText(context, "কাগজের সাইজ ${preset.label} (${preset.subtitle}) করা হয়েছে", Toast.LENGTH_SHORT).show()
+      },
+      currentFrame = paperFrameStyle,
+      onSelectFrame = { frame ->
+        onSelectPaperFrame(frame)
+        Toast.makeText(context, "ফ্রেম স্টাইল: ${frame.title}", Toast.LENGTH_SHORT).show()
+      },
+      onDismiss = onDismissPaperTexture
+    )
+  }
+}
+

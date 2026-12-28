@@ -80,13 +80,16 @@ import com.example.model.PaperTextureType
 import com.example.model.ProportionGridType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import kotlinx.coroutines.launch
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.CanvasSize
 import com.example.model.DrawingToolType
+import com.example.model.GestureSettings
 import com.example.model.Layer
 import com.example.model.LayerBlendMode
 import com.example.model.LayerType
@@ -661,7 +664,10 @@ fun SketchbookCanvas(
   // Phase 2: Clipboard cut/copy/paste & feedback
   onPasteToNewLayer: (List<PencilStroke>) -> Unit = {},
   onSelectionMessage: (String) -> Unit = {},
-  onRecordPasteEvent: (layerId: String, strokeIds: List<String>) -> Unit = { _, _ -> }
+  onRecordPasteEvent: (layerId: String, strokeIds: List<String>) -> Unit = { _, _ -> },
+  // Phase 3: Customizable gestures, palm rejection & long-press eyedropper
+  gestureSettings: GestureSettings = GestureSettings(),
+  onEyedropperColorPicked: (Color) -> Unit = onColorPicked
 ) {
   val paperWidth = canvasSize.width
   val paperHeight = canvasSize.height
@@ -686,6 +692,12 @@ fun SketchbookCanvas(
   val currentOnPredictiveShapeRecognized by rememberUpdatedState(onPredictiveShapeRecognized)
   val currentSymmetryMode by rememberUpdatedState(symmetryMode)
   val currentStabilizerStrength by rememberUpdatedState(stabilizerStrength)
+  val currentGestureSettings by rememberUpdatedState(gestureSettings)
+  val currentOnUndoClick by rememberUpdatedState(onUndoClick)
+  val currentOnRedoClick by rememberUpdatedState(onRedoClick)
+  val currentOnFitClick by rememberUpdatedState(onFitClick)
+  val currentOnEyedropperColorPicked by rememberUpdatedState(onEyedropperColorPicked)
+  val gestureScope = androidx.compose.runtime.rememberCoroutineScope()
   var lastReportedDrawingActive by remember { mutableStateOf(false) }
   val notifyDrawingActive: (Boolean) -> Unit = { active ->
     if (lastReportedDrawingActive != active) {
@@ -723,10 +735,14 @@ fun SketchbookCanvas(
   }
   var eyedropperTouchPos by remember { mutableStateOf<Offset?>(null) }
   var eyedropperColor by remember { mutableStateOf<Color?>(null) }
+  var isLongPressEyedropperActive by remember { mutableStateOf(false) }
+  val currentLongPressEyedropperActive by rememberUpdatedState(isLongPressEyedropperActive)
+  var longPressCandidateScreenPos by remember { mutableStateOf<Offset?>(null) }
 
   // Cached composite bitmap for instant O(1) eyedropper color sampling
-  val eyedropperSnapshot = remember(isEyedropperMode, canvasRevision, paperWidth.toInt(), paperHeight.toInt()) {
-    if (isEyedropperMode) {
+  val eyedropperActive = isEyedropperMode || isLongPressEyedropperActive
+  val eyedropperSnapshot = remember(eyedropperActive, canvasRevision, paperWidth.toInt(), paperHeight.toInt()) {
+    if (eyedropperActive) {
       val bgLayer = layers.find { it.type == LayerType.BACKGROUND }
       try {
         com.example.data.DraftSerializer.renderCompositeBitmap(
@@ -838,10 +854,38 @@ fun SketchbookCanvas(
     result
   }
 
-  LaunchedEffect(isEyedropperMode) {
-    if (!isEyedropperMode) {
+  LaunchedEffect(isEyedropperMode, isLongPressEyedropperActive) {
+    if (!isEyedropperMode && !isLongPressEyedropperActive) {
       eyedropperTouchPos = null
       eyedropperColor = null
+    }
+  }
+  LaunchedEffect(longPressCandidateScreenPos, gestureSettings.longPressEyedropper, isEyedropperMode, isPanMode, isImageEditMode, selectionMode, activeCanvasTool) {
+    val startPos = longPressCandidateScreenPos ?: return@LaunchedEffect
+    if (!gestureSettings.longPressEyedropper ||
+      isEyedropperMode ||
+      isPanMode ||
+      isImageEditMode ||
+      selectionMode != SelectionMode.OFF ||
+      activeCanvasTool != ActiveCanvasTool.BRUSH
+    ) {
+      return@LaunchedEffect
+    }
+    kotlinx.coroutines.delay(480L)
+    if (longPressCandidateScreenPos != null) {
+      isLongPressEyedropperActive = true
+      eyedropperTouchPos = startPos
+      val snap = currentEyedropperSnapshot
+      val canvasPos = screenToCanvas(
+        startPos, panOffset, zoomScale, canvasRotation, paperWidth, paperHeight, isFlipped = currentCanvasFlipped
+      )
+      eyedropperColor = if (snap != null) {
+        val sx = ((canvasPos.x / paperWidth.coerceAtLeast(1f)) * (snap.width - 1)).toInt().coerceIn(0, snap.width - 1)
+        val sy = ((canvasPos.y / paperHeight.coerceAtLeast(1f)) * (snap.height - 1)).toInt().coerceIn(0, snap.height - 1)
+        Color(snap.getPixel(sx, sy))
+      } else {
+        bgPaperLayer?.backgroundColor ?: Color.White
+      }
     }
   }
   LaunchedEffect(isLiveCanvasSoundEnabled) {
@@ -923,12 +967,42 @@ fun SketchbookCanvas(
           var lockedPerspectiveRayDir: Offset? = null
           var lockedAttemptNotified = false
           var floodTapDownCanvas = Offset.Zero
+          var multiTouchMaxCount = 0
+          var multiTouchStartMs = 0L
+          var multiTouchMovedPx = 0f
+          var multiTouchStartPositions = emptyMap<Long, Offset>()
+          var lastTwoFingerTapUpMs = 0L
+          var pendingTwoFingerUndoJob: kotlinx.coroutines.Job? = null
+          var lastStylusSeenMs = 0L
+          var longPressDownScreenPos = Offset.Zero
 
           while (true) {
             val event = awaitPointerEvent()
             val changes = event.changes
+            val nowLoopMs = System.currentTimeMillis()
+            if (changes.any { it.type == PointerType.Stylus && it.pressed }) {
+              lastStylusSeenMs = nowLoopMs
+            }
 
             if (changes.size >= 2) {
+              longPressCandidateScreenPos = null
+              isLongPressEyedropperActive = false
+              val gSettings = currentGestureSettings
+              if (!isMultiTouch) {
+                multiTouchStartMs = nowLoopMs
+                multiTouchMovedPx = 0f
+                multiTouchMaxCount = changes.size
+                multiTouchStartPositions = changes.associate { it.id.value to it.position }
+              } else {
+                if (changes.size > multiTouchMaxCount) multiTouchMaxCount = changes.size
+                changes.forEach { ch ->
+                  val start = multiTouchStartPositions[ch.id.value]
+                  if (start != null) {
+                    val d = kotlin.math.hypot(ch.position.x - start.x, ch.position.y - start.y)
+                    if (d > multiTouchMovedPx) multiTouchMovedPx = d
+                  }
+                }
+              }
               isMultiTouch = true
               activeStrokePoints.clear()
               lassoFillPoints.clear()
@@ -972,17 +1046,22 @@ fun SketchbookCanvas(
                   )
                 }
               } else {
-                // Pinpoint focal zoom & smooth rotation for canvas
+                // Pinpoint focal zoom & smooth rotation respecting gesture customization
                 if (prevDist > 10f && prevCentroid != Offset.Zero) {
-                  val zoomRatio = currentDist / prevDist
-                  val newZoom = (zoomScale * zoomRatio).coerceIn(0.10f, 15.0f)
-                  val effectiveRatio = newZoom / zoomScale
-                  val newPan = currentCentroid - (prevCentroid - panOffset) * effectiveRatio
-
-                  val angleDelta = currentAngle - prevAngle
-                  val newRot = canvasRotation + angleDelta
-
-                  onTransformChange(newZoom, newPan, newRot)
+                  val canZoom = gSettings.pinchZoom
+                  val canRotate = gSettings.twoFingerRotateView
+                  if (canZoom || canRotate) {
+                    val newZoom = if (canZoom) {
+                      (zoomScale * (currentDist / prevDist)).coerceIn(0.10f, 15.0f)
+                    } else zoomScale
+                    val effectiveRatio = newZoom / zoomScale
+                    val newPan = if (canZoom) {
+                      currentCentroid - (prevCentroid - panOffset) * effectiveRatio
+                    } else panOffset
+                    val angleDelta = currentAngle - prevAngle
+                    val newRot = if (canRotate) canvasRotation + angleDelta else canvasRotation
+                    onTransformChange(newZoom, newPan, newRot)
+                  }
                 }
               }
 
@@ -990,10 +1069,61 @@ fun SketchbookCanvas(
               prevCentroid = currentCentroid
               prevAngle = currentAngle
 
+              // Trigger multi-finger tap undo / redo / double-tap fit when gesture completes
+              val anyStillPressed = changes.any { it.pressed }
+              if (!anyStillPressed && !isImageEditMode) {
+                val tapDuration = nowLoopMs - multiTouchStartMs
+                if (tapDuration in 1L..290L && multiTouchMovedPx <= 30f) {
+                  when (multiTouchMaxCount) {
+                    3 -> if (gSettings.threeFingerTapRedo) {
+                      pendingTwoFingerUndoJob?.cancel()
+                      currentOnRedoClick()
+                    }
+                    2 -> {
+                      val deltaSincePrev = nowLoopMs - lastTwoFingerTapUpMs
+                      if (gSettings.twoFingerDoubleTapFit && deltaSincePrev in 40L..380L) {
+                        pendingTwoFingerUndoJob?.cancel()
+                        lastTwoFingerTapUpMs = 0L
+                        currentOnFitClick()
+                      } else {
+                        lastTwoFingerTapUpMs = nowLoopMs
+                        if (gSettings.twoFingerTapUndo) {
+                          pendingTwoFingerUndoJob?.cancel()
+                          if (gSettings.twoFingerDoubleTapFit) {
+                            pendingTwoFingerUndoJob = gestureScope.launch {
+                              kotlinx.coroutines.delay(260L)
+                              currentOnUndoClick()
+                            }
+                          } else {
+                            currentOnUndoClick()
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+                multiTouchMaxCount = 0
+                multiTouchMovedPx = 0f
+                multiTouchStartPositions = emptyMap()
+              }
+
               activeStrokePoints.clear()
               changes.forEach { it.consume() }
             } else if (changes.size == 1) {
               val change = changes[0]
+              // Basic palm rejection: ignore non-stylus touch while stylus is active or immediately after stylus lift
+              val rejectedPalm = currentGestureSettings.palmRejection &&
+                change.type == PointerType.Touch &&
+                !isPanMode &&
+                !isImageEditMode &&
+                !currentEyedropperMode &&
+                !currentLongPressEyedropperActive &&
+                lastStylusSeenMs > 0L &&
+                (nowLoopMs - lastStylusSeenMs) < 500L
+              if (rejectedPalm) {
+                change.consume()
+                continue
+              }
 
               if (isImageEditMode && activeLayer != null && activeLayer.type == LayerType.IMAGE && activeLayer.imageBitmap != null) {
                 // Single-touch photo manipulation: Corner drag resize, Rotation stick, or Move
@@ -1081,8 +1211,8 @@ fun SketchbookCanvas(
                   imageDragMode = ImageDragMode.NONE
                 }
                 change.consume()
-              } else if (currentEyedropperMode) {
-                // O(1) Eyedropper sampling from cached composite snapshot
+              } else if (currentEyedropperMode || currentLongPressEyedropperActive) {
+                // O(1) Eyedropper sampling from cached composite snapshot (supports both mode & long-press)
                 val canvasPos = screenToCanvas(
                   change.position,
                   panOffset,
@@ -1104,9 +1234,17 @@ fun SketchbookCanvas(
                   eyedropperTouchPos = change.position
                   eyedropperColor = sampledColor
                 } else {
+                  val wasLongPress = currentLongPressEyedropperActive
+                  isLongPressEyedropperActive = false
+                  longPressCandidateScreenPos = null
                   eyedropperTouchPos = null
                   eyedropperColor = null
-                  currentOnColorPicked(sampledColor)
+                  activeStrokePoints.clear()
+                  if (wasLongPress) {
+                    currentOnEyedropperColorPicked(sampledColor)
+                  } else {
+                    currentOnColorPicked(sampledColor)
+                  }
                 }
                 change.consume()
               } else if (isPanMode) {
@@ -1430,6 +1568,10 @@ fun SketchbookCanvas(
                       lastPointTimeMs = nowMs
                       liveStrokeStartTime = strokeStartTimeMs
                       strokeStartPos = canvasPos
+                      longPressDownScreenPos = change.position
+                      if (currentGestureSettings.longPressEyedropper && !isEraser) {
+                        longPressCandidateScreenPos = change.position
+                      }
                       lockedPerspectiveRayDir = null
                       strokeMaxDist = 0f
                       lastRecordedPos = canvasPos
@@ -1449,6 +1591,15 @@ fun SketchbookCanvas(
                         )
                       }
                     } else {
+                      if (longPressCandidateScreenPos != null) {
+                        val moveScreen = kotlin.math.hypot(
+                          change.position.x - longPressDownScreenPos.x,
+                          change.position.y - longPressDownScreenPos.y
+                        )
+                        if (moveScreen > 16f) {
+                          longPressCandidateScreenPos = null
+                        }
+                      }
                       val dx = canvasPos.x - lastRecordedPos.x
                       val dy = canvasPos.y - lastRecordedPos.y
                       val distFromLast = kotlin.math.hypot(dx, dy)
@@ -1602,6 +1753,44 @@ fun SketchbookCanvas(
 
               if (!change.pressed) {
                 notifyDrawingActive(false)
+                longPressCandidateScreenPos = null
+                isLongPressEyedropperActive = false
+                if (isMultiTouch && !isImageEditMode) {
+                  val gSettings = currentGestureSettings
+                  val tapDuration = nowLoopMs - multiTouchStartMs
+                  if (tapDuration in 1L..290L && multiTouchMovedPx <= 30f && multiTouchMaxCount >= 2) {
+                    when (multiTouchMaxCount) {
+                      3 -> if (gSettings.threeFingerTapRedo) {
+                        pendingTwoFingerUndoJob?.cancel()
+                        currentOnRedoClick()
+                      }
+                      2 -> {
+                        val deltaSincePrev = nowLoopMs - lastTwoFingerTapUpMs
+                        if (gSettings.twoFingerDoubleTapFit && deltaSincePrev in 40L..380L) {
+                          pendingTwoFingerUndoJob?.cancel()
+                          lastTwoFingerTapUpMs = 0L
+                          currentOnFitClick()
+                        } else {
+                          lastTwoFingerTapUpMs = nowLoopMs
+                          if (gSettings.twoFingerTapUndo) {
+                            pendingTwoFingerUndoJob?.cancel()
+                            if (gSettings.twoFingerDoubleTapFit) {
+                              pendingTwoFingerUndoJob = gestureScope.launch {
+                                kotlinx.coroutines.delay(260L)
+                                currentOnUndoClick()
+                              }
+                            } else {
+                              currentOnUndoClick()
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+                multiTouchMaxCount = 0
+                multiTouchMovedPx = 0f
+                multiTouchStartPositions = emptyMap()
                 isMultiTouch = false
                 activeGuideHandle = GuideHandle.NONE
                 isRotatingGuide = false
@@ -2555,23 +2744,25 @@ fun SketchbookCanvas(
       }
     }
 
-    // 3b. Active Eyedropper Mode Banner & Floating Live Color Loupe
-    if (isEyedropperMode) {
-      Box(
-        modifier = Modifier
-          .align(Alignment.TopCenter)
-          .padding(top = 10.dp)
-          .clip(RoundedCornerShape(16.dp))
-          .background(Color(0xF217352B))
-          .border(1.dp, Color(0xFF0E6B4F), RoundedCornerShape(16.dp))
-          .padding(horizontal = 14.dp, vertical = 8.dp)
-      ) {
-        Text(
-          text = "রঙ তুলতে ক্যানভাসে স্পর্শ করে টানুন",
-          fontSize = 12.sp,
-          fontWeight = FontWeight.Bold,
-          color = Color.White
-        )
+    // 3b. Active Eyedropper Mode Banner & Floating Live Color Loupe (also shown on long-press eyedropper)
+    if (isEyedropperMode || isLongPressEyedropperActive) {
+      if (isEyedropperMode) {
+        Box(
+          modifier = Modifier
+            .align(Alignment.TopCenter)
+            .padding(top = 10.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color(0xF217352B))
+            .border(1.dp, Color(0xFF0E6B4F), RoundedCornerShape(16.dp))
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+        ) {
+          Text(
+            text = "রঙ তুলতে ক্যানভাসে স্পর্শ করে টানুন",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color.White
+          )
+        }
       }
       val touch = eyedropperTouchPos
       val sampled = eyedropperColor
@@ -2752,18 +2943,24 @@ fun SketchbookCanvas(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-      if (kotlin.math.abs(canvasRotation) > 1f) {
+      if (kotlin.math.abs(canvasRotation) > 0.5f) {
         Box(
           modifier = Modifier
             .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(12.dp))
             .background(Color(0xFFFEF3E2))
             .clickable { onTransformChange(zoomScale, panOffset, 0f) }
-            .padding(horizontal = 6.dp, vertical = 4.dp)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .testTag("straighten_canvas_pill")
         ) {
-          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            Icon(Icons.Default.Refresh, contentDescription = "ঘোরানো রিসেট করুন", tint = Color(0xFFD97706), modifier = Modifier.size(13.dp))
-            Text("${canvasRotation.toInt()}°", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD97706))
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            Icon(Icons.Default.Refresh, contentDescription = "সোজা করুন", tint = Color(0xFFD97706), modifier = Modifier.size(13.dp))
+            Text(
+              text = "সোজা করুন ${canvasRotation.toInt()}°",
+              fontSize = 11.sp,
+              fontWeight = FontWeight.Bold,
+              color = Color(0xFFD97706)
+            )
           }
         }
       }
