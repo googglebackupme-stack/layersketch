@@ -174,6 +174,83 @@ fun SettingsSheet(
         }
       }
 
+      // Background Export Battery Exemption ("ব্যাকগ্রাউন্ড এক্সপোর্ট")
+      val settingsContext = androidx.compose.ui.platform.LocalContext.current
+      val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+      val isBatteryExemptState = androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf(
+          com.example.export.BatteryOptimizationHelper.isIgnoringBatteryOptimizations(settingsContext)
+        )
+      }
+      androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
+          if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+            isBatteryExemptState.value =
+              com.example.export.BatteryOptimizationHelper.isIgnoringBatteryOptimizations(settingsContext)
+          }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+      }
+      val isBatteryExempt = isBatteryExemptState.value
+      SettingsCard {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .clickable {
+              com.example.export.BatteryOptimizationHelper.openExemptionRequest(settingsContext)
+            }
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .testTag("settings_battery_opt_row"),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+          SettingsIconBadge(
+            icon = androidx.compose.material.icons.Icons.Default.VideoLibrary,
+            bg = if (isBatteryExempt) AkibukiColors.LightPrimaryContainer else AkibukiColors.LightAmberContainer,
+            tint = if (isBatteryExempt) AkibukiColors.LightPrimary else AkibukiColors.LightAmber
+          )
+          Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+          ) {
+            Text(
+              text = "ব্যাকগ্রাউন্ড এক্সপোর্ট",
+              fontFamily = HindSiliguri,
+              fontSize = 14.sp,
+              fontWeight = FontWeight.Bold,
+              color = AkibukiColors.LightInk
+            )
+            Text(
+              text = if (isBatteryExempt) {
+                "ব্যাটারি ছাড় দেওয়া আছে — অ্যাপ বন্ধ থাকলেও এক্সপোর্ট চলবে"
+              } else {
+                "ট্যাপ করে ব্যাটারি অপটিমাইজেশন থেকে ছাড় দিন"
+              },
+              fontFamily = HindSiliguri,
+              fontSize = 11.sp,
+              color = AkibukiColors.LightSecondary
+            )
+          }
+          Box(
+            modifier = Modifier
+              .clip(RoundedCornerShape(8.dp))
+              .background(
+                if (isBatteryExempt) AkibukiColors.LightPrimaryContainer else AkibukiColors.LightAmberContainer
+              )
+              .padding(horizontal = 10.dp, vertical = 5.dp)
+          ) {
+            Text(
+              text = if (isBatteryExempt) "চালু" else "বন্ধ",
+              fontFamily = HindSiliguri,
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Bold,
+              color = if (isBatteryExempt) AkibukiColors.LightPrimary else AkibukiColors.LightAmber
+            )
+          }
+        }
+      }
+
       // Audio Preference Card
       SettingsCard {
         SettingsToggleRow(

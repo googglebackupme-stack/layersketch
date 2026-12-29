@@ -321,6 +321,13 @@ object StudioPreferences {
     }.apply()
   }
 
+  fun loadBatteryOptCardDismissed(context: Context): Boolean =
+    prefs(context).getBoolean("battery_opt_card_dismissed", false)
+
+  fun saveBatteryOptCardDismissed(context: Context, dismissed: Boolean) {
+    prefs(context).edit().putBoolean("battery_opt_card_dismissed", dismissed).apply()
+  }
+
   /**
    * Stores metadata for videos exported by this app into MediaStore ("mahfujdrawing")
    * so Home can display and share them without requesting READ_MEDIA_VIDEO.

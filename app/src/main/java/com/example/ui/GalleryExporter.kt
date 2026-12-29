@@ -265,10 +265,15 @@ object GalleryExporter {
     ),
     showToasts: Boolean = true,
     timelineEvents: List<TimelineLayerEvent> = emptyList(),
+    onMediaStoreUriCreated: (Uri) -> Unit = {},
     onProgress: (status: String, progress: Float) -> Unit = { _, _ -> }
   ): Uri? = withContext(Dispatchers.IO) {
     try {
-      withContext(Dispatchers.Main) { onProgress("ফাইনাল আর্ট প্রস্তুত হচ্ছে...", 0.05f) }
+      if (showToasts) {
+        withContext(Dispatchers.Main) { onProgress("ফাইনাল আর্ট প্রস্তুত হচ্ছে...", 0.05f) }
+      } else {
+        onProgress("ফাইনাল আর্ট প্রস্তুত হচ্ছে...", 0.05f)
+      }
       val videoFileName = "mahfujdrawing_${System.currentTimeMillis()}"
 
       // 1. Snapshot with canvas background color, texture & background image (grids/tracing text EXCLUDED)
@@ -332,6 +337,7 @@ object GalleryExporter {
         reelConfig = reelConfig,
         showToasts = showToasts,
         timelineEvents = timelineEvents,
+        onMediaStoreUriCreated = onMediaStoreUriCreated,
         onProgress = onProgress
       )
 
@@ -521,6 +527,7 @@ object GalleryExporter {
     reelConfig: ReelExportPackage = ReelExportPackage(),
     showToasts: Boolean = true,
     timelineEvents: List<TimelineLayerEvent> = emptyList(),
+    onMediaStoreUriCreated: (Uri) -> Unit = {},
     onProgress: (status: String, progress: Float) -> Unit = { _, _ -> }
   ): Uri? {
     val resolver = context.contentResolver
@@ -534,6 +541,9 @@ object GalleryExporter {
     }
 
     val videoUri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, contentValues)
+    if (videoUri != null) {
+      onMediaStoreUriCreated(videoUri)
+    }
     val tempVideoFile = File(context.cacheDir, "${fileName}_temp_raw.mp4")
     val tempMuxedFile = File(context.cacheDir, "$fileName.mp4")
 
@@ -560,6 +570,7 @@ object GalleryExporter {
         studioEffects = studioEffects,
         reelConfig = reelConfig,
         timelineEvents = timelineEvents,
+        reportOnMainThread = showToasts,
         onProgress = onProgress
       )
 
@@ -574,7 +585,12 @@ object GalleryExporter {
         !effectiveAudio.customMusicUriString.isNullOrBlank()
 
       if (wantAudio && encoded.totalFrames > 0) {
-        withContext(Dispatchers.Main) { onProgress("ASMR ও মিউজিক অডিও মিক্স হচ্ছে...", 0.86f) }
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        if (showToasts) {
+          withContext(Dispatchers.Main) { onProgress("ASMR ও মিউজিক অডিও মিক্স হচ্ছে...", 0.86f) }
+        } else {
+          onProgress("ASMR ও মিউজিক অডিও মিক্স হচ্ছে...", 0.86f)
+        }
         val durationSeconds = encoded.totalFrames.toFloat() / VIDEO_FPS.toFloat()
         val activeStartSec = encoded.hookFrames.toFloat() / VIDEO_FPS.toFloat()
         val activeEndSec = (encoded.hookFrames + encoded.drawFrames).toFloat() / VIDEO_FPS.toFloat()
@@ -606,7 +622,12 @@ object GalleryExporter {
         }
       }
 
-      withContext(Dispatchers.Main) { onProgress("গ্যালারিতে সেভ হচ্ছে...", 0.96f) }
+      kotlinx.coroutines.currentCoroutineContext().ensureActive()
+      if (showToasts) {
+        withContext(Dispatchers.Main) { onProgress("গ্যালারিতে সেভ হচ্ছে...", 0.96f) }
+      } else {
+        onProgress("গ্যালারিতে সেভ হচ্ছে...", 0.96f)
+      }
       if (videoUri != null && fileToCopy.exists()) {
         resolver.openOutputStream(videoUri)?.use { out ->
           fileToCopy.inputStream().use { input ->
@@ -669,6 +690,7 @@ object GalleryExporter {
     studioEffects: StudioExportEffects = StudioExportEffects(),
     reelConfig: ReelExportPackage = ReelExportPackage(),
     timelineEvents: List<TimelineLayerEvent> = emptyList(),
+    reportOnMainThread: Boolean = true,
     onProgress: (status: String, progress: Float) -> Unit = { _, _ -> }
   ): EncodedVideoInfo {
     val mimeType = "video/avc"
@@ -904,7 +926,11 @@ object GalleryExporter {
             frameIndex < hookFrames + drawFrames -> "ফ্রেম তৈরি হচ্ছে... ${(frameIndex * 100 / totalFrames)}%"
             else -> "ফাইনাল সিনেমাটিক রিভিল তৈরি হচ্ছে..."
           }
-          withContext(Dispatchers.Main) { onProgress(statusLabel, frac) }
+          if (reportOnMainThread) {
+            withContext(Dispatchers.Main) { onProgress(statusLabel, frac) }
+          } else {
+            onProgress(statusLabel, frac)
+          }
         }
 
         frameCanvas.drawColor(deskFillColor)

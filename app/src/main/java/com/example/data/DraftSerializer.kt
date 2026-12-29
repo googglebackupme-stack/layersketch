@@ -227,6 +227,7 @@ object DraftSerializer {
     sObj.put("startTimeMs", stroke.startTimeMs)
     stroke.pasteRevealGroupId?.let { sObj.put("pasteGrp", it) }
     if (stroke.pasteTimestampMs != 0L) sObj.put("pasteTs", stroke.pasteTimestampMs)
+    if (stroke.deliberatePauseBeforeMs > 0L) sObj.put("pauseBeforeMs", stroke.deliberatePauseBeforeMs)
     stroke.taperStartOverride?.let { sObj.put("taperStartOvr", it.toDouble()) }
     stroke.taperEndOverride?.let { sObj.put("taperEndOvr", it.toDouble()) }
     stroke.toothOverride?.let { sObj.put("toothOvr", it.toDouble()) }
@@ -454,6 +455,7 @@ object DraftSerializer {
       startTimeMs = sObj.optLong("startTimeMs", 0L),
       pasteRevealGroupId = if (sObj.has("pasteGrp") && !sObj.isNull("pasteGrp")) sObj.optString("pasteGrp").ifBlank { null } else null,
       pasteTimestampMs = sObj.optLong("pasteTs", 0L),
+      deliberatePauseBeforeMs = sObj.optLong("pauseBeforeMs", 0L),
       taperStartOverride = if (sObj.has("taperStartOvr")) sObj.optDouble("taperStartOvr").toFloat() else null,
       taperEndOverride = if (sObj.has("taperEndOvr")) sObj.optDouble("taperEndOvr").toFloat() else null,
       toothOverride = if (sObj.has("toothOvr")) sObj.optDouble("toothOvr").toFloat() else null,

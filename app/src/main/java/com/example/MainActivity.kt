@@ -81,13 +81,20 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.DraftRepository
 import com.example.data.DraftSnapshot
 import com.example.data.StudioPreferences
+import com.example.data.TakeRepository
+import com.example.export.BatteryOptimizationHelper
 import com.example.export.ExportJobManager
 import com.example.export.ExportUiState
 import com.example.export.ImmutableExportSnapshot
-import com.example.export.InterruptedExportInfo
+import com.example.model.ActiveExportTakeContext
+import com.example.model.AppendSessionState
+import com.example.model.RecordingTakeMeta
+import com.example.model.RecordingTakePayload
+import com.example.ui.AppendRecordingBanner
+import com.example.ui.BatteryOptimizationCard
 import com.example.ui.DraftGalleryDialog
 import com.example.ui.GlobalExportProgressBar
-import com.example.ui.InterruptedExportRecoveryDialog
+import com.example.ui.TakesModalsHost
 import kotlinx.coroutines.delay
 import com.example.model.CanvasPresets
 import com.example.model.CanvasSize
@@ -440,11 +447,65 @@ fun SketchbookAppScreen() {
   // Background Foreground-Service video export state shared across ALL screens
   val exportUiState by ExportJobManager.state.collectAsStateWithLifecycle()
   val exportedVideosVersion by ExportJobManager.exportedVideosVersion.collectAsStateWithLifecycle()
+  val takesVersion by ExportJobManager.takesVersion.collectAsStateWithLifecycle()
   var lastExportedVideoUriFallback by remember { mutableStateOf<Uri?>(null) }
-  var interruptedExport by remember { mutableStateOf<InterruptedExportInfo?>(null) }
+
+  // Battery-optimization exemption card state (shown once before/at first background export)
+  var isBatteryExempt by remember {
+    mutableStateOf(BatteryOptimizationHelper.isIgnoringBatteryOptimizations(context))
+  }
+  var isBatteryOptCardDismissed by remember {
+    mutableStateOf(StudioPreferences.loadBatteryOptCardDismissed(context))
+  }
+  val showBatteryOptCard = !isBatteryExempt && !isBatteryOptCardDismissed
+  val onAllowBatteryOpt: () -> Unit = {
+    BatteryOptimizationHelper.openExemptionRequest(context)
+  }
+  val onDismissBatteryOpt: () -> Unit = {
+    isBatteryOptCardDismissed = true
+    StudioPreferences.saveBatteryOptCardDismissed(context, true)
+  }
+
+  // Recording history ("টেক" / Takes) state
+  val takeRepository = remember { TakeRepository(context) }
+  val draftTakes = remember { mutableStateListOf<RecordingTakeMeta>() }
+  var isTakesSheetOpen by remember { mutableStateOf(false) }
+  var appendSession by remember { mutableStateOf<AppendSessionState?>(null) }
+  var pendingAppendSafetyTarget by remember { mutableStateOf<RecordingTakePayload?>(null) }
+  var pendingAppendGapTarget by remember { mutableStateOf<RecordingTakePayload?>(null) }
+  var activeExportTakeContext by remember { mutableStateOf<ActiveExportTakeContext?>(null) }
+
+  val refreshDraftTakes: (Boolean) -> Unit = { allowLegacyFallback ->
+    val targetDraftId = currentDraftId
+    val fallbackSnap = if (allowLegacyFallback && recordedStrokesForTarget.isNotEmpty() && layers.isNotEmpty()) {
+      DraftSnapshot(
+        draftId = targetDraftId,
+        title = currentDraftTitle,
+        canvasSize = currentCanvasSize,
+        canvasBackgroundColor = canvasBackgroundColor,
+        paperTexture = paperTexture,
+        layers = layers.toList(),
+        activeLayerId = activeLayerId,
+        recTargetLayerId = recTargetLayerId,
+        recordedStrokes = recordedStrokesForTarget.toList(),
+        timelineEvents = timelineEvents.toList()
+      )
+    } else null
+    coroutineScope.launch {
+      val list = takeRepository.listTakes(targetDraftId, fallbackSnap)
+      if (targetDraftId == currentDraftId) {
+        draftTakes.clear()
+        draftTakes.addAll(list)
+      }
+    }
+  }
 
   LaunchedEffect(exportedVideosVersion) {
     refreshExportedVideos()
+  }
+
+  LaunchedEffect(currentDraftId, takesVersion) {
+    refreshDraftTakes(true)
   }
 
   LaunchedEffect(exportUiState) {
@@ -454,8 +515,21 @@ fun SketchbookAppScreen() {
     }
   }
 
+  // Automatic honest recovery if a previous export was killed mid-flight (cancelled/completed never resurrect)
   LaunchedEffect(Unit) {
-    interruptedExport = ExportJobManager.checkInterruptedExport(context)
+    val info = ExportJobManager.checkInterruptedExport(context)
+    if (info != null) {
+      val snap = info.snapshot
+      if (snap != null) {
+        val started = ExportJobManager.startExport(context, snap, isAutoRecovered = true)
+        if (started) {
+          Toast.makeText(context, "আগের এক্সপোর্ট আবার শুরু হয়েছে", Toast.LENGTH_SHORT).show()
+        }
+      } else {
+        ExportJobManager.clearInterruptedMarker(context)
+        Toast.makeText(context, "আগের অসম্পূর্ণ এক্সপোর্ট পুনরুদ্ধার করা যায়নি", Toast.LENGTH_SHORT).show()
+      }
+    }
   }
 
   val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -480,8 +554,13 @@ fun SketchbookAppScreen() {
         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
       }
     }
+    val boundTake = activeExportTakeContext
+    val resolvedDraftId = boundTake?.draftId ?: currentDraftId
+    val resolvedTakeId = boundTake?.takeId
+    val resolvedEvents = boundTake?.timelineEvents ?: timelineEvents.toList()
+    val resolvedTitle = boundTake?.takeName?.let { "$currentDraftTitle • $it" } ?: currentDraftTitle
     val snapshot = ImmutableExportSnapshot.from(
-      draftTitle = currentDraftTitle,
+      draftTitle = resolvedTitle,
       layerName = req.layerName,
       strokes = req.strokes,
       canvasSize = req.canvasSize,
@@ -500,7 +579,9 @@ fun SketchbookAppScreen() {
       studioEffects = req.studioEffects,
       reelConfig = req.reelConfig,
       durationLabel = req.durationLabel,
-      timelineEvents = timelineEvents.toList()
+      timelineEvents = resolvedEvents,
+      draftId = resolvedDraftId,
+      takeId = resolvedTakeId
     )
     val started = ExportJobManager.startExport(context, snapshot)
     if (!started) {
@@ -576,95 +657,275 @@ fun SketchbookAppScreen() {
     redoStack.clear()
   }
 
+  // Append-mode timestamping & Take save helpers (strictly monotonic timestamps after take end)
+  val stampStrokeForActiveRecording: (Layer, PencilStroke) -> PencilStroke = { targetL, rawStroke ->
+    val session = appendSession
+    if (isLiveRecording && targetL.id == recTargetLayerId && session != null) {
+      val nowWall = System.currentTimeMillis()
+      val (pauseMs, consumedSession) = session.consumeInitialPauseMs()
+      val startTs = consumedSession.nextTimestampMs(nowWall)
+      val firstPtTs = rawStroke.points.firstOrNull()?.timestampMs ?: 0L
+      val remappedPts = rawStroke.points.mapIndexed { idx, pt ->
+        val rel = if (firstPtTs > 0L && pt.timestampMs >= firstPtTs) (pt.timestampMs - firstPtTs) else idx * 12L
+        pt.copy(timestampMs = startTs + rel)
+      }
+      val endTs = maxOf(startTs, remappedPts.lastOrNull()?.timestampMs ?: startTs)
+      appendSession = consumedSession.copy(
+        lastTakeTimestampMs = endTs,
+        sessionStartWallMs = nowWall,
+        pendingGapMs = 0L
+      )
+      rawStroke.copy(
+        startTimeMs = startTs,
+        points = remappedPts,
+        deliberatePauseBeforeMs = pauseMs
+      )
+    } else {
+      rawStroke
+    }
+  }
+
+  val nextTimelineEventTs: () -> Long = {
+    val session = appendSession
+    if (isLiveRecording && session != null) {
+      val nowWall = System.currentTimeMillis()
+      val ts = session.nextTimestampMs(nowWall)
+      appendSession = session.copy(
+        lastTakeTimestampMs = ts,
+        sessionStartWallMs = nowWall,
+        pendingGapMs = 0L
+      )
+      ts
+    } else {
+      System.currentTimeMillis()
+    }
+  }
+
+  val saveNewTakeFromCurrentRecording: ((RecordingTakeMeta?) -> Unit) -> Unit = { onSaved ->
+    val strokesSnap = recordedStrokesForTarget.toList()
+    if (strokesSnap.isEmpty()) {
+      onSaved(null)
+    } else {
+      val draftIdSnap = currentDraftId
+      val sizeSnap = currentCanvasSize.copy()
+      val bgColorSnap = canvasBackgroundColor
+      val texSnap = paperTexture
+      val layersSnap = LayerGroupOps.deepCopyLayers(layers.toList())
+      val activeIdSnap = activeLayerId
+      val recIdSnap = recTargetLayerId
+      val eventsSnap = timelineEvents.toList()
+      val durOverride = (recordingElapsedSeconds * 1000L).takeIf { it > 0L }
+      coroutineScope.launch {
+        val saved = takeRepository.createTakeFromRecording(
+          draftId = draftIdSnap,
+          canvasSize = sizeSnap,
+          canvasBackgroundColor = bgColorSnap,
+          paperTexture = texSnap,
+          layers = layersSnap,
+          activeLayerId = activeIdSnap,
+          recTargetLayerId = recIdSnap,
+          recordedStrokes = strokesSnap,
+          timelineEvents = eventsSnap,
+          durationMsOverride = durOverride
+        )
+        if (draftIdSnap == currentDraftId) {
+          refreshDraftTakes(false)
+        }
+        onSaved(saved)
+      }
+    }
+  }
+
+  val startAppendSession: (RecordingTakePayload, Long) -> Unit = { payload, gapMs ->
+    val copiedLayers = LayerGroupOps.deepCopyLayers(payload.layersSnapshot)
+    currentCanvasSize = payload.canvasSize.copy()
+    canvasBackgroundColor = payload.canvasBackgroundColor
+    paperTexture = payload.paperTexture
+    layers.clear()
+    layers.addAll(copiedLayers)
+    canvasBackgroundImage = layers.find { it.type == LayerType.BACKGROUND }?.backgroundImageBitmap
+    val chosenRecId = payload.recTargetLayerId.takeIf { id ->
+      layers.any { it.id == id && it.type == LayerType.DRAWING }
+    } ?: layers.firstOrNull { it.type == LayerType.DRAWING }?.id ?: layers.firstOrNull()?.id.orEmpty()
+    recTargetLayerId = chosenRecId
+    layers.forEach { it.isRecTarget = (it.id == chosenRecId) }
+    activeLayerId = payload.activeLayerId.takeIf { id ->
+      layers.any { it.id == id && it.type == LayerType.DRAWING }
+    } ?: chosenRecId
+    recordedStrokesForTarget.clear()
+    recordedStrokesForTarget.addAll(payload.recordedStrokes.map { it.copy(points = it.points.toList()) })
+    timelineEvents.clear()
+    timelineEvents.addAll(payload.timelineEvents)
+    undoStack.clear()
+    redoStack.clear()
+    canvasRevision++
+    fitCanvasToViewport(currentCanvasSize)
+    val baseSnap = captureFullSnapshot()
+    val lastTs = TakeRepository.computeLastTimestampMs(payload.recordedStrokes, payload.timelineEvents)
+    appendSession = AppendSessionState(
+      takeId = payload.meta.id,
+      takeName = payload.meta.name,
+      baseStrokeIds = payload.recordedStrokes.map { it.id }.toSet(),
+      baseTimelineEventIds = payload.timelineEvents.map { it.id }.toSet(),
+      baseUndoDepth = undoStack.size,
+      lastTakeTimestampMs = lastTs,
+      sessionStartWallMs = System.currentTimeMillis(),
+      pendingGapMs = gapMs,
+      hasAddedFirstStroke = false,
+      baseCanvasSnapshot = baseSnap
+    )
+    isLiveRecording = true
+    recordingElapsedSeconds = 0
+    isTakesSheetOpen = false
+    pendingAppendSafetyTarget = null
+    pendingAppendGapTarget = null
+    currentDestination = AppDestination.DRAW
+    Toast.makeText(context, "${payload.meta.name}-এ নতুন আঁকা যোগ শুরু হয়েছে", Toast.LENGTH_SHORT).show()
+  }
+
+  val finishAppendSession: () -> Unit = {
+    val session = appendSession
+    if (session != null) {
+      val draftIdSnap = currentDraftId
+      val sizeSnap = currentCanvasSize.copy()
+      val bgColorSnap = canvasBackgroundColor
+      val texSnap = paperTexture
+      val layersSnap = LayerGroupOps.deepCopyLayers(layers.toList())
+      val activeIdSnap = activeLayerId
+      val recIdSnap = recTargetLayerId
+      val strokesSnap = recordedStrokesForTarget.toList()
+      val eventsSnap = timelineEvents.toList()
+      appendSession = null
+      isLiveRecording = false
+      recordingElapsedSeconds = 0
+      coroutineScope.launch {
+        takeRepository.updateTakeAfterAppend(
+          draftId = draftIdSnap,
+          takeId = session.takeId,
+          canvasSize = sizeSnap,
+          canvasBackgroundColor = bgColorSnap,
+          paperTexture = texSnap,
+          layers = layersSnap,
+          activeLayerId = activeIdSnap,
+          recTargetLayerId = recIdSnap,
+          recordedStrokes = strokesSnap,
+          timelineEvents = eventsSnap
+        )
+        refreshDraftTakes(false)
+        Toast.makeText(context, "${session.takeName} আপডেট হয়েছে", Toast.LENGTH_SHORT).show()
+      }
+    }
+  }
+
+  val cancelAppendSession: () -> Unit = {
+    val session = appendSession
+    if (session != null) {
+      restoreFullSnapshot(session.baseCanvasSnapshot)
+      while (undoStack.size > session.baseUndoDepth) {
+        undoStack.removeLast()
+      }
+      redoStack.clear()
+      appendSession = null
+      isLiveRecording = false
+      recordingElapsedSeconds = 0
+      Toast.makeText(context, "যোগ করা নতুন অংশ বাতিল হয়েছে", Toast.LENGTH_SHORT).show()
+    }
+  }
+
   // Common Undo Handler (আগের সমস্ত হিস্টোরি স্ট্রোক এক এক করে সম্পূর্ণ মুছে ফেলার নিখুঁত সিস্টেম)
   val performUndo: () -> Unit = {
-    var undone = false
-    if (undoStack.isNotEmpty()) {
-      val item = undoStack.removeLast()
-      if (item.isFullSnapshot && item.snapshotBefore != null && item.snapshotAfter != null) {
-        restoreFullSnapshot(item.snapshotBefore)
-        redoStack.add(item)
-        item.actionLabelBn?.let { Toast.makeText(context, "আনডু: $it", Toast.LENGTH_SHORT).show() }
-        undone = true
-      } else {
-        val targetL = layers.find { it.id == item.layerId }
-        if (targetL != null) {
-          if (item.isBatch && item.batchLayerBefore != null && item.batchLayerAfter != null) {
-            targetL.strokes.clear()
-            targetL.strokes.addAll(item.batchLayerBefore)
-            redoStack.add(
-              UndoActionItem(
-                layerId = item.layerId,
-                batchLayerBefore = item.batchLayerBefore,
-                batchLayerAfter = item.batchLayerAfter
+    val activeAppend = appendSession
+    if (activeAppend != null && undoStack.size <= activeAppend.baseUndoDepth) {
+      Toast.makeText(context, "মূল টেকের স্ট্রোক আনডু করা যাবে না", Toast.LENGTH_SHORT).show()
+    } else {
+      var undone = false
+      if (undoStack.isNotEmpty()) {
+        val item = undoStack.removeLast()
+        if (item.isFullSnapshot && item.snapshotBefore != null && item.snapshotAfter != null) {
+          restoreFullSnapshot(item.snapshotBefore)
+          redoStack.add(item)
+          item.actionLabelBn?.let { Toast.makeText(context, "আনডু: $it", Toast.LENGTH_SHORT).show() }
+          undone = true
+        } else {
+          val targetL = layers.find { it.id == item.layerId }
+          if (targetL != null) {
+            if (item.isBatch && item.batchLayerBefore != null && item.batchLayerAfter != null) {
+              targetL.strokes.clear()
+              targetL.strokes.addAll(item.batchLayerBefore)
+              redoStack.add(
+                UndoActionItem(
+                  layerId = item.layerId,
+                  batchLayerBefore = item.batchLayerBefore,
+                  batchLayerAfter = item.batchLayerAfter
+                )
               )
-            )
-            undone = true
-          } else if (item.stroke != null) {
-          if (!item.isErased && item.replacedOriginalStroke != null) {
-            // Predictive Stroke Undo (Step 1): replace crisp shape with the exact original rough stroke!
-            val idx = targetL.strokes.indexOfFirst { it.id == item.stroke.id }
-            if (idx >= 0) {
-              targetL.strokes[idx] = item.replacedOriginalStroke
-            } else {
-              targetL.strokes.add(item.replacedOriginalStroke)
+              undone = true
+            } else if (item.stroke != null) {
+              if (!item.isErased && item.replacedOriginalStroke != null) {
+                // Predictive Stroke Undo (Step 1): replace crisp shape with the exact original rough stroke!
+                val idx = targetL.strokes.indexOfFirst { it.id == item.stroke.id }
+                if (idx >= 0) {
+                  targetL.strokes[idx] = item.replacedOriginalStroke
+                } else {
+                  targetL.strokes.add(item.replacedOriginalStroke)
+                }
+                if (isLiveRecording && item.layerId == recTargetLayerId) {
+                  val recIdx = recordedStrokesForTarget.indexOfFirst { it.id == item.stroke.id }
+                  if (recIdx >= 0) recordedStrokesForTarget[recIdx] = item.replacedOriginalStroke
+                }
+                redoStack.add(
+                  UndoActionItem(
+                    layerId = item.layerId,
+                    stroke = item.stroke,
+                    isErased = false,
+                    replacedOriginalStroke = item.replacedOriginalStroke
+                  )
+                )
+                // Keep original rough stroke on undoStack so 2nd undo removes it completely
+                undoStack.add(UndoActionItem(item.layerId, item.replacedOriginalStroke, isErased = false))
+                undone = true
+              } else if (!item.isErased) {
+                // ড্রয়িং স্ট্রোক মুছে ফেলা (Undo Draw)
+                val removed = targetL.strokes.removeAll { it.id == item.stroke.id }
+                if (!removed && targetL.strokes.isNotEmpty() && activeAppend == null) {
+                  targetL.strokes.removeLast()
+                }
+                redoStack.add(UndoActionItem(item.layerId, item.stroke, isErased = false))
+                if (isLiveRecording && item.layerId == recTargetLayerId && (activeAppend == null || item.stroke.id !in activeAppend.baseStrokeIds)) {
+                  recordedStrokesForTarget.removeAll { it.id == item.stroke.id }
+                }
+                undone = true
+              } else {
+                // ইরেজ করা স্ট্রোক পুনরায় ফিরিয়ে আনা (Undo Erase)
+                targetL.strokes.add(item.stroke)
+                redoStack.add(UndoActionItem(item.layerId, item.stroke, isErased = true))
+                if (isLiveRecording && item.layerId == recTargetLayerId) {
+                  recordedStrokesForTarget.add(item.stroke)
+                }
+                undone = true
+              }
             }
-            if (isLiveRecording && item.layerId == recTargetLayerId) {
-              val recIdx = recordedStrokesForTarget.indexOfFirst { it.id == item.stroke.id }
-              if (recIdx >= 0) recordedStrokesForTarget[recIdx] = item.replacedOriginalStroke
-            }
-            redoStack.add(
-              UndoActionItem(
-                layerId = item.layerId,
-                stroke = item.stroke,
-                isErased = false,
-                replacedOriginalStroke = item.replacedOriginalStroke
-              )
-            )
-            // Keep original rough stroke on undoStack so 2nd undo removes it completely
-            undoStack.add(UndoActionItem(item.layerId, item.replacedOriginalStroke, isErased = false))
-            undone = true
-          } else if (!item.isErased) {
-            // ড্রয়িং স্ট্রোক মুছে ফেলা (Undo Draw)
-            val removed = targetL.strokes.removeAll { it.id == item.stroke.id }
-            if (!removed && targetL.strokes.isNotEmpty()) {
-              targetL.strokes.removeLast()
-            }
-            redoStack.add(UndoActionItem(item.layerId, item.stroke, isErased = false))
-            if (isLiveRecording && item.layerId == recTargetLayerId) {
-              recordedStrokesForTarget.removeAll { it.id == item.stroke.id }
-            }
-            undone = true
-          } else {
-            // ইরেজ করা স্ট্রোক পুনরায় ফিরিয়ে আনা (Undo Erase)
-            targetL.strokes.add(item.stroke)
-            redoStack.add(UndoActionItem(item.layerId, item.stroke, isErased = true))
-            if (isLiveRecording && item.layerId == recTargetLayerId) {
-              recordedStrokesForTarget.add(item.stroke)
-            }
-            undone = true
           }
         }
+      }
+
+      if (!undone && activeAppend == null) {
+        // Fallback: undoStack শেষ হয়ে গেলেও একটিভ লেয়ার বা পূর্বের ড্রয়িং লেয়ার থেকে আগের স্ট্রোক মুছুন
+        val targetL = activeLayer?.takeIf { it.strokes.isNotEmpty() }
+          ?: layers.firstOrNull { it.type == LayerType.DRAWING && it.strokes.isNotEmpty() }
+        if (targetL != null && targetL.strokes.isNotEmpty()) {
+          val stroke = targetL.strokes.removeLast()
+          redoStack.add(UndoActionItem(targetL.id, stroke, isErased = false))
+          if (isLiveRecording && targetL.id == recTargetLayerId) {
+            recordedStrokesForTarget.removeAll { it.id == stroke.id }
+          }
+          undone = true
         }
       }
-    }
 
-    if (!undone) {
-      // Fallback: undoStack শেষ হয়ে গেলেও একটিভ লেয়ার বা পূর্বের ড্রয়িং লেয়ার থেকে আগের স্ট্রোক মুছুন
-      val targetL = activeLayer?.takeIf { it.strokes.isNotEmpty() }
-        ?: layers.firstOrNull { it.type == LayerType.DRAWING && it.strokes.isNotEmpty() }
-      if (targetL != null && targetL.strokes.isNotEmpty()) {
-        val stroke = targetL.strokes.removeLast()
-        redoStack.add(UndoActionItem(targetL.id, stroke, isErased = false))
-        if (isLiveRecording && targetL.id == recTargetLayerId) {
-          recordedStrokesForTarget.removeAll { it.id == stroke.id }
-        }
-        undone = true
+      if (undone) {
+        canvasRevision++
       }
-    }
-
-    if (undone) {
-      canvasRevision++
     }
   }
 
@@ -672,7 +933,9 @@ fun SketchbookAppScreen() {
   val performUndoMultiple: (Int) -> Unit = { count ->
     var executed = 0
     repeat(count) {
-      if (undoStack.isNotEmpty() || layers.any { it.type == LayerType.DRAWING && it.strokes.isNotEmpty() }) {
+      val activeAppend = appendSession
+      if (activeAppend != null && undoStack.size <= activeAppend.baseUndoDepth) return@repeat
+      if (undoStack.isNotEmpty() || (activeAppend == null && layers.any { it.type == LayerType.DRAWING && it.strokes.isNotEmpty() })) {
         performUndo()
         executed++
       }
@@ -684,20 +947,24 @@ fun SketchbookAppScreen() {
 
   // Clear all strokes on active layer and register in redo stack
   val performUndoAllOnActiveLayer: () -> Unit = {
-    activeLayer?.let { l ->
-      val count = l.strokes.size
-      if (count > 0) {
-        val strokesToUndo = l.strokes.toList()
-        l.strokes.clear()
-        strokesToUndo.reversed().forEach { s ->
-          redoStack.add(UndoActionItem(l.id, s, isErased = false))
+    if (appendSession != null) {
+      Toast.makeText(context, "টেক যোগ করার সময় পুরো লেয়ার মোছা যাবে না", Toast.LENGTH_SHORT).show()
+    } else {
+      activeLayer?.let { l ->
+        val count = l.strokes.size
+        if (count > 0) {
+          val strokesToUndo = l.strokes.toList()
+          l.strokes.clear()
+          strokesToUndo.reversed().forEach { s ->
+            redoStack.add(UndoActionItem(l.id, s, isErased = false))
+          }
+          undoStack.removeAll { it.layerId == l.id }
+          if (isLiveRecording && l.id == recTargetLayerId) {
+            recordedStrokesForTarget.clear()
+          }
+          canvasRevision++
+          Toast.makeText(context, "${count}টি স্ট্রোক মুছে ফেলা হয়েছে", Toast.LENGTH_SHORT).show()
         }
-        undoStack.removeAll { it.layerId == l.id }
-        if (isLiveRecording && l.id == recTargetLayerId) {
-          recordedStrokesForTarget.clear()
-        }
-        canvasRevision++
-        Toast.makeText(context, "${count}টি স্ট্রোক মুছে ফেলা হয়েছে", Toast.LENGTH_SHORT).show()
       }
     }
   }
@@ -1003,6 +1270,9 @@ fun SketchbookAppScreen() {
         recordedStrokesForTarget.addAll(snap.recordedStrokes)
         timelineEvents.clear()
         timelineEvents.addAll(snap.timelineEvents)
+        activeExportTakeContext = null
+        appendSession = null
+        isLiveRecording = false
         undoStack.clear()
         redoStack.clear()
         canvasRevision++
@@ -1045,6 +1315,8 @@ fun SketchbookAppScreen() {
     timelineEvents.clear()
     undoStack.clear()
     redoStack.clear()
+    activeExportTakeContext = null
+    appendSession = null
     isLiveRecording = false
     recordingElapsedSeconds = 0
     canvasRevision++
@@ -1097,12 +1369,20 @@ fun SketchbookAppScreen() {
     }
   }
 
-  // Immediate safety auto-save when the user leaves the app
+  // Immediate safety auto-save when leaving app & live battery-exemption status refresh on resume
   val lifecycleOwner = LocalLifecycleOwner.current
   DisposableEffect(lifecycleOwner) {
     val observer = LifecycleEventObserver { _, event ->
-      if (event == Lifecycle.Event.ON_STOP && layers.any { it.strokes.isNotEmpty() || it.type == LayerType.IMAGE }) {
-        saveCurrentDraft(false)
+      when (event) {
+        Lifecycle.Event.ON_RESUME -> {
+          isBatteryExempt = BatteryOptimizationHelper.isIgnoringBatteryOptimizations(context)
+        }
+        Lifecycle.Event.ON_STOP -> {
+          if (layers.any { it.strokes.isNotEmpty() || it.type == LayerType.IMAGE }) {
+            saveCurrentDraft(false)
+          }
+        }
+        else -> Unit
       }
     }
     lifecycleOwner.lifecycle.addObserver(observer)
@@ -1115,7 +1395,8 @@ fun SketchbookAppScreen() {
 
   // Handle back button: close open modals first, otherwise return to Home without losing work
   BackHandler(
-    enabled = isSettingsSheetOpen || isDraftRenameDialogOpen || isLayerPanelOpen || isBrushLibraryOpen ||
+    enabled = isTakesSheetOpen || pendingAppendSafetyTarget != null || pendingAppendGapTarget != null ||
+      isSettingsSheetOpen || isDraftRenameDialogOpen || isLayerPanelOpen || isBrushLibraryOpen ||
       isColorWheelOpen || isColorQuickSheetOpen || isSizeQuickSheetOpen || isEraserQuickSheetOpen ||
       isToolsMenuOpen || isCanvasSizeDialogOpen ||
       isImageTransformDialogOpen || isAddTextDialogOpen || isAddShapeDialogOpen || isImageEditMode ||
@@ -1124,6 +1405,9 @@ fun SketchbookAppScreen() {
       selectionMode != com.example.ui.SelectionMode.OFF || currentDestination != AppDestination.HOME
   ) {
     when {
+      pendingAppendGapTarget != null -> pendingAppendGapTarget = null
+      pendingAppendSafetyTarget != null -> pendingAppendSafetyTarget = null
+      isTakesSheetOpen -> isTakesSheetOpen = false
       isSettingsSheetOpen -> isSettingsSheetOpen = false
       isDraftRenameDialogOpen -> isDraftRenameDialogOpen = false
       isColorQuickSheetOpen -> isColorQuickSheetOpen = false
@@ -1145,6 +1429,9 @@ fun SketchbookAppScreen() {
       isBrushLibraryOpen -> isBrushLibraryOpen = false
       isColorWheelOpen -> isColorWheelOpen = false
       isToolsMenuOpen -> isToolsMenuOpen = false
+      currentDestination == AppDestination.DRAW && appendSession != null -> {
+        Toast.makeText(context, "আগে উপরের ব্যানারে 'সম্পন্ন' বা 'বাতিল' ট্যাপ করুন", Toast.LENGTH_SHORT).show()
+      }
       currentDestination == AppDestination.DRAW && isLiveRecording -> showRecordStopConfirmDialog = true
       currentDestination != AppDestination.HOME -> {
         saveCurrentDraft(false)
@@ -1179,6 +1466,14 @@ fun SketchbookAppScreen() {
           .windowInsetsPadding(WindowInsets.statusBars)
           .zIndex(50f)
       )
+      if (exportUiState is ExportUiState.Running && showBatteryOptCard && currentDestination != AppDestination.CREATOR) {
+        BatteryOptimizationCard(
+          isDarkSurface = false,
+          onAllowClick = onAllowBatteryOpt,
+          onDismissLater = onDismissBatteryOpt,
+          modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+        )
+      }
     }
 
     Box(
@@ -1272,7 +1567,9 @@ fun SketchbookAppScreen() {
         isRecording = isLiveRecording,
         recordingElapsedSeconds = recordingElapsedSeconds,
         onBackClick = {
-          if (isLiveRecording) {
+          if (appendSession != null) {
+            Toast.makeText(context, "আগে উপরের ব্যানারে 'সম্পন্ন' বা 'বাতিল' ট্যাপ করুন", Toast.LENGTH_SHORT).show()
+          } else if (isLiveRecording) {
             showRecordStopConfirmDialog = true
           } else {
             saveCurrentDraft(false)
@@ -1288,9 +1585,12 @@ fun SketchbookAppScreen() {
         onUndoLongClick = { showUndoHistoryDialog = true },
         onRedoLongClick = { performRedoMultiple(3) },
         onRecordClick = {
-          if (isLiveRecording) {
+          if (appendSession != null) {
+            Toast.makeText(context, "টেক যোগ চলছে — শেষ করতে 'সম্পন্ন' ট্যাপ করুন", Toast.LENGTH_SHORT).show()
+          } else if (isLiveRecording) {
             showRecordStopConfirmDialog = true
           } else {
+            activeExportTakeContext = null
             recTargetLayerId = activeLayerId
             layers.forEach { it.isRecTarget = (it.id == activeLayerId) }
             recordedStrokesForTarget.clear()
@@ -1304,6 +1604,15 @@ fun SketchbookAppScreen() {
           }
         }
       )
+
+      appendSession?.let { activeAppend ->
+        AppendRecordingBanner(
+          takeName = activeAppend.takeName,
+          onDone = finishAppendSession,
+          onCancel = cancelAppendSession,
+          modifier = Modifier.zIndex(29f)
+        )
+      }
 
       // 2. Main Studio Canvas with Right-Side Layer Panel (Strictly clipped so zoom never bleeds over topbar)
       Box(
@@ -1405,14 +1714,15 @@ fun SketchbookAppScreen() {
           },
           onStrokeCompleted = { stroke ->
             if (activeLayer != null) {
-              activeLayer.strokes.add(stroke)
-              undoStack.add(UndoActionItem(activeLayer.id, stroke, isErased = false))
+              val stamped = stampStrokeForActiveRecording(activeLayer, stroke)
+              activeLayer.strokes.add(stamped)
+              undoStack.add(UndoActionItem(activeLayer.id, stamped, isErased = false))
               redoStack.clear()
               canvasRevision++
 
               if (isLiveRecording && activeLayer.id == recTargetLayerId) {
                 lastDrawActivityMs = System.currentTimeMillis()
-                recordedStrokesForTarget.add(stroke)
+                recordedStrokesForTarget.add(stamped)
               }
             }
           },
@@ -1421,7 +1731,8 @@ fun SketchbookAppScreen() {
               undoStack.add(UndoActionItem(activeLayer.id, erasedStroke, isErased = true))
               redoStack.clear()
               canvasRevision++
-              if (isLiveRecording && activeLayer.id == recTargetLayerId) {
+              val activeAppend = appendSession
+              if (isLiveRecording && activeLayer.id == recTargetLayerId && (activeAppend == null || erasedStroke.id !in activeAppend.baseStrokeIds)) {
                 recordedStrokesForTarget.removeAll { it.id == erasedStroke.id }
               }
             }
@@ -1470,13 +1781,14 @@ fun SketchbookAppScreen() {
               progressJob.cancel()
               isFillingProgress = false
               if (fillStroke != null) {
-                targetL.strokes.add(fillStroke)
-                undoStack.add(UndoActionItem(targetL.id, fillStroke, isErased = false))
+                val stamped = stampStrokeForActiveRecording(targetL, fillStroke)
+                targetL.strokes.add(stamped)
+                undoStack.add(UndoActionItem(targetL.id, stamped, isErased = false))
                 redoStack.clear()
                 canvasRevision++
                 if (isLiveRecording && targetL.id == recTargetLayerId) {
                   lastDrawActivityMs = System.currentTimeMillis()
-                  recordedStrokesForTarget.add(fillStroke)
+                  recordedStrokesForTarget.add(stamped)
                 }
               } else if (targetL.isAlphaLocked) {
                 Toast.makeText(context, "আলফা লক চালু—আগে আঁকা অংশে ট্যাপ করুন", Toast.LENGTH_SHORT).show()
@@ -1501,13 +1813,14 @@ fun SketchbookAppScreen() {
               opacity = brushOpacity,
               respectAlphaLock = targetL.isAlphaLocked
             ) ?: return@SketchbookCanvas
-            targetL.strokes.add(stroke)
-            undoStack.add(UndoActionItem(targetL.id, stroke, isErased = false))
+            val stamped = stampStrokeForActiveRecording(targetL, stroke)
+            targetL.strokes.add(stamped)
+            undoStack.add(UndoActionItem(targetL.id, stamped, isErased = false))
             redoStack.clear()
             canvasRevision++
             if (isLiveRecording && targetL.id == recTargetLayerId) {
               lastDrawActivityMs = System.currentTimeMillis()
-              recordedStrokesForTarget.add(stroke)
+              recordedStrokesForTarget.add(stamped)
             }
           },
           onGradientFillCompleted = { start, end, clipPoly ->
@@ -1530,13 +1843,14 @@ fun SketchbookAppScreen() {
               clipPolygon = clipPoly,
               respectAlphaLock = targetL.isAlphaLocked
             ) ?: return@SketchbookCanvas
-            targetL.strokes.add(stroke)
-            undoStack.add(UndoActionItem(targetL.id, stroke, isErased = false))
+            val stamped = stampStrokeForActiveRecording(targetL, stroke)
+            targetL.strokes.add(stamped)
+            undoStack.add(UndoActionItem(targetL.id, stamped, isErased = false))
             redoStack.clear()
             canvasRevision++
             if (isLiveRecording && targetL.id == recTargetLayerId) {
               lastDrawActivityMs = System.currentTimeMillis()
-              recordedStrokesForTarget.add(stroke)
+              recordedStrokesForTarget.add(stamped)
             }
           },
           onLockedLayerAttempt = {
@@ -1547,11 +1861,12 @@ fun SketchbookAppScreen() {
           predictiveStrokeEnabled = predictiveStrokeEnabled,
           onPredictiveStrokeCompleted = { rawOriginal, cleanShape ->
             if (activeLayer != null) {
-              activeLayer.strokes.add(cleanShape)
+              val stampedClean = stampStrokeForActiveRecording(activeLayer, cleanShape)
+              activeLayer.strokes.add(stampedClean)
               undoStack.add(
                 UndoActionItem(
                   layerId = activeLayer.id,
-                  stroke = cleanShape,
+                  stroke = stampedClean,
                   isErased = false,
                   replacedOriginalStroke = rawOriginal
                 )
@@ -1560,7 +1875,7 @@ fun SketchbookAppScreen() {
               canvasRevision++
               if (isLiveRecording && activeLayer.id == recTargetLayerId) {
                 lastDrawActivityMs = System.currentTimeMillis()
-                recordedStrokesForTarget.add(cleanShape)
+                recordedStrokesForTarget.add(stampedClean)
               }
             }
           },
@@ -1581,7 +1896,7 @@ fun SketchbookAppScreen() {
                 TimelineLayerEvent(
                   type = TimelineLayerEventType.PASTE_REVEAL,
                   layerId = newL.id,
-                  timestampMs = System.currentTimeMillis(),
+                  timestampMs = nextTimelineEventTs(),
                   strokeIds = pastedStrokes.map { it.id }
                 )
               )
@@ -1599,7 +1914,7 @@ fun SketchbookAppScreen() {
                 TimelineLayerEvent(
                   type = TimelineLayerEventType.PASTE_REVEAL,
                   layerId = layerId,
-                  timestampMs = System.currentTimeMillis(),
+                  timestampMs = nextTimelineEventTs(),
                   strokeIds = strokeIds
                 )
               )
@@ -1867,15 +2182,18 @@ fun SketchbookAppScreen() {
       LaunchedEffect(Unit) {
         com.example.ui.AsmrSketchAudioGenerator.pausePreviewSound()
       }
+      val boundTake = activeExportTakeContext
+      val boundBgImg = boundTake?.layers?.find { it.type == LayerType.BACKGROUND }?.backgroundImageBitmap
+        ?: canvasBackgroundImage
       CreatorStudioScreen(
-        draftId = currentDraftId,
+        draftId = boundTake?.draftId ?: currentDraftId,
         draftTitle = currentDraftTitle,
-        canvasSize = currentCanvasSize,
-        layerName = recTargetLayer?.name ?: "লেয়ার",
-        recordedStrokes = recordedStrokesForTarget.toList(),
-        canvasColor = canvasBackgroundColor,
-        canvasBgImage = canvasBackgroundImage,
-        layers = layers.toList(),
+        canvasSize = boundTake?.canvasSize ?: currentCanvasSize,
+        layerName = boundTake?.layerName ?: recTargetLayer?.name ?: "লেয়ার",
+        recordedStrokes = boundTake?.strokes ?: recordedStrokesForTarget.toList(),
+        canvasColor = boundTake?.canvasColor ?: canvasBackgroundColor,
+        canvasBgImage = boundBgImg,
+        layers = boundTake?.layers ?: layers.toList(),
         isExporting = isExportingVideo,
         exportProgress = exportVideoProgress,
         exportStatusText = exportVideoStatus,
@@ -1893,34 +2211,19 @@ fun SketchbookAppScreen() {
         },
         onOpenSettings = {
           isSettingsSheetOpen = true
-        }
-      )
-    }
-
-    // Interrupted background export recovery prompt on relaunch
-    interruptedExport?.let { info ->
-      InterruptedExportRecoveryDialog(
-        draftTitle = info.draftTitle,
-        canRestart = info.snapshot != null,
-        onRestart = {
-          val snap = info.snapshot
-          ExportJobManager.clearInterruptedMarker(context)
-          interruptedExport = null
-          if (snap != null) {
-            val started = ExportJobManager.startExport(context, snap)
-            if (!started) {
-              Toast.makeText(
-                context,
-                "আগে থেকে একটি ভিডিও তৈরি হচ্ছে",
-                Toast.LENGTH_SHORT
-              ).show()
-            }
-          }
         },
-        onDismiss = {
-          ExportJobManager.clearInterruptedMarker(context)
-          interruptedExport = null
-        }
+        onOpenTakes = {
+          refreshDraftTakes(true)
+          isTakesSheetOpen = true
+        },
+        takesCount = draftTakes.size,
+        activeTakeLabel = boundTake?.takeName,
+        onClearActiveTake = {
+          activeExportTakeContext = null
+        },
+        showBatteryOptCard = showBatteryOptCard,
+        onAllowBatteryOpt = onAllowBatteryOpt,
+        onDismissBatteryOpt = onDismissBatteryOpt
       )
     }
 
@@ -2180,6 +2483,11 @@ fun SketchbookAppScreen() {
             StudioPreferences.saveUiCustomization(context, updated)
           }
         }
+        override fun onOpenTakes() {
+          if (appendSession == null) saveCurrentDraft(false)
+          refreshDraftTakes(true)
+          isTakesSheetOpen = true
+        }
       }
     }
     com.example.ui.MainMoreToolsSheetHost(
@@ -2273,7 +2581,7 @@ fun SketchbookAppScreen() {
               TimelineLayerEvent(
                 type = TimelineLayerEventType.LAYER_ADJUSTMENT,
                 layerId = targetId,
-                timestampMs = System.currentTimeMillis(),
+                timestampMs = nextTimelineEventTs(),
                 durationMs = 400L,
                 adjustment = newParams,
                 previousAdjustment = prevParams
@@ -2330,7 +2638,7 @@ fun SketchbookAppScreen() {
             TimelineLayerEvent(
               type = TimelineLayerEventType.SCAN_REVEAL,
               layerId = newLayer.id,
-              timestampMs = System.currentTimeMillis()
+              timestampMs = nextTimelineEventTs()
             )
           )
         }
@@ -2594,6 +2902,118 @@ fun SketchbookAppScreen() {
       callbacks = brushColorCallbacks
     )
 
+    TakesModalsHost(
+      isTakesSheetOpen = isTakesSheetOpen,
+      draftTitle = currentDraftTitle,
+      takes = draftTakes.toList(),
+      activeAppendTakeId = appendSession?.takeId,
+      pendingAppendSafetyTarget = pendingAppendSafetyTarget,
+      pendingAppendGapTarget = pendingAppendGapTarget,
+      onContinueTake = { takeMeta, isNewest ->
+        coroutineScope.launch {
+          val payload = takeRepository.loadTake(currentDraftId, takeMeta.id)
+          if (payload == null) {
+            refreshDraftTakes(false)
+            Toast.makeText(context, "এই টেকের ডেটা পড়া যায়নি", Toast.LENGTH_SHORT).show()
+          } else {
+            isTakesSheetOpen = false
+            if (takeMeta.hasBeenExported || !isNewest) {
+              pendingAppendSafetyTarget = payload
+            } else {
+              pendingAppendGapTarget = payload
+            }
+          }
+        }
+      },
+      onDuplicateTake = { takeMeta ->
+        coroutineScope.launch {
+          val copy = takeRepository.duplicateTake(currentDraftId, takeMeta.id)
+          refreshDraftTakes(false)
+          if (copy != null) {
+            Toast.makeText(context, "কপি হয়েছে: ${copy.name}", Toast.LENGTH_SHORT).show()
+          } else {
+            Toast.makeText(context, "টেক কপি করা যায়নি", Toast.LENGTH_SHORT).show()
+          }
+        }
+      },
+      onExportTake = { takeMeta ->
+        coroutineScope.launch {
+          val payload = takeRepository.loadTake(currentDraftId, takeMeta.id)
+          if (payload == null) {
+            refreshDraftTakes(false)
+            Toast.makeText(context, "এই টেকের ডেটা পড়া যায়নি", Toast.LENGTH_SHORT).show()
+          } else {
+            val recName = payload.layersSnapshot.find { it.id == payload.recTargetLayerId }?.name
+              ?: payload.meta.name
+            activeExportTakeContext = ActiveExportTakeContext(
+              draftId = currentDraftId,
+              takeId = payload.meta.id,
+              takeName = payload.meta.name,
+              layerName = recName,
+              canvasSize = payload.canvasSize,
+              canvasColor = payload.canvasBackgroundColor,
+              paperTexture = payload.paperTexture,
+              layers = payload.layersSnapshot,
+              strokes = payload.recordedStrokes,
+              timelineEvents = payload.timelineEvents
+            )
+            isTakesSheetOpen = false
+            currentDestination = AppDestination.CREATOR
+          }
+        }
+      },
+      onRenameTake = { takeMeta, newName ->
+        coroutineScope.launch {
+          if (takeRepository.renameTake(currentDraftId, takeMeta.id, newName)) {
+            refreshDraftTakes(false)
+            if (activeExportTakeContext?.takeId == takeMeta.id) {
+              activeExportTakeContext = activeExportTakeContext?.copy(takeName = newName.trim())
+            }
+            if (appendSession?.takeId == takeMeta.id) {
+              appendSession = appendSession?.copy(takeName = newName.trim())
+            }
+          }
+        }
+      },
+      onDeleteTake = { takeMeta ->
+        if (appendSession?.takeId == takeMeta.id) {
+          Toast.makeText(context, "এই টেকে এখন আঁকা হচ্ছে—আগে 'সম্পন্ন' বা 'বাতিল' করুন", Toast.LENGTH_SHORT).show()
+        } else {
+          coroutineScope.launch {
+            takeRepository.deleteTake(currentDraftId, takeMeta.id)
+            if (activeExportTakeContext?.takeId == takeMeta.id) {
+              activeExportTakeContext = null
+            }
+            refreshDraftTakes(false)
+            Toast.makeText(context, "টেক মুছে ফেলা হয়েছে", Toast.LENGTH_SHORT).show()
+          }
+        }
+      },
+      onDismissTakesSheet = { isTakesSheetOpen = false },
+      onDuplicateAndAppend = { target ->
+        pendingAppendSafetyTarget = null
+        coroutineScope.launch {
+          val dupMeta = takeRepository.duplicateTake(currentDraftId, target.meta.id)
+          val dupPayload = dupMeta?.let { takeRepository.loadTake(currentDraftId, it.id) }
+          refreshDraftTakes(false)
+          if (dupPayload != null) {
+            pendingAppendGapTarget = dupPayload
+          } else {
+            Toast.makeText(context, "কপি তৈরি করা যায়নি", Toast.LENGTH_SHORT).show()
+          }
+        }
+      },
+      onAppendDirectly = { target ->
+        pendingAppendSafetyTarget = null
+        pendingAppendGapTarget = target
+      },
+      onDismissAppendSafety = { pendingAppendSafetyTarget = null },
+      onSelectAppendGap = { target, gapMs ->
+        startAppendSession(target, gapMs)
+      },
+      onDismissAppendGap = { pendingAppendGapTarget = null }
+    )
+
     ConfirmAndHistoryDialogsHost(
       showRecordStopConfirmDialog = showRecordStopConfirmDialog,
       recTargetLayerName = recTargetLayer?.name ?: "লেয়ার",
@@ -2602,7 +3022,41 @@ fun SketchbookAppScreen() {
       onDismissRecordStop = { showRecordStopConfirmDialog = false },
       onOpenCreatorFromRecordStop = {
         showRecordStopConfirmDialog = false
+        val hadStrokes = recordedStrokesForTarget.isNotEmpty()
+        isLiveRecording = false
+        saveNewTakeFromCurrentRecording { savedMeta ->
+          if (savedMeta != null) {
+            activeExportTakeContext = ActiveExportTakeContext(
+              draftId = currentDraftId,
+              takeId = savedMeta.id,
+              takeName = savedMeta.name,
+              layerName = recTargetLayer?.name ?: "লেয়ার",
+              canvasSize = currentCanvasSize.copy(),
+              canvasColor = canvasBackgroundColor,
+              paperTexture = paperTexture,
+              layers = LayerGroupOps.deepCopyLayers(layers.toList()),
+              strokes = recordedStrokesForTarget.toList(),
+              timelineEvents = timelineEvents.toList()
+            )
+            Toast.makeText(context, "${savedMeta.name} সেভ হয়েছে", Toast.LENGTH_SHORT).show()
+          } else if (hadStrokes) {
+            refreshDraftTakes(false)
+          }
+        }
         currentDestination = AppDestination.CREATOR
+      },
+      onSaveAndStopRecording = {
+        showRecordStopConfirmDialog = false
+        isLiveRecording = false
+        saveNewTakeFromCurrentRecording { savedMeta ->
+          recordingElapsedSeconds = 0
+          if (savedMeta != null) {
+            recordedStrokesForTarget.clear()
+            Toast.makeText(context, "${savedMeta.name} সেভ হয়েছে", Toast.LENGTH_SHORT).show()
+          } else {
+            Toast.makeText(context, "কোনো স্ট্রোক নেই—খালি টেক সেভ হয়নি", Toast.LENGTH_SHORT).show()
+          }
+        }
       },
       onDiscardRecording = {
         showRecordStopConfirmDialog = false
@@ -2615,21 +3069,29 @@ fun SketchbookAppScreen() {
       onDismissCanvasReset = { showCanvasResetConfirmDialog = false },
       onConfirmCanvasReset = {
         showCanvasResetConfirmDialog = false
-        undoStack.clear()
-        redoStack.clear()
-        recordedStrokesForTarget.clear()
-        recordingElapsedSeconds = 0
-        isLiveRecording = false
-        Toast.makeText(context, "ইতিহাস ও রেকর্ডিং রিসেট করা হয়েছে", Toast.LENGTH_SHORT).show()
+        if (appendSession != null) {
+          Toast.makeText(context, "আগে উপরের ব্যানারে 'সম্পন্ন' বা 'বাতিল' ট্যাপ করুন", Toast.LENGTH_SHORT).show()
+        } else {
+          undoStack.clear()
+          redoStack.clear()
+          recordedStrokesForTarget.clear()
+          recordingElapsedSeconds = 0
+          isLiveRecording = false
+          Toast.makeText(context, "ইতিহাস ও রেকর্ডিং রিসেট করা হয়েছে", Toast.LENGTH_SHORT).show()
+        }
       },
       showClearLayerConfirmDialog = showClearLayerConfirmDialog,
       activeLayerName = activeLayer?.name ?: "লেয়ার",
       onDismissClearLayer = { showClearLayerConfirmDialog = false },
       onConfirmClearLayer = {
         showClearLayerConfirmDialog = false
-        activeLayer?.strokes?.clear()
-        canvasRevision++
-        Toast.makeText(context, "লেয়ার পরিষ্কার করা হয়েছে", Toast.LENGTH_SHORT).show()
+        if (appendSession != null) {
+          Toast.makeText(context, "টেক যোগ করার সময় লেয়ার পরিষ্কার করা যাবে না", Toast.LENGTH_SHORT).show()
+        } else {
+          activeLayer?.strokes?.clear()
+          canvasRevision++
+          Toast.makeText(context, "লেয়ার পরিষ্কার করা হয়েছে", Toast.LENGTH_SHORT).show()
+        }
       },
       showUndoHistoryDialog = showUndoHistoryDialog,
       onDismissUndoHistory = { showUndoHistoryDialog = false },
@@ -2730,6 +3192,7 @@ private fun ConfirmAndHistoryDialogsHost(
   recordingElapsedSeconds: Int,
   onDismissRecordStop: () -> Unit,
   onOpenCreatorFromRecordStop: () -> Unit,
+  onSaveAndStopRecording: (() -> Unit)? = null,
   onDiscardRecording: () -> Unit,
   showCanvasResetConfirmDialog: Boolean,
   onDismissCanvasReset: () -> Unit,
@@ -2770,7 +3233,7 @@ private fun ConfirmAndHistoryDialogsHost(
   onUpdateUiCustomization: (UiCustomizationSettings) -> Unit = {},
   onAfterSettingsRestored: () -> Unit = {}
 ) {
-  // 1. Safety Modal: Stop / Discard Recording Warning
+  // 1. Safety Modal: Stop / Save Take / Discard Recording Warning
   if (showRecordStopConfirmDialog) {
     AlertDialog(
       onDismissRequest = onDismissRecordStop,
@@ -2786,34 +3249,53 @@ private fun ConfirmAndHistoryDialogsHost(
         )
       },
       text = {
-        Text(
-          text = "“$recTargetLayerName” লেয়ারের ${com.example.ui.toBanglaDigits(recordedStrokesCount)}টি স্ট্রোক রেকর্ড করা হয়েছে (${com.example.ui.toBanglaDigits(recordingElapsedSeconds)} সেকেন্ড)।\n\nআপনি কি ভিডিও স্টুডিওতে প্রিভিউ দেখতে চান, আঁকা চালিয়ে যেতে চান, নাকি বাতিল করতে চান?",
-          fontFamily = HindSiliguri,
-          fontSize = 14.sp,
-          color = AkibukiColors.LightSecondary
-        )
-      },
-      confirmButton = {
-        Button(
-          onClick = onOpenCreatorFromRecordStop,
-          colors = ButtonDefaults.buttonColors(containerColor = AkibukiColors.LightPrimary),
-          shape = AkibukiRadii.Button
-        ) {
-          Text("প্রিভিউ ও ভিডিও", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-        }
-      },
-      dismissButton = {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          OutlinedButton(onClick = onDiscardRecording, shape = AkibukiRadii.Button) {
-            Text("বাতিল", fontFamily = HindSiliguri, fontSize = 12.sp, color = AkibukiColors.RecordRed, fontWeight = FontWeight.Bold)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            text = "“$recTargetLayerName” লেয়ারের ${com.example.ui.toBanglaDigits(recordedStrokesCount)}টি স্ট্রোক রেকর্ড করা হয়েছে (${com.example.ui.toBanglaDigits(recordingElapsedSeconds)} সেকেন্ড)।",
+            fontFamily = HindSiliguri,
+            fontSize = 14.sp,
+            color = AkibukiColors.LightSecondary
+          )
+          Button(
+            onClick = onOpenCreatorFromRecordStop,
+            colors = ButtonDefaults.buttonColors(containerColor = AkibukiColors.LightPrimary),
+            shape = AkibukiRadii.Button,
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("record_stop_preview_btn")
+          ) {
+            Text("প্রিভিউ ও ভিডিও (টেক সেভ)", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+          }
+          if (onSaveAndStopRecording != null) {
+            OutlinedButton(
+              onClick = onSaveAndStopRecording,
+              shape = AkibukiRadii.Button,
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("record_stop_save_take_btn")
+            ) {
+              Text("সেভ করে থামুন", fontFamily = HindSiliguri, fontSize = 13.sp, color = AkibukiColors.LightPrimary, fontWeight = FontWeight.Bold)
+            }
           }
           Button(
             onClick = onDismissRecordStop,
             colors = ButtonDefaults.buttonColors(containerColor = AkibukiColors.LightAmber),
-            shape = AkibukiRadii.Button
+            shape = AkibukiRadii.Button,
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("record_stop_continue_btn")
           ) {
-            Text("চালিয়ে যান", fontFamily = HindSiliguri, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text("চালিয়ে যান", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.Bold)
           }
+        }
+      },
+      confirmButton = {},
+      dismissButton = {
+        TextButton(
+          onClick = onDiscardRecording,
+          modifier = Modifier.testTag("record_stop_discard_btn")
+        ) {
+          Text("বাতিল (সেভ হবে না)", fontFamily = HindSiliguri, fontSize = 12.sp, color = AkibukiColors.RecordRed, fontWeight = FontWeight.Bold)
         }
       }
     )

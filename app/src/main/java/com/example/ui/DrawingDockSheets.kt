@@ -666,7 +666,9 @@ fun MoreToolsBottomSheet(
   // Phase 3: File export & pinned favorite actions (max 6)
   onOpenExportMenu: () -> Unit = {},
   pinnedToolIds: List<String> = emptyList(),
-  onTogglePinTool: (String) -> Unit = {}
+  onTogglePinTool: (String) -> Unit = {},
+  // Recording history (Takes)
+  onOpenTakes: () -> Unit = {}
 ) {
   ModalBottomSheet(
     onDismissRequest = onDismiss,
@@ -706,7 +708,8 @@ fun MoreToolsBottomSheet(
         MoreActionTile("শেপ", Icons.Default.Category, onClick = { onDismiss(); onAddShape() }, tag = "more_shape"),
         MoreActionTile("লেখা/ট্রেসিং", Icons.Default.TextFields, isActive = isTracingTextActive, onClick = { onDismiss(); onAddTracingText() }, tag = "more_text"),
         MoreActionTile("সিলেকশন", Icons.Default.Gesture, isActive = isSelectionActive, onClick = { onDismiss(); onToggleSelection() }, tag = "more_selection"),
-        MoreActionTile("ইতিহাস", Icons.Default.History, onClick = { onDismiss(); onOpenUndoHistory() }, tag = "more_history")
+        MoreActionTile("ইতিহাস", Icons.Default.History, onClick = { onDismiss(); onOpenUndoHistory() }, tag = "more_history"),
+        MoreActionTile("রেকর্ডিং", Icons.Default.VideoLibrary, onClick = { onDismiss(); onOpenTakes() }, tag = "more_takes")
       )
       val fillItems = listOf(
         MoreActionTile(

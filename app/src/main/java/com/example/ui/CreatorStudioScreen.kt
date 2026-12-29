@@ -169,6 +169,13 @@ fun CreatorStudioScreen(
   onSelectHome: () -> Unit,
   onSelectDraw: () -> Unit,
   onOpenSettings: () -> Unit,
+  onOpenTakes: () -> Unit = {},
+  takesCount: Int = 0,
+  activeTakeLabel: String? = null,
+  onClearActiveTake: () -> Unit = {},
+  showBatteryOptCard: Boolean = false,
+  onAllowBatteryOpt: () -> Unit = {},
+  onDismissBatteryOpt: () -> Unit = {},
   modifier: Modifier = Modifier
 ) {
   val context = LocalContext.current
@@ -526,11 +533,53 @@ fun CreatorStudioScreen(
               }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+              Surface(
+                onClick = onOpenTakes,
+                shape = RoundedCornerShape(12.dp),
+                color = AkibukiColors.DarkSurfaceElevated,
+                border = BorderStroke(1.dp, AkibukiColors.DarkAmber.copy(alpha = 0.55f)),
+                modifier = Modifier.testTag("creator_takes_btn")
+              ) {
+                Text(
+                  text = if (takesCount > 0) "রেকর্ডিং (${toBanglaDigits(takesCount)})" else "রেকর্ডিং",
+                  fontFamily = HindSiliguri,
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.Bold,
+                  color = AkibukiColors.DarkAmber,
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+              }
               val isWide = ratioLabel == "16:9"
               FormatStatusPill(label = "Reels", active = !isWide)
-              FormatStatusPill(label = "Shorts", active = ratioLabel == "9:16")
-              FormatStatusPill(label = "YouTube", active = isWide)
+            }
+          }
+          if (!activeTakeLabel.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 600.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(AkibukiColors.DarkAmberContainer)
+                .border(1.dp, AkibukiColors.DarkAmber.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+              Text(
+                text = "টেক নির্বাচিত: $activeTakeLabel",
+                fontFamily = HindSiliguri,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = AkibukiColors.DarkAmber,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+              )
+              TextButton(onClick = onClearActiveTake) {
+                Text("বাদ দিন", fontFamily = HindSiliguri, fontSize = 11.sp, color = AkibukiColors.DarkText)
+              }
             }
           }
         }
@@ -1220,9 +1269,17 @@ fun CreatorStudioScreen(
                   }
                 }
               )
-              else -> CreatorExportTab(
-                durationPreset = durationPreset,
-                onPresetChange = { durationPreset = it },
+              else -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (showBatteryOptCard) {
+                  BatteryOptimizationCard(
+                    isDarkSurface = true,
+                    onAllowClick = onAllowBatteryOpt,
+                    onDismissLater = onDismissBatteryOpt
+                  )
+                }
+                CreatorExportTab(
+                  durationPreset = durationPreset,
+                  onPresetChange = { durationPreset = it },
                 selectedReelsPreset = selectedReelsPreset,
                 onReelsPresetChange = { preset ->
                   selectedReelsPreset = preset
@@ -1350,6 +1407,7 @@ fun CreatorStudioScreen(
                 },
                 onShareClick = { onShareClick(lastExportedVideoUri) }
               )
+              }
             }
           }
         }

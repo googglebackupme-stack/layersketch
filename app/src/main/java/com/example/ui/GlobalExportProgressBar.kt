@@ -108,6 +108,16 @@ fun GlobalExportProgressBar(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
               )
+              if (state.isAutoRecovered) {
+                Text(
+                  text = "আগের এক্সপোর্ট আবার শুরু হয়েছে",
+                  fontFamily = HindSiliguri,
+                  fontSize = 11.sp,
+                  color = accentColor,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis
+                )
+              }
               LinearProgressIndicator(
                 progress = { state.progress.coerceIn(0f, 1f) },
                 color = accentColor,

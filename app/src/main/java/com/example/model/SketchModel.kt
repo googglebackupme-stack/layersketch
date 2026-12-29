@@ -881,7 +881,9 @@ data class PencilStroke(
   val fillOp: FillOperationData? = null,
   // Phase 2: paste reveal group & timestamp for smooth video replay at paste moment
   val pasteRevealGroupId: String? = null,
-  val pasteTimestampMs: Long = 0L
+  val pasteTimestampMs: Long = 0L,
+  // Intentional beat preserved before this stroke (used when continuing a Take with "ছোট্ট বিরতি")
+  val deliberatePauseBeforeMs: Long = 0L
 ) {
   val isFillOperation: Boolean get() = fillOp != null
 }

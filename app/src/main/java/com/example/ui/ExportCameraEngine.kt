@@ -294,6 +294,10 @@ object ExportCameraEngine {
       if (raw.isFillOperation) {
         val fop = raw.fillOp!!
         val fillWeight = 220f
+        if (prepared.isNotEmpty() && raw.deliberatePauseBeforeMs > 0L) {
+          val pauseW = computeDeliberatePauseWeight(raw.deliberatePauseBeforeMs, runningWeight)
+          runningWeight += pauseW
+        }
         if (fop.kind != com.example.model.FillOpKind.GRADIENT) {
           minX = min(minX, fop.tapX.coerceIn(0f, paperWidth))
           maxX = max(maxX, fop.tapX.coerceIn(0f, paperWidth))
@@ -364,6 +368,11 @@ object ExportCameraEngine {
         // Slightly sub-linear curve so tiny letters stay readable and huge sweeps don't drag
         val base = len.coerceIn(DOT_WEIGHT, MAX_SINGLE_STROKE_WEIGHT)
         if (raw.isEraser) base * 0.7f else base
+      }
+
+      if (prepared.isNotEmpty() && raw.deliberatePauseBeforeMs > 0L) {
+        val pauseW = computeDeliberatePauseWeight(raw.deliberatePauseBeforeMs, runningWeight)
+        runningWeight += pauseW
       }
 
       val cleanStroke = raw.copy(points = cleanedPts, startTimeMs = 0L)
@@ -453,6 +462,16 @@ object ExportCameraEngine {
       deskPropInventory = inventory,
       transitions = shiftedTransitions
     )
+  }
+
+  /**
+   * Maps an intentional beat duration (ms) to timeline arc-length weight so ~1000ms
+   * reads as a crisp ~0.5–1.0s breath in both preview and exported MP4 without dominating short clips.
+   */
+  internal fun computeDeliberatePauseWeight(pauseMs: Long, accumulatedWeight: Float): Float {
+    val clampedSec = (pauseMs / 1000f).coerceIn(0.3f, 2.0f)
+    val base = (accumulatedWeight.coerceAtLeast(900f) * 0.085f) * clampedSec
+    return base.coerceIn(180f, 900f)
   }
 
   /**

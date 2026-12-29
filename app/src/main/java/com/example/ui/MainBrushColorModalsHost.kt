@@ -157,6 +157,7 @@ interface MoreToolsCallbacks {
   fun onOpenSketchScanner()
   fun onOpenExportMenu()
   fun onTogglePinTool(toolId: String)
+  fun onOpenTakes() {}
 }
 
 @Composable
@@ -218,6 +219,7 @@ fun MainMoreToolsSheetHost(
     onOpenSketchScanner = callbacks::onOpenSketchScanner,
     onOpenExportMenu = callbacks::onOpenExportMenu,
     pinnedToolIds = pinnedToolIds,
-    onTogglePinTool = callbacks::onTogglePinTool
+    onTogglePinTool = callbacks::onTogglePinTool,
+    onOpenTakes = callbacks::onOpenTakes
   )
 }

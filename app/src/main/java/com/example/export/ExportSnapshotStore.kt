@@ -67,7 +67,9 @@ data class ImmutableExportSnapshot(
   val reelConfig: ReelExportPackage,
   val durationLabel: String,
   val startedAtMs: Long = System.currentTimeMillis(),
-  val timelineEvents: List<TimelineLayerEvent> = emptyList()
+  val timelineEvents: List<TimelineLayerEvent> = emptyList(),
+  val draftId: String? = null,
+  val takeId: String? = null
 ) {
   fun toBgLayerList(): List<Layer> = listOf(
     Layer(
@@ -109,7 +111,9 @@ data class ImmutableExportSnapshot(
       studioEffects: StudioExportEffects,
       reelConfig: ReelExportPackage,
       durationLabel: String,
-      timelineEvents: List<TimelineLayerEvent> = emptyList()
+      timelineEvents: List<TimelineLayerEvent> = emptyList(),
+      draftId: String? = null,
+      takeId: String? = null
     ): ImmutableExportSnapshot {
       val bgLayer = layers.find { it.type == LayerType.BACKGROUND }
       val resolvedTex = bgLayer?.paperTexture ?: PaperTextureType.COLD_PRESS
@@ -152,7 +156,9 @@ data class ImmutableExportSnapshot(
         ),
         durationLabel = durationLabel,
         startedAtMs = System.currentTimeMillis(),
-        timelineEvents = timelineEvents.toList()
+        timelineEvents = timelineEvents.toList(),
+        draftId = draftId,
+        takeId = takeId
       )
     }
   }
@@ -163,9 +169,21 @@ data class ImmutableExportSnapshot(
  * mid-export, the next launch honestly alerts the user and offers restart from the snapshot.
  */
 object ExportSnapshotStore {
+  const val STATE_IDLE = "IDLE"
+  const val STATE_IN_PROGRESS = "IN_PROGRESS"
+  const val STATE_COMPLETED = "COMPLETED"
+  const val STATE_CANCELLED = "CANCELLED"
+  const val STATE_FAILED = "FAILED"
+
   private const val PREFS_NAME = "mahfuj_export_recovery_prefs"
   private const val KEY_IN_PROGRESS = "export_in_progress"
+  private const val KEY_JOB_STATE = "export_job_state"
+  private const val KEY_JOB_ID = "export_job_id"
   private const val KEY_DRAFT_TITLE = "export_draft_title"
+  private const val KEY_LAST_PROGRESS_PCT = "export_last_progress_pct"
+  private const val KEY_LAST_STATUS_TEXT = "export_last_status_text"
+  private const val KEY_PENDING_MEDIA_URI = "export_pending_media_uri"
+  private const val KEY_UPDATED_AT_MS = "export_updated_at_ms"
   private const val SNAPSHOT_FILE = "pending_export_snapshot.json"
   private const val BG_FILE = "pending_export_bg.png"
 
@@ -173,6 +191,7 @@ object ExportSnapshotStore {
     context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
   private fun snapshotFile(context: Context) = File(context.applicationContext.cacheDir, SNAPSHOT_FILE)
+  private fun snapshotTempFile(context: Context) = File(context.applicationContext.cacheDir, "$SNAPSHOT_FILE.tmp")
   private fun bgFile(context: Context) = File(context.applicationContext.cacheDir, BG_FILE)
 
   fun saveInProgress(context: Context, snapshot: ImmutableExportSnapshot) {
@@ -208,6 +227,8 @@ object ExportSnapshotStore {
         put("cameraMode", snapshot.cameraMode.name)
         put("durationLabel", snapshot.durationLabel)
         put("startedAtMs", snapshot.startedAtMs)
+        snapshot.draftId?.let { put("draftId", it) }
+        snapshot.takeId?.let { put("takeId", it) }
 
         put("wm", JSONObject().apply {
           put("enabled", snapshot.watermarkConfig.enabled)
@@ -285,26 +306,79 @@ object ExportSnapshotStore {
         }
       }
 
-      snapshotFile(context).writeText(root.toString())
+      val targetFile = snapshotFile(context)
+      val tmpFile = snapshotTempFile(context)
+      tmpFile.writeText(root.toString())
+      if (targetFile.exists()) targetFile.delete()
+      if (!tmpFile.renameTo(targetFile)) {
+        targetFile.writeText(root.toString())
+        tmpFile.delete()
+      }
       prefs(context).edit()
         .putBoolean(KEY_IN_PROGRESS, true)
+        .putString(KEY_JOB_STATE, STATE_IN_PROGRESS)
+        .putString(KEY_JOB_ID, "${snapshot.startedAtMs}")
         .putString(KEY_DRAFT_TITLE, snapshot.draftTitle)
-        .apply()
+        .putInt(KEY_LAST_PROGRESS_PCT, 0)
+        .putString(KEY_LAST_STATUS_TEXT, "শুরু হচ্ছে...")
+        .remove(KEY_PENDING_MEDIA_URI)
+        .putLong(KEY_UPDATED_AT_MS, System.currentTimeMillis())
+        .commit()
     } catch (_: Exception) {
       // Keep app safe even if cache disk is temporarily tight
       prefs(context).edit()
         .putBoolean(KEY_IN_PROGRESS, true)
+        .putString(KEY_JOB_STATE, STATE_IN_PROGRESS)
         .putString(KEY_DRAFT_TITLE, snapshot.draftTitle)
-        .apply()
+        .putLong(KEY_UPDATED_AT_MS, System.currentTimeMillis())
+        .commit()
     }
   }
 
+  fun updateCheckpoint(context: Context, progressPct: Int, statusText: String) {
+    prefs(context).edit()
+      .putInt(KEY_LAST_PROGRESS_PCT, progressPct.coerceIn(0, 100))
+      .putString(KEY_LAST_STATUS_TEXT, statusText)
+      .putLong(KEY_UPDATED_AT_MS, System.currentTimeMillis())
+      .apply()
+  }
+
+  fun savePendingMediaUri(context: Context, uriString: String) {
+    prefs(context).edit()
+      .putString(KEY_PENDING_MEDIA_URI, uriString)
+      .putLong(KEY_UPDATED_AT_MS, System.currentTimeMillis())
+      .commit()
+  }
+
+  fun clearPendingMediaUri(context: Context) {
+    prefs(context).edit().remove(KEY_PENDING_MEDIA_URI).apply()
+  }
+
+  fun deleteOrphanedPendingMedia(context: Context) {
+    val uriStr = prefs(context).getString(KEY_PENDING_MEDIA_URI, null) ?: return
+    if (uriStr.isNotBlank()) {
+      try {
+        context.applicationContext.contentResolver.delete(android.net.Uri.parse(uriStr), null, null)
+      } catch (_: Exception) {}
+    }
+    clearPendingMediaUri(context)
+  }
+
   fun hasOrphanedExport(context: Context): Boolean {
-    return prefs(context).getBoolean(KEY_IN_PROGRESS, false)
+    val p = prefs(context)
+    val state = p.getString(KEY_JOB_STATE, null)
+    if (state != null) {
+      return state == STATE_IN_PROGRESS
+    }
+    return p.getBoolean(KEY_IN_PROGRESS, false)
   }
 
   fun loadOrphanedTitle(context: Context): String {
     return prefs(context).getString(KEY_DRAFT_TITLE, null)?.ifBlank { null } ?: "আগের ভিডিও"
+  }
+
+  fun loadLastCheckpointPct(context: Context): Int {
+    return prefs(context).getInt(KEY_LAST_PROGRESS_PCT, 0).coerceIn(0, 100)
   }
 
   fun loadRecoverySnapshot(context: Context): ImmutableExportSnapshot? {
@@ -423,19 +497,27 @@ object ExportSnapshotStore {
         ),
         durationLabel = root.optString("durationLabel", ""),
         startedAtMs = root.optLong("startedAtMs", System.currentTimeMillis()),
-        timelineEvents = timelineEvents
+        timelineEvents = timelineEvents,
+        draftId = root.optString("draftId", "").ifBlank { null },
+        takeId = root.optString("takeId", "").ifBlank { null }
       )
     } catch (_: Exception) {
       null
     }
   }
 
-  fun clear(context: Context) {
+  fun clear(context: Context, terminalState: String = STATE_IDLE) {
     prefs(context).edit()
       .putBoolean(KEY_IN_PROGRESS, false)
+      .putString(KEY_JOB_STATE, terminalState)
       .remove(KEY_DRAFT_TITLE)
-      .apply()
+      .remove(KEY_LAST_PROGRESS_PCT)
+      .remove(KEY_LAST_STATUS_TEXT)
+      .remove(KEY_PENDING_MEDIA_URI)
+      .putLong(KEY_UPDATED_AT_MS, System.currentTimeMillis())
+      .commit()
     try { snapshotFile(context).delete() } catch (_: Exception) {}
+    try { snapshotTempFile(context).delete() } catch (_: Exception) {}
     try { bgFile(context).delete() } catch (_: Exception) {}
   }
 

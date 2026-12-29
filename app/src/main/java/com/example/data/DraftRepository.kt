@@ -105,5 +105,8 @@ class DraftRepository(context: Context) {
       }
     }
     draftDao.deleteDraftById(draftId)
+    try {
+      TakeRepository(appContext).deleteAllTakesForDraft(draftId)
+    } catch (_: Exception) {}
   }
 }

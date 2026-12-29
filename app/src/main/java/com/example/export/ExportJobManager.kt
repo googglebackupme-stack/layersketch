@@ -16,7 +16,8 @@ sealed class ExportUiState {
   data class Running(
     val progress: Float,
     val statusText: String,
-    val draftTitle: String
+    val draftTitle: String,
+    val isAutoRecovered: Boolean = false
   ) : ExportUiState()
   data class Success(
     val videoUri: Uri,
@@ -33,6 +34,7 @@ sealed class ExportUiState {
  */
 data class InterruptedExportInfo(
   val draftTitle: String,
+  val lastProgressPct: Int,
   val snapshot: ImmutableExportSnapshot?
 )
 
@@ -47,11 +49,18 @@ object ExportJobManager {
   private val _exportedVideosVersion = MutableStateFlow(0L)
   val exportedVideosVersion: StateFlow<Long> = _exportedVideosVersion.asStateFlow()
 
+  private val _takesVersion = MutableStateFlow(0L)
+  val takesVersion: StateFlow<Long> = _takesVersion.asStateFlow()
+
   @Volatile
   internal var activeSnapshot: ImmutableExportSnapshot? = null
 
   @Volatile
   var isServiceRunning: Boolean = false
+    internal set
+
+  @Volatile
+  var isActiveAutoRecovered: Boolean = false
     internal set
 
   val isRunning: Boolean
@@ -62,31 +71,42 @@ object ExportJobManager {
    * Returns false if another export is already running (single-export guard).
    */
   @Synchronized
-  fun startExport(context: Context, snapshot: ImmutableExportSnapshot): Boolean {
+  fun startExport(
+    context: Context,
+    snapshot: ImmutableExportSnapshot,
+    isAutoRecovered: Boolean = false
+  ): Boolean {
     if (isRunning) {
       snapshot.recycleBgCopy()
       return false
     }
     val appCtx = context.applicationContext
+    // Remove any leftover IS_PENDING MediaStore entry from a previously killed run
+    ExportSnapshotStore.deleteOrphanedPendingMedia(appCtx)
+
     activeSnapshot?.recycleBgCopy()
     activeSnapshot = snapshot
     isServiceRunning = true
+    isActiveAutoRecovered = isAutoRecovered
     _state.value = ExportUiState.Running(
       progress = 0.02f,
-      statusText = "এক্সপোর্ট শুরু হচ্ছে...",
-      draftTitle = snapshot.draftTitle
+      statusText = if (isAutoRecovered) "আগের এক্সপোর্ট আবার শুরু হয়েছে" else "এক্সপোর্ট শুরু হচ্ছে...",
+      draftTitle = snapshot.draftTitle,
+      isAutoRecovered = isAutoRecovered
     )
     ExportSnapshotStore.saveInProgress(appCtx, snapshot)
 
     val startIntent = Intent(appCtx, VideoExportService::class.java).apply {
       action = VideoExportService.ACTION_START
+      putExtra(VideoExportService.EXTRA_AUTO_RECOVERED, isAutoRecovered)
     }
     return try {
       ContextCompat.startForegroundService(appCtx, startIntent)
       true
     } catch (_: Exception) {
       isServiceRunning = false
-      ExportSnapshotStore.clear(appCtx)
+      isActiveAutoRecovered = false
+      ExportSnapshotStore.clear(appCtx, ExportSnapshotStore.STATE_FAILED)
       activeSnapshot?.recycleBgCopy()
       activeSnapshot = null
       _state.value = ExportUiState.Failed("ব্যাকগ্রাউন্ড এক্সপোর্ট চালু করা যায়নি")
@@ -103,6 +123,8 @@ object ExportJobManager {
     try {
       appCtx.startService(cancelIntent)
     } catch (_: Exception) {
+      ExportSnapshotStore.deleteOrphanedPendingMedia(appCtx)
+      ExportSnapshotStore.clear(appCtx, ExportSnapshotStore.STATE_CANCELLED)
       markCancelled("ভিডিও তৈরি বাতিল করা হয়েছে")
     }
   }
@@ -113,11 +135,16 @@ object ExportJobManager {
     }
   }
 
+  fun notifyTakesChanged() {
+    _takesVersion.value = _takesVersion.value + 1L
+  }
+
   internal fun updateProgress(progress: Float, statusText: String, draftTitle: String) {
     _state.value = ExportUiState.Running(
       progress = progress.coerceIn(0f, 1f),
       statusText = statusText,
-      draftTitle = draftTitle
+      draftTitle = draftTitle,
+      isAutoRecovered = isActiveAutoRecovered
     )
   }
 
@@ -128,6 +155,7 @@ object ExportJobManager {
     durationLabel: String
   ) {
     isServiceRunning = false
+    isActiveAutoRecovered = false
     activeSnapshot?.recycleBgCopy()
     activeSnapshot = null
     _exportedVideosVersion.value = _exportedVideosVersion.value + 1L
@@ -141,6 +169,7 @@ object ExportJobManager {
 
   internal fun markCancelled(message: String) {
     isServiceRunning = false
+    isActiveAutoRecovered = false
     activeSnapshot?.recycleBgCopy()
     activeSnapshot = null
     _state.value = ExportUiState.Cancelled(message)
@@ -148,6 +177,7 @@ object ExportJobManager {
 
   internal fun markFailed(message: String) {
     isServiceRunning = false
+    isActiveAutoRecovered = false
     activeSnapshot?.recycleBgCopy()
     activeSnapshot = null
     _state.value = ExportUiState.Failed(message)
@@ -155,6 +185,7 @@ object ExportJobManager {
 
   /**
    * Checks if a previous export was interrupted (e.g. process killed) while not currently running.
+   * Cancelled/completed/failed jobs never trigger recovery.
    */
   fun checkInterruptedExport(context: Context): InterruptedExportInfo? {
     if (isRunning) return null
@@ -162,11 +193,14 @@ object ExportJobManager {
     if (!ExportSnapshotStore.hasOrphanedExport(appCtx)) return null
     return InterruptedExportInfo(
       draftTitle = ExportSnapshotStore.loadOrphanedTitle(appCtx),
+      lastProgressPct = ExportSnapshotStore.loadLastCheckpointPct(appCtx),
       snapshot = ExportSnapshotStore.loadRecoverySnapshot(appCtx)
     )
   }
 
   fun clearInterruptedMarker(context: Context) {
-    ExportSnapshotStore.clear(context.applicationContext)
+    val appCtx = context.applicationContext
+    ExportSnapshotStore.deleteOrphanedPendingMedia(appCtx)
+    ExportSnapshotStore.clear(appCtx, ExportSnapshotStore.STATE_CANCELLED)
   }
 }
