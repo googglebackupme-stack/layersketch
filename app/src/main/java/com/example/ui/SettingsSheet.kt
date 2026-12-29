@@ -370,7 +370,10 @@ fun SettingsSheet(
       containerColor = AkibukiColors.LightSurface,
       title = { Text("ব্যাকআপ রিস্টোর প্রিভিউ", fontFamily = HindSiliguri, fontWeight = FontWeight.Bold, fontSize = 17.sp) },
       text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+          modifier = Modifier.verticalScroll(rememberScrollState()),
+          verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
           Text(
             "ভার্সন ${summary.appVersion} • তারিখ: ${summary.backupDateLabel}",
             fontFamily = HindSiliguri,

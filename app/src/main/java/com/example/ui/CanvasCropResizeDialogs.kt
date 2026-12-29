@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -540,12 +541,19 @@ fun CanvasResizeSheet(
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .verticalScroll(rememberScrollState())
         .navigationBarsPadding()
+        .imePadding()
         .padding(horizontal = 16.dp)
-        .padding(bottom = 18.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp)
+        .padding(bottom = 14.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .weight(1f, fill = false)
+          .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+      ) {
       Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -719,7 +727,15 @@ fun CanvasResizeSheet(
         }
       }
 
-      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+      }
+
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .background(AkibukiColors.LightBackground)
+          .padding(top = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
         OutlinedButton(
           onClick = onDismiss,
           shape = AkibukiRadii.Button,

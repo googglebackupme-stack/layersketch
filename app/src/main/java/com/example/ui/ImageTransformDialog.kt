@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CropFree
@@ -114,8 +116,15 @@ fun ImageTransformDialog(
         }
       }
 
-      Spacer(modifier = Modifier.height(16.dp))
+      Spacer(modifier = Modifier.height(12.dp))
 
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .weight(1f, fill = false)
+          .verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally
+      ) {
       // 1. Scale
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text("ছবির আকার", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AkibukiColors.LightInk)
@@ -174,11 +183,16 @@ fun ImageTransformDialog(
         modifier = Modifier.fillMaxWidth()
       )
 
-      Spacer(modifier = Modifier.height(16.dp))
+      }
 
-      // Preset Quick Actions: Reset / Fit / Done
+      Spacer(modifier = Modifier.height(10.dp))
+
+      // Sticky Preset Quick Actions: Reset / Fit / Done
       Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+          .fillMaxWidth()
+          .background(AkibukiColors.LightBackground)
+          .padding(top = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
       ) {
         OutlinedButton(

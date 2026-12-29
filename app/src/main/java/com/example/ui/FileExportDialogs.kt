@@ -424,7 +424,10 @@ fun AlbumPdfBuilderDialog(
       Text("অ্যালবাম PDF তৈরি", fontFamily = HindSiliguri, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = AkibukiColors.LightInk)
     },
     text = {
-      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
         OutlinedTextField(
           value = albumTitle,
           onValueChange = { albumTitle = it },
@@ -464,7 +467,7 @@ fun AlbumPdfBuilderDialog(
           color = AkibukiColors.LightSecondary
         )
         LazyColumn(
-          modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 260.dp),
+          modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 180.dp),
           verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
           itemsIndexed(orderedList, key = { _, d -> d.id }) { idx, draft ->
@@ -615,7 +618,10 @@ fun BatchExportDialog(
           }
         }
         is BatchExportStatus.Finished -> {
-          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Column(
+            modifier = Modifier.verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
             Text(
               text = if (st.isCancelled) "ব্যাচ রপ্তানি বাতিল করা হয়েছে" else "ব্যাচ রপ্তানি সম্পন্ন হয়েছে",
               fontFamily = HindSiliguri,
@@ -657,7 +663,10 @@ fun BatchExportDialog(
           }
         }
         BatchExportStatus.Idle -> {
-          Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Column(
+            modifier = Modifier.verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
             Text("ফরম্যাট বাছাই করুন:", fontFamily = HindSiliguri, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AkibukiColors.LightInk)
             BatchExportFormat.values().toList().chunked(2).forEach { pair ->
               Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

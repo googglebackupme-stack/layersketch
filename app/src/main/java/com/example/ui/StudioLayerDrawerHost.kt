@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -63,7 +64,8 @@ fun StudioLayerDrawerHost(
   onClose: () -> Unit
 ) {
   val context = LocalContext.current
-  Box(modifier = Modifier.fillMaxSize().zIndex(35f)) {
+  androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxSize().zIndex(35f)) {
+    val panelWidth = (maxWidth - 40.dp).coerceIn(272.dp, 356.dp)
     Box(
       modifier = Modifier
         .fillMaxSize()
@@ -88,7 +90,7 @@ fun StudioLayerDrawerHost(
             shape = RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp)
           )
           .clickable(onClick = onClose)
-          .padding(horizontal = 8.dp, vertical = 14.dp),
+          .padding(horizontal = 6.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center
       ) {
         Column(
@@ -101,6 +103,7 @@ fun StudioLayerDrawerHost(
       }
 
       SketchbookLayerPanel(
+        modifier = Modifier.width(panelWidth),
         layers = layers,
         activeLayerId = activeLayerId,
         recTargetLayerId = recTargetLayerId,

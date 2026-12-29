@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -94,8 +95,9 @@ fun CanvasSizeDialog(
       modifier = Modifier
         .fillMaxWidth()
         .navigationBarsPadding()
+        .imePadding()
         .padding(horizontal = 16.dp)
-        .padding(bottom = 16.dp)
+        .padding(bottom = 12.dp)
     ) {
       // Header
       Row(
@@ -172,10 +174,16 @@ fun CanvasSizeDialog(
 
       Spacer(modifier = Modifier.height(12.dp))
 
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .weight(1f, fill = false)
+      ) {
       if (selectedTab == 0) {
         LazyColumn(
           modifier = Modifier
             .fillMaxWidth()
+            .weight(1f, fill = false)
             .heightIn(max = 260.dp),
           verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -303,6 +311,7 @@ fun CanvasSizeDialog(
           LazyColumn(
             modifier = Modifier
               .fillMaxWidth()
+              .weight(1f, fill = false)
               .heightIn(max = 200.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
           ) {
@@ -445,12 +454,16 @@ fun CanvasSizeDialog(
           }
         }
       }
+      }
 
-      Spacer(modifier = Modifier.height(16.dp))
+      Spacer(modifier = Modifier.height(10.dp))
 
-      // Bottom Action Buttons
+      // Sticky Bottom Action Buttons
       Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+          .fillMaxWidth()
+          .background(AkibukiColors.LightBackground)
+          .padding(top = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
       ) {
         OutlinedButton(
