@@ -370,4 +370,78 @@ class ExportAndTakesUnitTest {
     assertNull(sample.activePartialStroke)
     assertFalse(sample.isPenTouching)
   }
+
+  @Test
+  fun `foreground service type candidates follow API-level fallback order`() {
+    val api35 = com.example.export.ExportJobManager.buildForegroundTypeCandidates(35)
+    assertEquals(
+      listOf(
+        android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING,
+        android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+        0
+      ),
+      api35
+    )
+
+    val api30 = com.example.export.ExportJobManager.buildForegroundTypeCandidates(30)
+    assertEquals(
+      listOf(android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC, 0),
+      api30
+    )
+
+    val api28 = com.example.export.ExportJobManager.buildForegroundTypeCandidates(28)
+    assertEquals(listOf(0), api28)
+  }
+
+  @Test
+  fun `foreground fallback catches SecurityException and IllegalArgumentException and succeeds on type 0`() {
+    val tried = mutableListOf<Int>()
+    val candidates = com.example.export.ExportJobManager.buildForegroundTypeCandidates(35)
+    val chosen = com.example.export.ExportJobManager.tryStartForegroundWithFallback(candidates) { type ->
+      tried.add(type)
+      when (type) {
+        android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING ->
+          throw SecurityException("mediaProcessing blocked by OEM")
+        android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC ->
+          throw IllegalArgumentException("dataSync rejected")
+        else -> Unit
+      }
+    }
+    assertEquals(0, chosen)
+    assertEquals(candidates, tried)
+  }
+
+  @Test
+  fun `foreground fallback returns null instead of crashing when every type throws`() {
+    val candidates = com.example.export.ExportJobManager.buildForegroundTypeCandidates(35)
+    val chosen = com.example.export.ExportJobManager.tryStartForegroundWithFallback(candidates) { _ ->
+      throw IllegalStateException("ForegroundServiceStartNotAllowedException simulation")
+    }
+    assertNull(chosen)
+  }
+
+  @Test
+  fun `rapid double tap export rejects second job with ALREADY_RUNNING`() {
+    com.example.export.ExportJobManager.markFailed("reset")
+    com.example.export.ExportJobManager.dismissBanner()
+
+    val first = com.example.export.ExportJobManager.startExportWithOutcome(context, makeSnapshot())
+    assertTrue(
+      first == com.example.export.StartExportOutcome.STARTED_SERVICE ||
+        first == com.example.export.StartExportOutcome.STARTED_IN_PROCESS
+    )
+    val second = com.example.export.ExportJobManager.startExportWithOutcome(context, makeSnapshot())
+    assertEquals(com.example.export.StartExportOutcome.ALREADY_RUNNING, second)
+
+    // Clean up state for other tests
+    com.example.export.ExportJobManager.cancelExport(context)
+    com.example.export.ExportJobManager.markCancelled("cleanup")
+    com.example.export.ExportJobManager.dismissBanner()
+  }
+
+  @Test
+  fun `battery optimization helper never throws`() {
+    val exempt = com.example.export.BatteryOptimizationHelper.isIgnoringBatteryOptimizations(context)
+    assertTrue(exempt || !exempt)
+  }
 }

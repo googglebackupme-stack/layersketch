@@ -108,13 +108,15 @@ fun GlobalExportProgressBar(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
               )
-              if (state.isAutoRecovered) {
+              val subtitleText = state.fallbackNotice
+                ?: if (state.isAutoRecovered) "আগের এক্সপোর্ট আবার শুরু হয়েছে" else null
+              if (!subtitleText.isNullOrBlank()) {
                 Text(
-                  text = "আগের এক্সপোর্ট আবার শুরু হয়েছে",
+                  text = subtitleText,
                   fontFamily = HindSiliguri,
                   fontSize = 11.sp,
                   color = accentColor,
-                  maxLines = 1,
+                  maxLines = 2,
                   overflow = TextOverflow.Ellipsis
                 )
               }

@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.util.Log
 
 /**
  * Checks and requests battery-optimization exemption so aggressive OEM battery savers
@@ -13,16 +14,20 @@ import android.provider.Settings
  */
 object BatteryOptimizationHelper {
 
+  private const val TAG = "BatteryOptHelper"
+
   /**
    * Returns true if this app is exempted from Doze / battery optimization,
    * or on Android versions below API 23 where battery optimization does not exist.
+   * Never throws even if an OEM ROM restricts PowerManager access.
    */
   fun isIgnoringBatteryOptimizations(context: Context): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
     return try {
-      val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+      val pm = context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
       pm?.isIgnoringBatteryOptimizations(context.packageName) ?: true
-    } catch (_: Exception) {
+    } catch (t: Throwable) {
+      Log.e(TAG, "isIgnoringBatteryOptimizations failed", t)
       true
     }
   }
@@ -35,15 +40,15 @@ object BatteryOptimizationHelper {
   fun openExemptionRequest(context: Context): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
     val pkgUri = Uri.parse("package:${context.packageName}")
-    val directIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-      data = pkgUri
-      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
     try {
+      val directIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+        data = pkgUri
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
       context.startActivity(directIntent)
       return true
-    } catch (_: Exception) {
-      // Fallback for ROMs restricting direct ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
+    } catch (t: Throwable) {
+      Log.e(TAG, "Direct battery optimization intent failed; trying settings list", t)
     }
     return try {
       val fallbackIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
@@ -51,7 +56,8 @@ object BatteryOptimizationHelper {
       }
       context.startActivity(fallbackIntent)
       true
-    } catch (_: Exception) {
+    } catch (t: Throwable) {
+      Log.e(TAG, "Fallback battery optimization settings intent failed", t)
       false
     }
   }

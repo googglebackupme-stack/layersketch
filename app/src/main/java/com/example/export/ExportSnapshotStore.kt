@@ -3,6 +3,7 @@ package com.example.export
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.Log
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -120,9 +121,10 @@ data class ImmutableExportSnapshot(
       val resolvedImg = canvasBgImage ?: bgLayer?.backgroundImageBitmap
       val copiedBg = try {
         resolvedImg?.asAndroidBitmap()?.let { src ->
-          src.copy(Bitmap.Config.ARGB_8888, false)
+          if (!src.isRecycled) src.copy(Bitmap.Config.ARGB_8888, false) else null
         }
-      } catch (_: Exception) {
+      } catch (t: Throwable) {
+        Log.e("ExportSnapshotStore", "Failed to copy background bitmap for export snapshot", t)
         null
       }
       // Deep-copy stroke point lists so concurrent drawing/clear/undo never mutates export input
@@ -324,61 +326,101 @@ object ExportSnapshotStore {
         .remove(KEY_PENDING_MEDIA_URI)
         .putLong(KEY_UPDATED_AT_MS, System.currentTimeMillis())
         .commit()
-    } catch (_: Exception) {
+    } catch (t: Throwable) {
+      Log.e("ExportSnapshotStore", "saveInProgress failed to write snapshot", t)
       // Keep app safe even if cache disk is temporarily tight
-      prefs(context).edit()
-        .putBoolean(KEY_IN_PROGRESS, true)
-        .putString(KEY_JOB_STATE, STATE_IN_PROGRESS)
-        .putString(KEY_DRAFT_TITLE, snapshot.draftTitle)
-        .putLong(KEY_UPDATED_AT_MS, System.currentTimeMillis())
-        .commit()
+      try {
+        prefs(context).edit()
+          .putBoolean(KEY_IN_PROGRESS, true)
+          .putString(KEY_JOB_STATE, STATE_IN_PROGRESS)
+          .putString(KEY_DRAFT_TITLE, snapshot.draftTitle)
+          .putLong(KEY_UPDATED_AT_MS, System.currentTimeMillis())
+          .commit()
+      } catch (pt: Throwable) {
+        Log.e("ExportSnapshotStore", "saveInProgress prefs fallback failed", pt)
+      }
     }
   }
 
   fun updateCheckpoint(context: Context, progressPct: Int, statusText: String) {
-    prefs(context).edit()
-      .putInt(KEY_LAST_PROGRESS_PCT, progressPct.coerceIn(0, 100))
-      .putString(KEY_LAST_STATUS_TEXT, statusText)
-      .putLong(KEY_UPDATED_AT_MS, System.currentTimeMillis())
-      .apply()
+    try {
+      prefs(context).edit()
+        .putInt(KEY_LAST_PROGRESS_PCT, progressPct.coerceIn(0, 100))
+        .putString(KEY_LAST_STATUS_TEXT, statusText)
+        .putLong(KEY_UPDATED_AT_MS, System.currentTimeMillis())
+        .apply()
+    } catch (t: Throwable) {
+      Log.e("ExportSnapshotStore", "updateCheckpoint failed", t)
+    }
   }
 
   fun savePendingMediaUri(context: Context, uriString: String) {
-    prefs(context).edit()
-      .putString(KEY_PENDING_MEDIA_URI, uriString)
-      .putLong(KEY_UPDATED_AT_MS, System.currentTimeMillis())
-      .commit()
+    try {
+      prefs(context).edit()
+        .putString(KEY_PENDING_MEDIA_URI, uriString)
+        .putLong(KEY_UPDATED_AT_MS, System.currentTimeMillis())
+        .commit()
+    } catch (t: Throwable) {
+      Log.e("ExportSnapshotStore", "savePendingMediaUri failed", t)
+    }
   }
 
   fun clearPendingMediaUri(context: Context) {
-    prefs(context).edit().remove(KEY_PENDING_MEDIA_URI).apply()
+    try {
+      prefs(context).edit().remove(KEY_PENDING_MEDIA_URI).apply()
+    } catch (t: Throwable) {
+      Log.e("ExportSnapshotStore", "clearPendingMediaUri failed", t)
+    }
   }
 
   fun deleteOrphanedPendingMedia(context: Context) {
-    val uriStr = prefs(context).getString(KEY_PENDING_MEDIA_URI, null) ?: return
-    if (uriStr.isNotBlank()) {
-      try {
-        context.applicationContext.contentResolver.delete(android.net.Uri.parse(uriStr), null, null)
-      } catch (_: Exception) {}
+    try {
+      val uriStr = prefs(context).getString(KEY_PENDING_MEDIA_URI, null) ?: return
+      if (uriStr.isNotBlank()) {
+        try {
+          context.applicationContext.contentResolver.delete(android.net.Uri.parse(uriStr), null, null)
+        } catch (dt: Throwable) {
+          Log.e("ExportSnapshotStore", "deleteOrphanedPendingMedia delete failed", dt)
+        }
+      }
+    } catch (t: Throwable) {
+      Log.e("ExportSnapshotStore", "deleteOrphanedPendingMedia lookup failed", t)
+    } finally {
+      clearPendingMediaUri(context)
     }
-    clearPendingMediaUri(context)
   }
 
   fun hasOrphanedExport(context: Context): Boolean {
-    val p = prefs(context)
-    val state = p.getString(KEY_JOB_STATE, null)
-    if (state != null) {
-      return state == STATE_IN_PROGRESS
+    return try {
+      val p = prefs(context)
+      val state = p.getString(KEY_JOB_STATE, null)
+      if (state != null) {
+        state == STATE_IN_PROGRESS
+      } else {
+        p.getBoolean(KEY_IN_PROGRESS, false)
+      }
+    } catch (t: Throwable) {
+      Log.e("ExportSnapshotStore", "hasOrphanedExport failed", t)
+      false
     }
-    return p.getBoolean(KEY_IN_PROGRESS, false)
   }
 
   fun loadOrphanedTitle(context: Context): String {
-    return prefs(context).getString(KEY_DRAFT_TITLE, null)?.ifBlank { null } ?: "আগের ভিডিও"
+    return try {
+      prefs(context).getString(KEY_DRAFT_TITLE, null)?.ifBlank { null } ?: "আগের ভিডিও"
+    } catch (t: Throwable) {
+      Log.e("ExportSnapshotStore", "loadOrphanedTitle failed", t)
+      "আগের ভিডিও"
+    }
   }
 
   fun loadLastCheckpointPct(context: Context): Int {
-    return prefs(context).getInt(KEY_LAST_PROGRESS_PCT, 0).coerceIn(0, 100)
+    return try {
+      prefs(context).getInt(KEY_LAST_PROGRESS_PCT, 0).coerceIn(0, 100)
+    } catch (t: Throwable) {
+      Log.e("ExportSnapshotStore", "loadLastCheckpointPct failed", t)
+      0
+    }
   }
 
   fun loadRecoverySnapshot(context: Context): ImmutableExportSnapshot? {
@@ -507,18 +549,22 @@ object ExportSnapshotStore {
   }
 
   fun clear(context: Context, terminalState: String = STATE_IDLE) {
-    prefs(context).edit()
-      .putBoolean(KEY_IN_PROGRESS, false)
-      .putString(KEY_JOB_STATE, terminalState)
-      .remove(KEY_DRAFT_TITLE)
-      .remove(KEY_LAST_PROGRESS_PCT)
-      .remove(KEY_LAST_STATUS_TEXT)
-      .remove(KEY_PENDING_MEDIA_URI)
-      .putLong(KEY_UPDATED_AT_MS, System.currentTimeMillis())
-      .commit()
-    try { snapshotFile(context).delete() } catch (_: Exception) {}
-    try { snapshotTempFile(context).delete() } catch (_: Exception) {}
-    try { bgFile(context).delete() } catch (_: Exception) {}
+    try {
+      prefs(context).edit()
+        .putBoolean(KEY_IN_PROGRESS, false)
+        .putString(KEY_JOB_STATE, terminalState)
+        .remove(KEY_DRAFT_TITLE)
+        .remove(KEY_LAST_PROGRESS_PCT)
+        .remove(KEY_LAST_STATUS_TEXT)
+        .remove(KEY_PENDING_MEDIA_URI)
+        .putLong(KEY_UPDATED_AT_MS, System.currentTimeMillis())
+        .commit()
+    } catch (t: Throwable) {
+      Log.e("ExportSnapshotStore", "clear prefs failed", t)
+    }
+    try { snapshotFile(context).delete() } catch (_: Throwable) {}
+    try { snapshotTempFile(context).delete() } catch (_: Throwable) {}
+    try { bgFile(context).delete() } catch (_: Throwable) {}
   }
 
   private inline fun <reified T : Enum<T>> enumOrDefault(raw: String?, default: T): T {

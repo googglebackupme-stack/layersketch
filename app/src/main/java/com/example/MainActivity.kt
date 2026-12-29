@@ -517,18 +517,22 @@ fun SketchbookAppScreen() {
 
   // Automatic honest recovery if a previous export was killed mid-flight (cancelled/completed never resurrect)
   LaunchedEffect(Unit) {
-    val info = ExportJobManager.checkInterruptedExport(context)
-    if (info != null) {
-      val snap = info.snapshot
-      if (snap != null) {
-        val started = ExportJobManager.startExport(context, snap, isAutoRecovered = true)
-        if (started) {
-          Toast.makeText(context, "আগের এক্সপোর্ট আবার শুরু হয়েছে", Toast.LENGTH_SHORT).show()
+    try {
+      val info = ExportJobManager.checkInterruptedExport(context)
+      if (info != null) {
+        val snap = info.snapshot
+        if (snap != null) {
+          val outcome = ExportJobManager.startExportWithOutcome(context, snap, isAutoRecovered = true)
+          if (outcome == com.example.export.StartExportOutcome.STARTED_SERVICE) {
+            Toast.makeText(context, "আগের এক্সপোর্ট আবার শুরু হয়েছে", Toast.LENGTH_SHORT).show()
+          }
+        } else {
+          ExportJobManager.clearInterruptedMarker(context)
+          Toast.makeText(context, "আগের অসম্পূর্ণ এক্সপোর্ট পুনরুদ্ধার করা যায়নি", Toast.LENGTH_SHORT).show()
         }
-      } else {
-        ExportJobManager.clearInterruptedMarker(context)
-        Toast.makeText(context, "আগের অসম্পূর্ণ এক্সপোর্ট পুনরুদ্ধার করা যায়নি", Toast.LENGTH_SHORT).show()
       }
+    } catch (t: Throwable) {
+      android.util.Log.e("MainActivity", "Interrupted export auto-recovery failed", t)
     }
   }
 
@@ -545,50 +549,86 @@ fun SketchbookAppScreen() {
     ?: lastExportedVideoUriFallback
 
   val startCreatorExport: (CreatorExportRequest) -> Unit = { req ->
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-      val granted = ContextCompat.checkSelfPermission(
-        context,
-        Manifest.permission.POST_NOTIFICATIONS
-      ) == PackageManager.PERMISSION_GRANTED
-      if (!granted) {
-        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    try {
+      if (ExportJobManager.isRunning) {
+        Toast.makeText(
+          context,
+          "আগে থেকে একটি ভিডিও তৈরি হচ্ছে, শেষ হলে আবার চেষ্টা করুন",
+          Toast.LENGTH_SHORT
+        ).show()
+      } else {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+          try {
+            val granted = ContextCompat.checkSelfPermission(
+              context,
+              Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+              notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+          } catch (pt: Throwable) {
+            android.util.Log.e("MainActivity", "Notification permission check/request failed", pt)
+          }
+        }
+        val boundTake = activeExportTakeContext
+        val resolvedDraftId = boundTake?.draftId ?: currentDraftId
+        val resolvedTakeId = boundTake?.takeId
+        val resolvedEvents = try {
+          boundTake?.timelineEvents?.toList() ?: timelineEvents.toList()
+        } catch (et: Throwable) {
+          android.util.Log.e("MainActivity", "Failed to copy timeline events for export", et)
+          emptyList()
+        }
+        val resolvedTitle = boundTake?.takeName?.let { "$currentDraftTitle • $it" } ?: currentDraftTitle
+        val snapshot = ImmutableExportSnapshot.from(
+          draftTitle = resolvedTitle,
+          layerName = req.layerName,
+          strokes = req.strokes,
+          canvasSize = req.canvasSize,
+          canvasColor = req.canvasColor,
+          canvasBgImage = req.canvasBgImage,
+          layers = req.layers,
+          includePenAnimation = req.includePenAnimation,
+          penScale = req.penScale,
+          penAngle = req.penAngle,
+          penStyle = req.penStyle,
+          autoMatchBrushTool = req.autoMatchBrushTool,
+          speedMultiplier = req.speedMultiplier,
+          includeAsmrAudio = req.includeAsmrAudio,
+          watermarkConfig = req.watermarkConfig,
+          cameraMode = req.cameraMode,
+          studioEffects = req.studioEffects,
+          reelConfig = req.reelConfig,
+          durationLabel = req.durationLabel,
+          timelineEvents = resolvedEvents,
+          draftId = resolvedDraftId,
+          takeId = resolvedTakeId
+        )
+        when (ExportJobManager.startExportWithOutcome(context, snapshot)) {
+          com.example.export.StartExportOutcome.ALREADY_RUNNING -> {
+            Toast.makeText(
+              context,
+              "আগে থেকে একটি ভিডিও তৈরি হচ্ছে, শেষ হলে আবার চেষ্টা করুন",
+              Toast.LENGTH_SHORT
+            ).show()
+          }
+          com.example.export.StartExportOutcome.FAILED -> {
+            Toast.makeText(
+              context,
+              "ভিডিও এক্সপোর্ট শুরু করতে সমস্যা হয়েছে। আপনার আঁকা নিরাপদ আছে।",
+              Toast.LENGTH_LONG
+            ).show()
+          }
+          com.example.export.StartExportOutcome.STARTED_SERVICE,
+          com.example.export.StartExportOutcome.STARTED_IN_PROCESS -> Unit
+        }
       }
-    }
-    val boundTake = activeExportTakeContext
-    val resolvedDraftId = boundTake?.draftId ?: currentDraftId
-    val resolvedTakeId = boundTake?.takeId
-    val resolvedEvents = boundTake?.timelineEvents ?: timelineEvents.toList()
-    val resolvedTitle = boundTake?.takeName?.let { "$currentDraftTitle • $it" } ?: currentDraftTitle
-    val snapshot = ImmutableExportSnapshot.from(
-      draftTitle = resolvedTitle,
-      layerName = req.layerName,
-      strokes = req.strokes,
-      canvasSize = req.canvasSize,
-      canvasColor = req.canvasColor,
-      canvasBgImage = req.canvasBgImage,
-      layers = req.layers,
-      includePenAnimation = req.includePenAnimation,
-      penScale = req.penScale,
-      penAngle = req.penAngle,
-      penStyle = req.penStyle,
-      autoMatchBrushTool = req.autoMatchBrushTool,
-      speedMultiplier = req.speedMultiplier,
-      includeAsmrAudio = req.includeAsmrAudio,
-      watermarkConfig = req.watermarkConfig,
-      cameraMode = req.cameraMode,
-      studioEffects = req.studioEffects,
-      reelConfig = req.reelConfig,
-      durationLabel = req.durationLabel,
-      timelineEvents = resolvedEvents,
-      draftId = resolvedDraftId,
-      takeId = resolvedTakeId
-    )
-    val started = ExportJobManager.startExport(context, snapshot)
-    if (!started) {
+    } catch (t: Throwable) {
+      android.util.Log.e("MainActivity", "startCreatorExport failed unexpectedly", t)
       Toast.makeText(
         context,
-        "আগে থেকে একটি ভিডিও তৈরি হচ্ছে, শেষ হলে আবার চেষ্টা করুন",
-        Toast.LENGTH_SHORT
+        "ভিডিও এক্সপোর্ট শুরু করতে সমস্যা হয়েছে। আপনার আঁকা নিরাপদ আছে।",
+        Toast.LENGTH_LONG
       ).show()
     }
   }

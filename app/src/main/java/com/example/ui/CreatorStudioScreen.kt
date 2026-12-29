@@ -1358,52 +1358,61 @@ fun CreatorStudioScreen(
                 isSavedSuccess = lastExportedVideoUri != null,
                 hasExportedUri = lastExportedVideoUri != null,
                 onStartExport = {
-                  isPlaying = false
-                  AsmrSketchAudioGenerator.pausePreviewSound()
-                  AsmrSketchAudioGenerator.pauseCustomMusicPreview()
-                  onStartExport(
-                    CreatorExportRequest(
-                      layerName = layerName,
-                      strokes = effectiveStrokes,
-                      canvasSize = canvasSize,
-                      canvasColor = canvasColor,
-                      canvasBgImage = canvasBgImage,
-                      layers = layers,
-                      includePenAnimation = isPenAnimationEnabled,
-                      penScale = penScale,
-                      penAngle = penAngle,
-                      penStyle = selectedPenStyle,
-                      autoMatchBrushTool = autoMatchBrushTool,
-                      speedMultiplier = selectedSpeed.multiplier,
-                      includeAsmrAudio = audioConfig.enableToolSpecificAsmr,
-                      watermarkConfig = watermarkConfig,
-                      cameraMode = selectedCameraMode,
-                      studioEffects = StudioExportEffects(
-                        deskStyle = selectedDeskStyle,
-                        enableStudioLighting = isStudioLightingEnabled,
-                        enableWetInkSheen = isWetInkSheenEnabled,
-                        enableDynamicHandShadow = enableDynamicHandShadow,
-                        enablePaperParallax = enablePaperParallax,
-                        enableAnimatedDeskProps = enableAnimatedDeskProps,
-                        colorGrade = videoColorGrade
-                      ),
-                      reelConfig = ReelExportPackage(
-                        durationPreset = durationPreset,
-                        hookConfig = hookConfig,
-                        outroConfig = outroConfig,
-                        pipConfig = pipConfig,
-                        audioConfig = audioConfig,
-                        finalHoldMotion = finalHoldMotion,
-                        enableSpeedRamp = enableSpeedRamp,
-                        enableLightSweepReveal = enableLightSweepReveal,
-                        saveCoverThumbnail = saveCoverThumbnail,
-                        showSafeZoneGuide = showSafeZoneGuide,
-                        resolution = videoResolution,
-                        thumbnailTextConfig = thumbnailTextConfig
-                      ),
-                      durationLabel = formatMmSs(totalSec)
+                  try {
+                    isPlaying = false
+                    try { AsmrSketchAudioGenerator.pausePreviewSound() } catch (_: Throwable) {}
+                    try { AsmrSketchAudioGenerator.pauseCustomMusicPreview() } catch (_: Throwable) {}
+                    onStartExport(
+                      CreatorExportRequest(
+                        layerName = layerName,
+                        strokes = effectiveStrokes,
+                        canvasSize = canvasSize,
+                        canvasColor = canvasColor,
+                        canvasBgImage = canvasBgImage,
+                        layers = layers,
+                        includePenAnimation = isPenAnimationEnabled,
+                        penScale = penScale,
+                        penAngle = penAngle,
+                        penStyle = selectedPenStyle,
+                        autoMatchBrushTool = autoMatchBrushTool,
+                        speedMultiplier = selectedSpeed.multiplier,
+                        includeAsmrAudio = audioConfig.enableToolSpecificAsmr,
+                        watermarkConfig = watermarkConfig,
+                        cameraMode = selectedCameraMode,
+                        studioEffects = StudioExportEffects(
+                          deskStyle = selectedDeskStyle,
+                          enableStudioLighting = isStudioLightingEnabled,
+                          enableWetInkSheen = isWetInkSheenEnabled,
+                          enableDynamicHandShadow = enableDynamicHandShadow,
+                          enablePaperParallax = enablePaperParallax,
+                          enableAnimatedDeskProps = enableAnimatedDeskProps,
+                          colorGrade = videoColorGrade
+                        ),
+                        reelConfig = ReelExportPackage(
+                          durationPreset = durationPreset,
+                          hookConfig = hookConfig,
+                          outroConfig = outroConfig,
+                          pipConfig = pipConfig,
+                          audioConfig = audioConfig,
+                          finalHoldMotion = finalHoldMotion,
+                          enableSpeedRamp = enableSpeedRamp,
+                          enableLightSweepReveal = enableLightSweepReveal,
+                          saveCoverThumbnail = saveCoverThumbnail,
+                          showSafeZoneGuide = showSafeZoneGuide,
+                          resolution = videoResolution,
+                          thumbnailTextConfig = thumbnailTextConfig
+                        ),
+                        durationLabel = formatMmSs(totalSec)
+                      )
                     )
-                  )
+                  } catch (t: Throwable) {
+                    android.util.Log.e("CreatorStudioScreen", "Export button click failed", t)
+                    Toast.makeText(
+                      context,
+                      "ভিডিও এক্সপোর্ট শুরু করতে সমস্যা হয়েছে। আপনার আঁকা নিরাপদ আছে।",
+                      Toast.LENGTH_LONG
+                    ).show()
+                  }
                 },
                 onShareClick = { onShareClick(lastExportedVideoUri) }
               )
