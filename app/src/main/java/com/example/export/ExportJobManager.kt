@@ -409,6 +409,8 @@ object ExportJobManager {
         reelConfig = snapshot.reelConfig,
         showToasts = false,
         timelineEvents = snapshot.timelineEvents,
+        boardConfig = snapshot.boardConfig,
+        customHandConfig = snapshot.customHandConfig,
         onMediaStoreUriCreated = { uri ->
           ExportSnapshotStore.savePendingMediaUri(appContext, uri.toString())
         },

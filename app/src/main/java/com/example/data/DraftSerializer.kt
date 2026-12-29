@@ -37,7 +37,8 @@ data class DraftSnapshot(
   val activeLayerId: String,
   val recTargetLayerId: String,
   val recordedStrokes: List<PencilStroke>,
-  val timelineEvents: List<com.example.model.TimelineLayerEvent> = emptyList()
+  val timelineEvents: List<com.example.model.TimelineLayerEvent> = emptyList(),
+  val boardConfig: com.example.model.BoardLessonConfig? = null
 )
 
 /**
@@ -169,7 +170,151 @@ object DraftSerializer {
       }
       root.put("timelineEvents", evArr)
     }
+    snapshot.boardConfig?.let { bc ->
+      root.put("boardConfig", encodeBoardConfig(bc))
+    }
     return root.toString()
+  }
+
+  fun encodeBoardConfig(bc: com.example.model.BoardLessonConfig): JSONObject = JSONObject().apply {
+    put("template", bc.template.name)
+    put("seriesTitle", bc.seriesTitle)
+    put("showBookNameProp", bc.showBookNameProp)
+    put("bookName", bc.bookName)
+    put("showHand", bc.showHand)
+    put("showSubtitles", bc.showSubtitles)
+    put("subtitleSize", bc.subtitleSize.name)
+    put("highlightCurrentWord", bc.highlightCurrentWord)
+    put("activePageIndex", bc.activePageIndex)
+    bc.voiceAudioPath?.let { put("voiceAudioPath", it) }
+    put("voiceDurationMs", bc.voiceDurationMs)
+    put("voiceVolume", bc.voiceVolume.toDouble())
+    if (bc.pages.isNotEmpty()) {
+      val pagesArr = JSONArray()
+      bc.pages.forEach { page ->
+        pagesArr.put(JSONObject().apply {
+          put("id", page.id)
+          put("label", page.label)
+          put("bgColor", page.backgroundColorArgb)
+          put("createdAtMs", page.createdAtMs)
+          val stArr = JSONArray()
+          page.strokes.forEach { stArr.put(encodeStroke(it)) }
+          put("strokes", stArr)
+        })
+      }
+      put("pages", pagesArr)
+    }
+    if (bc.subtitles.isNotEmpty()) {
+      val subsArr = JSONArray()
+      bc.subtitles.forEach { sub ->
+        subsArr.put(JSONObject().apply {
+          put("id", sub.id)
+          put("text", sub.text)
+          put("startMs", sub.startMs)
+          sub.endMs?.let { put("endMs", it) }
+        })
+      }
+      put("subtitles", subsArr)
+    }
+    if (bc.boardActions.isNotEmpty()) {
+      val actArr = JSONArray()
+      bc.boardActions.forEach { act ->
+        actArr.put(JSONObject().apply {
+          put("id", act.id)
+          put("type", act.type.name)
+          put("fromPage", act.fromPageIndex)
+          put("toPage", act.toPageIndex)
+          put("ts", act.timestampMs)
+          put("dur", act.durationMs)
+        })
+      }
+      put("boardActions", actArr)
+    }
+  }
+
+  fun decodeBoardConfig(obj: JSONObject?): com.example.model.BoardLessonConfig? {
+    if (obj == null) return null
+    val template = com.example.model.BoardTemplateType.fromNameOrNone(obj.optString("template", null))
+    val subSize = com.example.model.BoardSubtitleSize.fromNameOrDefault(obj.optString("subtitleSize", null))
+    val pagesArr = obj.optJSONArray("pages")
+    val pages = buildList {
+      if (pagesArr != null) {
+        for (i in 0 until pagesArr.length()) {
+          val po = pagesArr.optJSONObject(i) ?: continue
+          val stArr = po.optJSONArray("strokes") ?: JSONArray()
+          val pStrokes = ArrayList<PencilStroke>(stArr.length())
+          for (s in 0 until stArr.length()) {
+            stArr.optJSONObject(s)?.let { pStrokes.add(decodeStroke(it)) }
+          }
+          add(
+            com.example.model.BoardPage(
+              id = po.optString("id", java.util.UUID.randomUUID().toString()),
+              label = po.optString("label", "পেজ ${com.example.model.toBanglaBoardDigits(i + 1)}"),
+              strokes = pStrokes,
+              backgroundColorArgb = po.optInt("bgColor", template.boardSurfaceColorArgb),
+              createdAtMs = po.optLong("createdAtMs", 0L)
+            )
+          )
+        }
+      }
+    }
+    val subsArr = obj.optJSONArray("subtitles")
+    val subtitles = buildList {
+      if (subsArr != null) {
+        for (i in 0 until subsArr.length()) {
+          val so = subsArr.optJSONObject(i) ?: continue
+          add(
+            com.example.model.SubtitleLine(
+              id = so.optString("id", java.util.UUID.randomUUID().toString()),
+              text = so.optString("text", ""),
+              startMs = so.optLong("startMs", 0L),
+              endMs = if (so.has("endMs") && !so.isNull("endMs")) so.optLong("endMs") else null
+            )
+          )
+        }
+      }
+    }
+    val actArr = obj.optJSONArray("boardActions")
+    val actions = buildList {
+      if (actArr != null) {
+        for (i in 0 until actArr.length()) {
+          val ao = actArr.optJSONObject(i) ?: continue
+          val actType = try {
+            com.example.model.BoardTimelineActionType.valueOf(ao.optString("type", ""))
+          } catch (_: Exception) { continue }
+          add(
+            com.example.model.BoardTimelineAction(
+              id = ao.optString("id", java.util.UUID.randomUUID().toString()),
+              type = actType,
+              fromPageIndex = ao.optInt("fromPage", 0),
+              toPageIndex = ao.optInt("toPage", 0),
+              timestampMs = ao.optLong("ts", 0L),
+              durationMs = ao.optLong("dur", 650L)
+            )
+          )
+        }
+      }
+    }
+    val rawVoicePath = if (obj.has("voiceAudioPath") && !obj.isNull("voiceAudioPath")) {
+      obj.optString("voiceAudioPath").ifBlank { null }
+    } else null
+    return com.example.model.BoardLessonConfig(
+      template = template,
+      seriesTitle = obj.optString("seriesTitle", ""),
+      showBookNameProp = obj.optBoolean("showBookNameProp", false),
+      bookName = obj.optString("bookName", ""),
+      showHand = obj.optBoolean("showHand", true),
+      showSubtitles = obj.optBoolean("showSubtitles", true),
+      subtitleSize = subSize,
+      highlightCurrentWord = obj.optBoolean("highlightCurrentWord", true),
+      pages = pages,
+      activePageIndex = obj.optInt("activePageIndex", 0).coerceIn(0, (pages.size - 1).coerceAtLeast(0)),
+      subtitles = subtitles,
+      voiceAudioPath = rawVoicePath,
+      voiceDurationMs = obj.optLong("voiceDurationMs", 0L),
+      voiceVolume = obj.optDouble("voiceVolume", 1.0).toFloat().coerceIn(0f, 1.5f),
+      boardActions = actions
+    )
   }
 
   fun encodeTimelineEvent(ev: com.example.model.TimelineLayerEvent): JSONObject = JSONObject().apply {
@@ -228,6 +373,8 @@ object DraftSerializer {
     stroke.pasteRevealGroupId?.let { sObj.put("pasteGrp", it) }
     if (stroke.pasteTimestampMs != 0L) sObj.put("pasteTs", stroke.pasteTimestampMs)
     if (stroke.deliberatePauseBeforeMs > 0L) sObj.put("pauseBeforeMs", stroke.deliberatePauseBeforeMs)
+    if (stroke.isVisibleEraser) sObj.put("visEraser", true)
+    stroke.eraserStyle?.let { sObj.put("eraserStyle", it) }
     stroke.taperStartOverride?.let { sObj.put("taperStartOvr", it.toDouble()) }
     stroke.taperEndOverride?.let { sObj.put("taperEndOvr", it.toDouble()) }
     stroke.toothOverride?.let { sObj.put("toothOvr", it.toDouble()) }
@@ -428,7 +575,8 @@ object DraftSerializer {
       activeLayerId = root.optString("activeLayerId", layers.firstOrNull()?.id ?: ""),
       recTargetLayerId = root.optString("recTargetLayerId", layers.firstOrNull()?.id ?: ""),
       recordedStrokes = recorded,
-      timelineEvents = events
+      timelineEvents = events,
+      boardConfig = decodeBoardConfig(root.optJSONObject("boardConfig"))
     )
   }
 
@@ -456,6 +604,8 @@ object DraftSerializer {
       pasteRevealGroupId = if (sObj.has("pasteGrp") && !sObj.isNull("pasteGrp")) sObj.optString("pasteGrp").ifBlank { null } else null,
       pasteTimestampMs = sObj.optLong("pasteTs", 0L),
       deliberatePauseBeforeMs = sObj.optLong("pauseBeforeMs", 0L),
+      isVisibleEraser = sObj.optBoolean("visEraser", false),
+      eraserStyle = if (sObj.has("eraserStyle") && !sObj.isNull("eraserStyle")) sObj.optString("eraserStyle").ifBlank { null } else null,
       taperStartOverride = if (sObj.has("taperStartOvr")) sObj.optDouble("taperStartOvr").toFloat() else null,
       taperEndOverride = if (sObj.has("taperEndOvr")) sObj.optDouble("taperEndOvr").toFloat() else null,
       toothOverride = if (sObj.has("toothOvr")) sObj.optDouble("toothOvr").toFloat() else null,

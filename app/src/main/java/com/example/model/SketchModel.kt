@@ -883,7 +883,10 @@ data class PencilStroke(
   val pasteRevealGroupId: String? = null,
   val pasteTimestampMs: Long = 0L,
   // Intentional beat preserved before this stroke (used when continuing a Take with "ছোট্ট বিরতি")
-  val deliberatePauseBeforeMs: Long = 0L
+  val deliberatePauseBeforeMs: Long = 0L,
+  // Classroom Update 2: visible performance eraser / duster metadata (works on boards and normal canvas)
+  val isVisibleEraser: Boolean = false,
+  val eraserStyle: String? = null
 ) {
   val isFillOperation: Boolean get() = fillOp != null
 }

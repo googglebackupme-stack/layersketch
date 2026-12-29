@@ -41,9 +41,12 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.ui.res.painterResource
+import com.example.R
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -107,6 +110,7 @@ fun HomeScreen(
   onOpenDrawTab: () -> Unit,
   onOpenSettings: () -> Unit,
   onScanSketch: () -> Unit = {},
+  onOpenBoardClass: () -> Unit = {},
   onExportDraft: (DraftEntity) -> Unit = {},
   modifier: Modifier = Modifier
 ) {
@@ -146,39 +150,19 @@ fun HomeScreen(
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-              // Small calligraphy pen monogram mark
-              Box(
-                modifier = Modifier
-                  .size(44.dp)
-                  .clip(RoundedCornerShape(14.dp))
-                  .background(
-                    Brush.linearGradient(
-                      listOf(AkibukiColors.LightPrimary, AkibukiColors.LightPrimaryDark)
-                    )
-                  ),
-                contentAlignment = Alignment.Center
-              ) {
-                Text(
-                  text = "আ",
-                  fontFamily = HindSiliguri,
-                  fontSize = 22.sp,
-                  fontWeight = FontWeight.Bold,
-                  color = Color.White
-                )
-              }
               Column {
-                Text(
-                  text = "আঁকিবুঁকি",
-                  fontFamily = HindSiliguri,
-                  fontSize = 24.sp,
-                  fontWeight = FontWeight.Bold,
-                  color = AkibukiColors.LightInk,
-                  lineHeight = 28.sp
+                Image(
+                  painter = painterResource(id = R.drawable.logo_akibuki_green),
+                  contentDescription = "আঁকিবুঁকি",
+                  contentScale = ContentScale.Fit,
+                  modifier = Modifier
+                    .height(42.dp)
+                    .testTag("home_akibuki_logo")
                 )
                 Text(
                   text = "আঁকা ও ক্যালিগ্রাফি ভিডিও",
                   fontFamily = HindSiliguri,
-                  fontSize = 12.sp,
+                  fontSize = 11.sp,
                   color = AkibukiColors.LightSecondary
                 )
               }
@@ -330,6 +314,66 @@ fun HomeScreen(
               fontWeight = FontWeight.Bold,
               color = AkibukiColors.LightPrimary
             )
+          }
+          Spacer(Modifier.height(10.dp))
+          Surface(
+            onClick = onOpenBoardClass,
+            shape = RoundedCornerShape(14.dp),
+            color = AkibukiColors.LightPrimaryContainer,
+            border = BorderStroke(1.dp, AkibukiColors.LightPrimary.copy(alpha = 0.28f)),
+            modifier = Modifier
+              .fillMaxWidth()
+              .widthIn(max = 600.dp)
+              .height(54.dp)
+              .testTag("home_board_class_btn")
+          ) {
+            Row(
+              modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+              ) {
+                Box(
+                  modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(AkibukiColors.LightPrimary),
+                  contentAlignment = Alignment.Center
+                ) {
+                  Icon(
+                    imageVector = Icons.Default.School,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
+                  )
+                }
+                Column {
+                  Text(
+                    text = "বোর্ড ক্লাস",
+                    fontFamily = HindSiliguri,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AkibukiColors.LightPrimary
+                  )
+                  Text(
+                    text = "চকবোর্ড, সাদাবোর্ড, খাতা ও ক্যালিগ্রাফি পাঠ",
+                    fontFamily = HindSiliguri,
+                    fontSize = 11.sp,
+                    color = AkibukiColors.LightSecondary
+                  )
+                }
+              }
+              Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = AkibukiColors.LightPrimary
+              )
+            }
           }
         }
 

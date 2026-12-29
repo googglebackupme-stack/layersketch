@@ -265,6 +265,8 @@ object GalleryExporter {
     ),
     showToasts: Boolean = true,
     timelineEvents: List<TimelineLayerEvent> = emptyList(),
+    boardConfig: com.example.model.BoardLessonConfig? = null,
+    customHandConfig: com.example.model.CustomHandPhotoConfig? = null,
     onMediaStoreUriCreated: (Uri) -> Unit = {},
     onProgress: (status: String, progress: Float) -> Unit = { _, _ -> }
   ): Uri? = withContext(Dispatchers.IO) {
@@ -337,6 +339,8 @@ object GalleryExporter {
         reelConfig = reelConfig,
         showToasts = showToasts,
         timelineEvents = timelineEvents,
+        boardConfig = boardConfig,
+        customHandConfig = customHandConfig,
         onMediaStoreUriCreated = onMediaStoreUriCreated,
         onProgress = onProgress
       )
@@ -527,6 +531,8 @@ object GalleryExporter {
     reelConfig: ReelExportPackage = ReelExportPackage(),
     showToasts: Boolean = true,
     timelineEvents: List<TimelineLayerEvent> = emptyList(),
+    boardConfig: com.example.model.BoardLessonConfig? = null,
+    customHandConfig: com.example.model.CustomHandPhotoConfig? = null,
     onMediaStoreUriCreated: (Uri) -> Unit = {},
     onProgress: (status: String, progress: Float) -> Unit = { _, _ -> }
   ): Uri? {
@@ -548,31 +554,66 @@ object GalleryExporter {
     val tempMuxedFile = File(context.cacheDir, "$fileName.mp4")
 
     try {
-      val encoded = encodeStrokesToMp4(
-        context = context,
-        outputFile = tempVideoFile,
-        strokes = strokes,
-        width = width,
-        height = height,
-        sourcePaperWidth = sourcePaperWidth,
-        sourcePaperHeight = sourcePaperHeight,
-        bgColor = bgColor,
-        bgBitmap = bgBitmap,
-        paperTexture = paperTexture,
-        includePenAnimation = includePenAnimation,
-        penScale = penScale,
-        penAngle = penAngle,
-        penStyle = penStyle,
-        autoMatchBrushTool = autoMatchBrushTool,
-        speedMultiplier = speedMultiplier,
-        watermarkConfig = watermarkConfig,
-        cameraMode = cameraMode,
-        studioEffects = studioEffects,
-        reelConfig = reelConfig,
-        timelineEvents = timelineEvents,
-        reportOnMainThread = showToasts,
-        onProgress = onProgress
-      )
+      val boardMode = boardConfig != null && boardConfig.isActiveBoardClass
+      val encoded = if (boardMode) {
+        val boardFps = 24
+        val exportJob = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+        val (_, durSec) = BoardVideoFrameExporter.encodeBoardClassToMp4(
+          context = context,
+          outputFile = tempVideoFile,
+          boardConfig = boardConfig!!,
+          fallbackStrokes = strokes,
+          canvasSize = com.example.model.CanvasSize(
+            name = "Board",
+            width = sourcePaperWidth,
+            height = sourcePaperHeight,
+            description = "Board"
+          ),
+          videoWidth = width,
+          videoHeight = height,
+          speedMultiplier = speedMultiplier,
+          customHandConfig = customHandConfig,
+          fps = boardFps,
+          onProgress = { frac ->
+            onProgress("বোর্ড ক্লাস ভিডিও তৈরি হচ্ছে...", (0.08f + frac * 0.76f).coerceIn(0f, 0.85f))
+          },
+          isCancelled = { exportJob?.isActive == false }
+        )
+        val totalBoardFrames = (durSec * VIDEO_FPS).toInt().coerceAtLeast(VIDEO_FPS * 2)
+        EncodedVideoInfo(
+          hookFrames = 0,
+          drawFrames = totalBoardFrames,
+          totalFrames = totalBoardFrames,
+          toolSegments = emptyList(),
+          strokeFrames = emptyList()
+        )
+      } else {
+        encodeStrokesToMp4(
+          context = context,
+          outputFile = tempVideoFile,
+          strokes = strokes,
+          width = width,
+          height = height,
+          sourcePaperWidth = sourcePaperWidth,
+          sourcePaperHeight = sourcePaperHeight,
+          bgColor = bgColor,
+          bgBitmap = bgBitmap,
+          paperTexture = paperTexture,
+          includePenAnimation = includePenAnimation,
+          penScale = penScale,
+          penAngle = penAngle,
+          penStyle = penStyle,
+          autoMatchBrushTool = autoMatchBrushTool,
+          speedMultiplier = speedMultiplier,
+          watermarkConfig = watermarkConfig,
+          cameraMode = cameraMode,
+          studioEffects = studioEffects,
+          reelConfig = reelConfig,
+          timelineEvents = timelineEvents,
+          reportOnMainThread = showToasts,
+          onProgress = onProgress
+        )
+      }
 
       var fileToCopy = tempVideoFile
       val effectiveAudio = if (!includeAsmrAudio && reelConfig.audioConfig.customMusicUriString.isNullOrBlank()) {
@@ -581,15 +622,17 @@ object GalleryExporter {
         reelConfig.audioConfig
       }
 
-      val wantAudio = (effectiveAudio.enableToolSpecificAsmr && effectiveAudio.asmrVolume > 0.01f) ||
+      val hasBoardVoice = !boardConfig?.voiceAudioPath.isNullOrBlank() && (boardConfig?.voiceVolume ?: 0f) > 0.01f
+      val wantAudio = hasBoardVoice ||
+        (effectiveAudio.enableToolSpecificAsmr && effectiveAudio.asmrVolume > 0.01f) ||
         !effectiveAudio.customMusicUriString.isNullOrBlank()
 
       if (wantAudio && encoded.totalFrames > 0) {
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
         if (showToasts) {
-          withContext(Dispatchers.Main) { onProgress("ASMR ও মিউজিক অডিও মিক্স হচ্ছে...", 0.86f) }
+          withContext(Dispatchers.Main) { onProgress("ভয়েস, ASMR ও মিউজিক অডিও মিক্স হচ্ছে...", 0.86f) }
         } else {
-          onProgress("ASMR ও মিউজিক অডিও মিক্স হচ্ছে...", 0.86f)
+          onProgress("ভয়েস, ASMR ও মিউজিক অডিও মিক্স হচ্ছে...", 0.86f)
         }
         val durationSeconds = encoded.totalFrames.toFloat() / VIDEO_FPS.toFloat()
         val activeStartSec = encoded.hookFrames.toFloat() / VIDEO_FPS.toFloat()
@@ -606,7 +649,9 @@ object GalleryExporter {
           strokeFrames = encoded.strokeFrames,
           videoFps = VIDEO_FPS,
           paperTexture = paperTexture,
-          enableLoopAudioFade = reelConfig.hookConfig.enableLoopEnding
+          enableLoopAudioFade = reelConfig.hookConfig.enableLoopEnding,
+          voiceAudioPath = boardConfig?.voiceAudioPath,
+          voiceVolume = boardConfig?.voiceVolume ?: 1.0f
         )
         if (mixResult.customMusicFailed && showToasts) {
           withContext(Dispatchers.Main) {

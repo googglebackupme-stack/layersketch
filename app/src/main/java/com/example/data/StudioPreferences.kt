@@ -328,6 +328,74 @@ object StudioPreferences {
     prefs(context).edit().putBoolean("battery_opt_card_dismissed", dismissed).apply()
   }
 
+  // ---- Board Class (Classroom Teaching Mode) Preferences ----
+  fun loadBoardSeriesTitle(context: Context, template: com.example.model.BoardTemplateType): String =
+    prefs(context).getString("board_title_${template.name}", null)
+      ?.takeIf { it.isNotBlank() }
+      ?: template.defaultSeriesTitle
+
+  fun saveBoardSeriesTitle(context: Context, template: com.example.model.BoardTemplateType, title: String) {
+    if (!template.isBoardTemplate) return
+    prefs(context).edit().putString("board_title_${template.name}", title.trim()).apply()
+  }
+
+  fun loadBoardShowHand(context: Context): Boolean =
+    prefs(context).getBoolean("board_show_hand", true)
+
+  fun saveBoardShowHand(context: Context, show: Boolean) {
+    prefs(context).edit().putBoolean("board_show_hand", show).apply()
+  }
+
+  fun loadBoardShowSubtitles(context: Context): Boolean =
+    prefs(context).getBoolean("board_show_subtitles", true)
+
+  fun saveBoardShowSubtitles(context: Context, show: Boolean) {
+    prefs(context).edit().putBoolean("board_show_subtitles", show).apply()
+  }
+
+  fun loadBoardSubtitleSize(context: Context): com.example.model.BoardSubtitleSize =
+    com.example.model.BoardSubtitleSize.fromNameOrDefault(
+      prefs(context).getString("board_subtitle_size", null)
+    )
+
+  fun saveBoardSubtitleSize(context: Context, size: com.example.model.BoardSubtitleSize) {
+    prefs(context).edit().putString("board_subtitle_size", size.name).apply()
+  }
+
+  fun loadBoardHighlightWord(context: Context): Boolean =
+    prefs(context).getBoolean("board_highlight_word", true)
+
+  fun saveBoardHighlightWord(context: Context, enabled: Boolean) {
+    prefs(context).edit().putBoolean("board_highlight_word", enabled).apply()
+  }
+
+  fun loadCustomHandPhotoConfig(context: Context): com.example.model.CustomHandPhotoConfig {
+    val p = prefs(context)
+    return com.example.model.CustomHandPhotoConfig(
+      chalkPhotoPath = p.getString("hand_chalk_path", null)?.ifBlank { null },
+      markerPhotoPath = p.getString("hand_marker_path", null)?.ifBlank { null },
+      chalkScale = p.getFloat("hand_chalk_scale", 1.0f).coerceIn(0.45f, 2.2f),
+      chalkTipX = p.getFloat("hand_chalk_tip_x", 0.16f).coerceIn(0f, 1f),
+      chalkTipY = p.getFloat("hand_chalk_tip_y", 0.14f).coerceIn(0f, 1f),
+      markerScale = p.getFloat("hand_marker_scale", 1.0f).coerceIn(0.45f, 2.2f),
+      markerTipX = p.getFloat("hand_marker_tip_x", 0.14f).coerceIn(0f, 1f),
+      markerTipY = p.getFloat("hand_marker_tip_y", 0.12f).coerceIn(0f, 1f)
+    )
+  }
+
+  fun saveCustomHandPhotoConfig(context: Context, cfg: com.example.model.CustomHandPhotoConfig) {
+    prefs(context).edit().apply {
+      putString("hand_chalk_path", cfg.chalkPhotoPath ?: "")
+      putString("hand_marker_path", cfg.markerPhotoPath ?: "")
+      putFloat("hand_chalk_scale", cfg.chalkScale.coerceIn(0.45f, 2.2f))
+      putFloat("hand_chalk_tip_x", cfg.chalkTipX.coerceIn(0f, 1f))
+      putFloat("hand_chalk_tip_y", cfg.chalkTipY.coerceIn(0f, 1f))
+      putFloat("hand_marker_scale", cfg.markerScale.coerceIn(0.45f, 2.2f))
+      putFloat("hand_marker_tip_x", cfg.markerTipX.coerceIn(0f, 1f))
+      putFloat("hand_marker_tip_y", cfg.markerTipY.coerceIn(0f, 1f))
+    }.apply()
+  }
+
   /**
    * Stores metadata for videos exported by this app into MediaStore ("mahfujdrawing")
    * so Home can display and share them without requesting READ_MEDIA_VIDEO.

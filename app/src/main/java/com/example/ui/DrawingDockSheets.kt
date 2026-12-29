@@ -704,6 +704,13 @@ fun MoreToolsBottomSheet(
       }
 
       val drawItems = listOf(
+        MoreActionTile(
+          label = "ডাস্টার মুছনি",
+          icon = Icons.Default.AutoFixHigh,
+          isActive = activeCanvasTool == ActiveCanvasTool.VISIBLE_ERASER,
+          onClick = { onDismiss(); onSelectFillTool(ActiveCanvasTool.VISIBLE_ERASER) },
+          tag = "more_visible_eraser"
+        ),
         MoreActionTile("ব্লেন্ড", Icons.Default.WaterDrop, onClick = { onDismiss(); onSelectBlend() }, tag = "more_blend"),
         MoreActionTile("শেপ", Icons.Default.Category, onClick = { onDismiss(); onAddShape() }, tag = "more_shape"),
         MoreActionTile("লেখা/ট্রেসিং", Icons.Default.TextFields, isActive = isTracingTextActive, onClick = { onDismiss(); onAddTracingText() }, tag = "more_text"),

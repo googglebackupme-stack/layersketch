@@ -79,9 +79,11 @@ class TakeRepository(context: Context) {
     recordedStrokes: List<PencilStroke>,
     timelineEvents: List<TimelineLayerEvent>,
     durationMsOverride: Long? = null,
-    explicitName: String? = null
+    explicitName: String? = null,
+    boardConfig: com.example.model.BoardLessonConfig? = null
   ): RecordingTakeMeta? = withContext(Dispatchers.IO) {
-    if (recordedStrokes.isEmpty()) return@withContext null
+    val hasBoardContent = boardConfig != null && (boardConfig.boardActions.isNotEmpty() || boardConfig.pages.any { it.strokes.isNotEmpty() })
+    if (recordedStrokes.isEmpty() && !hasBoardContent) return@withContext null
     ensureMigratedIfNeeded(draftId, null)
 
     val index = readIndex(draftId)
@@ -122,7 +124,8 @@ class TakeRepository(context: Context) {
       activeLayerId = activeLayerId,
       recTargetLayerId = recTargetLayerId,
       recordedStrokes = copiedStrokes,
-      timelineEvents = copiedEvents
+      timelineEvents = copiedEvents,
+      boardConfig = boardConfig
     )
 
     writePayloadAtomic(pFile, payload)
@@ -177,7 +180,8 @@ class TakeRepository(context: Context) {
           activeLayerId = snap.activeLayerId,
           recTargetLayerId = snap.recTargetLayerId,
           recordedStrokes = snap.recordedStrokes,
-          timelineEvents = snap.timelineEvents
+          timelineEvents = snap.timelineEvents,
+          boardConfig = snap.boardConfig
         )
       } catch (_: Exception) {
         markCorruptInIndex(draftId, takeId)
@@ -198,7 +202,8 @@ class TakeRepository(context: Context) {
     activeLayerId: String,
     recTargetLayerId: String,
     recordedStrokes: List<PencilStroke>,
-    timelineEvents: List<TimelineLayerEvent>
+    timelineEvents: List<TimelineLayerEvent>,
+    boardConfig: com.example.model.BoardLessonConfig? = null
   ): RecordingTakeMeta? = withContext(Dispatchers.IO) {
     val index = readIndex(draftId)
     val existing = index.takes.find { it.id == takeId } ?: return@withContext null
@@ -226,7 +231,8 @@ class TakeRepository(context: Context) {
       activeLayerId = activeLayerId,
       recTargetLayerId = recTargetLayerId,
       recordedStrokes = copiedStrokes,
-      timelineEvents = copiedEvents
+      timelineEvents = copiedEvents,
+      boardConfig = boardConfig
     )
     writePayloadAtomic(pFile, payload)
     val thumbPath = renderAndSaveThumbnail(tFile, payload) ?: existing.thumbnailPath
@@ -277,7 +283,12 @@ class TakeRepository(context: Context) {
         activeLayerId = source.activeLayerId,
         recTargetLayerId = source.recTargetLayerId,
         recordedStrokes = copiedStrokes,
-        timelineEvents = copiedEvents
+        timelineEvents = copiedEvents,
+        boardConfig = source.boardConfig?.copy(
+          pages = source.boardConfig.pages.map { p -> p.copy(strokes = p.strokes.map { it.copy(points = it.points.toList()) }) },
+          subtitles = source.boardConfig.subtitles.map { it.copy() },
+          boardActions = source.boardConfig.boardActions.map { it.copy() }
+        )
       )
       writePayloadAtomic(newPayloadFile, newPayload)
       val thumbPath = source.meta.thumbnailPath?.let { srcPath ->
@@ -413,7 +424,8 @@ class TakeRepository(context: Context) {
       activeLayerId = legacySnapshot.activeLayerId,
       recTargetLayerId = legacySnapshot.recTargetLayerId,
       recordedStrokes = legacySnapshot.recordedStrokes.map { it.copy(points = it.points.toList()) },
-      timelineEvents = legacySnapshot.timelineEvents.toList()
+      timelineEvents = legacySnapshot.timelineEvents.toList(),
+      boardConfig = legacySnapshot.boardConfig
     )
     writePayloadAtomic(pFile, payload)
     val thumbPath = renderAndSaveThumbnail(tFile, payload)
@@ -438,7 +450,8 @@ class TakeRepository(context: Context) {
       activeLayerId = payload.activeLayerId,
       recTargetLayerId = payload.recTargetLayerId,
       recordedStrokes = payload.recordedStrokes,
-      timelineEvents = payload.timelineEvents
+      timelineEvents = payload.timelineEvents,
+      boardConfig = payload.boardConfig
     )
     val snapJson = DraftSerializer.encodeToJson(snapshot, takeAssetsDir)
     val wrapper = JSONObject().apply {

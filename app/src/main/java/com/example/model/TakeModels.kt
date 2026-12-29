@@ -37,7 +37,8 @@ data class RecordingTakePayload(
   val activeLayerId: String,
   val recTargetLayerId: String,
   val recordedStrokes: List<PencilStroke>,
-  val timelineEvents: List<TimelineLayerEvent> = emptyList()
+  val timelineEvents: List<TimelineLayerEvent> = emptyList(),
+  val boardConfig: BoardLessonConfig? = null
 )
 
 /**
@@ -93,5 +94,6 @@ data class ActiveExportTakeContext(
   val paperTexture: PaperTextureType,
   val layers: List<Layer>,
   val strokes: List<PencilStroke>,
-  val timelineEvents: List<TimelineLayerEvent>
+  val timelineEvents: List<TimelineLayerEvent>,
+  val boardConfig: BoardLessonConfig? = null
 )

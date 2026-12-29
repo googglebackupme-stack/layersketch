@@ -70,7 +70,9 @@ data class ImmutableExportSnapshot(
   val startedAtMs: Long = System.currentTimeMillis(),
   val timelineEvents: List<TimelineLayerEvent> = emptyList(),
   val draftId: String? = null,
-  val takeId: String? = null
+  val takeId: String? = null,
+  val boardConfig: com.example.model.BoardLessonConfig? = null,
+  val customHandConfig: com.example.model.CustomHandPhotoConfig? = null
 ) {
   fun toBgLayerList(): List<Layer> = listOf(
     Layer(
@@ -114,7 +116,9 @@ data class ImmutableExportSnapshot(
       durationLabel: String,
       timelineEvents: List<TimelineLayerEvent> = emptyList(),
       draftId: String? = null,
-      takeId: String? = null
+      takeId: String? = null,
+      boardConfig: com.example.model.BoardLessonConfig? = null,
+      customHandConfig: com.example.model.CustomHandPhotoConfig? = null
     ): ImmutableExportSnapshot {
       val bgLayer = layers.find { it.type == LayerType.BACKGROUND }
       val resolvedTex = bgLayer?.paperTexture ?: PaperTextureType.COLD_PRESS
@@ -160,7 +164,9 @@ data class ImmutableExportSnapshot(
         startedAtMs = System.currentTimeMillis(),
         timelineEvents = timelineEvents.toList(),
         draftId = draftId,
-        takeId = takeId
+        takeId = takeId,
+        boardConfig = boardConfig,
+        customHandConfig = customHandConfig
       )
     }
   }
@@ -231,6 +237,19 @@ object ExportSnapshotStore {
         put("startedAtMs", snapshot.startedAtMs)
         snapshot.draftId?.let { put("draftId", it) }
         snapshot.takeId?.let { put("takeId", it) }
+        snapshot.boardConfig?.let { put("boardConfig", DraftSerializer.encodeBoardConfig(it)) }
+        snapshot.customHandConfig?.let { ch ->
+          put("customHand", JSONObject().apply {
+            ch.chalkPhotoPath?.let { put("chalkPath", it) }
+            ch.markerPhotoPath?.let { put("markerPath", it) }
+            put("chalkScale", ch.chalkScale.toDouble())
+            put("chalkTipX", ch.chalkTipX.toDouble())
+            put("chalkTipY", ch.chalkTipY.toDouble())
+            put("markerScale", ch.markerScale.toDouble())
+            put("markerTipX", ch.markerTipX.toDouble())
+            put("markerTipY", ch.markerTipY.toDouble())
+          })
+        }
 
         put("wm", JSONObject().apply {
           put("enabled", snapshot.watermarkConfig.enabled)
@@ -541,7 +560,20 @@ object ExportSnapshotStore {
         startedAtMs = root.optLong("startedAtMs", System.currentTimeMillis()),
         timelineEvents = timelineEvents,
         draftId = root.optString("draftId", "").ifBlank { null },
-        takeId = root.optString("takeId", "").ifBlank { null }
+        takeId = root.optString("takeId", "").ifBlank { null },
+        boardConfig = DraftSerializer.decodeBoardConfig(root.optJSONObject("boardConfig")),
+        customHandConfig = root.optJSONObject("customHand")?.let { ch ->
+          com.example.model.CustomHandPhotoConfig(
+            chalkPhotoPath = ch.optString("chalkPath", "").ifBlank { null },
+            markerPhotoPath = ch.optString("markerPath", "").ifBlank { null },
+            chalkScale = ch.optDouble("chalkScale", 1.0).toFloat().coerceIn(0.45f, 2.2f),
+            chalkTipX = ch.optDouble("chalkTipX", 0.16).toFloat().coerceIn(0f, 1f),
+            chalkTipY = ch.optDouble("chalkTipY", 0.14).toFloat().coerceIn(0f, 1f),
+            markerScale = ch.optDouble("markerScale", 1.0).toFloat().coerceIn(0.45f, 2.2f),
+            markerTipX = ch.optDouble("markerTipX", 0.14).toFloat().coerceIn(0f, 1f),
+            markerTipY = ch.optDouble("markerTipY", 0.12).toFloat().coerceIn(0f, 1f)
+          )
+        }
       )
     } catch (_: Exception) {
       null

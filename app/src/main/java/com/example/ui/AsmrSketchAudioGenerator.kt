@@ -1115,11 +1115,14 @@ object AsmrSketchAudioGenerator {
     strokeFrames: List<StrokeAudioFrame> = emptyList(),
     videoFps: Int = 30,
     paperTexture: PaperTextureType = PaperTextureType.COLD_PRESS,
-    enableLoopAudioFade: Boolean = false
+    enableLoopAudioFade: Boolean = false,
+    voiceAudioPath: String? = null,
+    voiceVolume: Float = 1.0f
   ): MixResult {
     val hasCustomMusic = !audioConfig.customMusicUriString.isNullOrBlank()
     val wantAsmr = audioConfig.enableToolSpecificAsmr && audioConfig.asmrVolume > 0.01f
-    if (!wantAsmr && !hasCustomMusic) {
+    val wantVoice = !voiceAudioPath.isNullOrBlank() && voiceVolume > 0.01f
+    if (!wantAsmr && !hasCustomMusic && !wantVoice) {
       return MixResult(success = false, customMusicMixed = false)
     }
 
@@ -1196,22 +1199,39 @@ object AsmrSketchAudioGenerator {
         decoded
       } else null
 
-      if (asmrPcm == null && musicPcm == null) {
+      // 2b. Optional Offline Recorded Voice Track (primary audio; ducks background music automatically)
+      val voicePcm = if (wantVoice) {
+        com.example.audio.VoiceRecorderEngine.readWavToMonoPcm(
+          path = voiceAudioPath!!,
+          targetSampleRate = SAMPLE_RATE
+        ).takeIf { it.isNotEmpty() }
+      } else null
+      val duckEnvelope = if (voicePcm != null && musicPcm != null) {
+        com.example.audio.VoiceRecorderEngine.computeMusicDuckingEnvelope(
+          voicePcm = voicePcm,
+          sampleRate = SAMPLE_RATE,
+          duckedGain = 0.22f
+        )
+      } else null
+
+      if (asmrPcm == null && musicPcm == null && voicePcm == null) {
         return MixResult(success = false, customMusicMixed = false, customMusicFailed = customMusicFailed)
       }
 
-      // 3. Combine both tracks with soft clipping protection + fade-out (+ loop boundary fade-in/out)
+      // 3. Combine tracks with soft clipping protection + music ducking under voice + fade-out
       val pcmBytes = ByteArray(totalSamples * 2)
       val musicFadeSamples = (SAMPLE_RATE * (if (enableLoopAudioFade) 0.8f else 1.5f)).toInt().coerceAtLeast(1)
       val loopFadeInSamples = (SAMPLE_RATE * 0.25f).toInt().coerceAtLeast(1)
       val loopFadeOutSamples = (SAMPLE_RATE * 0.8f).toInt().coerceAtLeast(1)
       val asmrVol = audioConfig.asmrVolume.coerceIn(0f, 1f)
       val musicVol = audioConfig.musicVolume.coerceIn(0f, 1f)
+      val resolvedVoiceVol = voiceVolume.coerceIn(0f, 1.4f)
 
       for (i in 0 until totalSamples) {
         var mixed = 0f
         if (asmrPcm != null && i < asmrPcm.size) {
-          mixed += asmrPcm[i] * asmrVol
+          val asmrDuck = if (duckEnvelope != null && i < duckEnvelope.size) (0.55f + 0.45f * duckEnvelope[i]) else 1f
+          mixed += asmrPcm[i] * asmrVol * asmrDuck
         }
         if (musicPcm != null && musicPcm.isNotEmpty()) {
           val mSample = musicPcm[i % musicPcm.size]
@@ -1223,7 +1243,11 @@ object AsmrSketchAudioGenerator {
             val u = (i.toFloat() / loopFadeInSamples).coerceIn(0f, 1f)
             0.5f - 0.5f * kotlin.math.cos(u * Math.PI).toFloat()
           } else 1f
-          mixed += mSample * musicVol * endFade * startFade
+          val duckGain = if (duckEnvelope != null && i < duckEnvelope.size) duckEnvelope[i] else 1f
+          mixed += mSample * musicVol * endFade * startFade * duckGain
+        }
+        if (voicePcm != null && i < voicePcm.size) {
+          mixed += voicePcm[i] * 32767f * resolvedVoiceVol
         }
         if (enableLoopAudioFade) {
           val masterFade = when {
@@ -1249,7 +1273,7 @@ object AsmrSketchAudioGenerator {
       val mimeAudio = AndroidMediaFormat.MIMETYPE_AUDIO_AAC
       val audioFormat = AndroidMediaFormat.createAudioFormat(mimeAudio, SAMPLE_RATE, 1).apply {
         setInteger(AndroidMediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-        setInteger(AndroidMediaFormat.KEY_BIT_RATE, if (musicPcm != null) 96_000 else 64_000)
+        setInteger(AndroidMediaFormat.KEY_BIT_RATE, if (musicPcm != null || voicePcm != null) 96_000 else 64_000)
         setInteger(AndroidMediaFormat.KEY_MAX_INPUT_SIZE, 16384)
       }
       audioCodec = MediaCodec.createEncoderByType(mimeAudio)

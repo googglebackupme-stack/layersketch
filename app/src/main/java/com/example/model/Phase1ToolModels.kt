@@ -12,6 +12,7 @@ import kotlin.math.pow
 enum class ActiveCanvasTool(val labelBn: String) {
   BRUSH("ব্রাশ"),
   ERASER("মুছনি"),
+  VISIBLE_ERASER("ডাস্টার মুছনি"),
   FLOOD_FILL("বালতি ভরাট"),
   LASSO_FILL("ল্যাসো ভরাট"),
   GRADIENT_FILL("গ্রেডিয়েন্ট")

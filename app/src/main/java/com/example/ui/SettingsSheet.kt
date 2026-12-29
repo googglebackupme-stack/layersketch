@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Texture
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.rounded.PanTool
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -249,6 +250,54 @@ fun SettingsSheet(
             )
           }
         }
+      }
+
+      // Custom Hand Photo ("আমার হাতের ছবি") for Board Class teaching mode
+      var showCustomHandDialog by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf(false)
+      }
+      SettingsCard {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .clickable { showCustomHandDialog = true }
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .testTag("settings_custom_hand_row"),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+          SettingsIconBadge(
+            icon = Icons.Rounded.PanTool,
+            bg = AkibukiColors.LightPrimaryContainer,
+            tint = AkibukiColors.LightPrimary
+          )
+          Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+          ) {
+            Text(
+              text = "আমার হাতের ছবি",
+              fontFamily = HindSiliguri,
+              fontSize = 14.sp,
+              fontWeight = FontWeight.Bold,
+              color = AkibukiColors.LightInk
+            )
+            Text(
+              text = "বোর্ড ক্লাসের জন্য চক ও মার্কারের আলাদা হাতের ছবি বাছুন",
+              fontFamily = HindSiliguri,
+              fontSize = 11.sp,
+              color = AkibukiColors.LightSecondary
+            )
+          }
+          Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = AkibukiColors.LightSecondary
+          )
+        }
+      }
+      if (showCustomHandDialog) {
+        CustomHandPhotoDialog(onDismiss = { showCustomHandDialog = false })
       }
 
       // Audio Preference Card

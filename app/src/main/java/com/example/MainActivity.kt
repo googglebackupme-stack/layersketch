@@ -212,6 +212,13 @@ fun SketchbookAppScreen() {
   var recTargetLayerId by remember { mutableStateOf("") }
   val activeLayer = layers.find { it.id == activeLayerId }
 
+  // Board Class (Classroom Teaching Mode) state
+  var boardConfig by remember { mutableStateOf<com.example.model.BoardLessonConfig?>(null) }
+  var showBoardTemplatePicker by remember { mutableStateOf(false) }
+  var showBoardPageManager by remember { mutableStateOf(false) }
+  var showBoardVoiceStudio by remember { mutableStateOf(false) }
+  var showBoardTitleEditor by remember { mutableStateOf(false) }
+
   // Tool & Pencil State (15 Sharp Pencils: 4H to 9B, Inking Pen, Chisel Marker, Eraser)
   var activePencil by remember { mutableStateOf(PencilPalette.getGrade("2B")) }
   var brushColor by remember { mutableStateOf(Color(0xFF1B222C)) }
@@ -602,7 +609,9 @@ fun SketchbookAppScreen() {
           durationLabel = req.durationLabel,
           timelineEvents = resolvedEvents,
           draftId = resolvedDraftId,
-          takeId = resolvedTakeId
+          takeId = resolvedTakeId,
+          boardConfig = boundTake?.boardConfig ?: boardConfig,
+          customHandConfig = StudioPreferences.loadCustomHandPhotoConfig(context)
         )
         when (ExportJobManager.startExportWithOutcome(context, snapshot)) {
           com.example.export.StartExportOutcome.ALREADY_RUNNING -> {
@@ -700,12 +709,22 @@ fun SketchbookAppScreen() {
   // Append-mode timestamping & Take save helpers (strictly monotonic timestamps after take end)
   val stampStrokeForActiveRecording: (Layer, PencilStroke) -> PencilStroke = { targetL, rawStroke ->
     val session = appendSession
+    val isVisEraser = activeCanvasTool == ActiveCanvasTool.VISIBLE_ERASER
+    val baseStamped = if (isVisEraser && !rawStroke.isVisibleEraser) {
+      rawStroke.copy(
+        isEraser = true,
+        isVisibleEraser = true,
+        eraserStyle = boardConfig?.template?.name ?: "NONE"
+      )
+    } else {
+      rawStroke
+    }
     if (isLiveRecording && targetL.id == recTargetLayerId && session != null) {
       val nowWall = System.currentTimeMillis()
       val (pauseMs, consumedSession) = session.consumeInitialPauseMs()
       val startTs = consumedSession.nextTimestampMs(nowWall)
-      val firstPtTs = rawStroke.points.firstOrNull()?.timestampMs ?: 0L
-      val remappedPts = rawStroke.points.mapIndexed { idx, pt ->
+      val firstPtTs = baseStamped.points.firstOrNull()?.timestampMs ?: 0L
+      val remappedPts = baseStamped.points.mapIndexed { idx, pt ->
         val rel = if (firstPtTs > 0L && pt.timestampMs >= firstPtTs) (pt.timestampMs - firstPtTs) else idx * 12L
         pt.copy(timestampMs = startTs + rel)
       }
@@ -715,13 +734,13 @@ fun SketchbookAppScreen() {
         sessionStartWallMs = nowWall,
         pendingGapMs = 0L
       )
-      rawStroke.copy(
+      baseStamped.copy(
         startTimeMs = startTs,
         points = remappedPts,
         deliberatePauseBeforeMs = pauseMs
       )
     } else {
-      rawStroke
+      baseStamped
     }
   }
 
@@ -766,7 +785,14 @@ fun SketchbookAppScreen() {
           recTargetLayerId = recIdSnap,
           recordedStrokes = strokesSnap,
           timelineEvents = eventsSnap,
-          durationMsOverride = durOverride
+          durationMsOverride = durOverride,
+          boardConfig = boardConfig?.let { bc ->
+            val currentStrokes = layersSnap.find { it.id == activeIdSnap }?.strokes ?: emptyList()
+            val ensured = bc.ensureAtLeastOnePage(currentStrokes)
+            val pages = ensured.pages.toMutableList()
+            pages[ensured.safeActivePageIndex] = pages[ensured.safeActivePageIndex].copy(strokes = currentStrokes.toList())
+            ensured.copy(pages = pages)
+          }
         )
         if (draftIdSnap == currentDraftId) {
           refreshDraftTakes(false)
@@ -796,6 +822,7 @@ fun SketchbookAppScreen() {
     recordedStrokesForTarget.addAll(payload.recordedStrokes.map { it.copy(points = it.points.toList()) })
     timelineEvents.clear()
     timelineEvents.addAll(payload.timelineEvents)
+    boardConfig = payload.boardConfig
     undoStack.clear()
     redoStack.clear()
     canvasRevision++
@@ -849,7 +876,14 @@ fun SketchbookAppScreen() {
           activeLayerId = activeIdSnap,
           recTargetLayerId = recIdSnap,
           recordedStrokes = strokesSnap,
-          timelineEvents = eventsSnap
+          timelineEvents = eventsSnap,
+          boardConfig = boardConfig?.let { bc ->
+            val currentStrokes = layersSnap.find { it.id == activeIdSnap }?.strokes ?: emptyList()
+            val ensured = bc.ensureAtLeastOnePage(currentStrokes)
+            val pages = ensured.pages.toMutableList()
+            pages[ensured.safeActivePageIndex] = pages[ensured.safeActivePageIndex].copy(strokes = currentStrokes.toList())
+            ensured.copy(pages = pages)
+          }
         )
         refreshDraftTakes(false)
         Toast.makeText(context, "${session.takeName} আপডেট হয়েছে", Toast.LENGTH_SHORT).show()
@@ -1163,99 +1197,10 @@ fun SketchbookAppScreen() {
   // Preload initial portrait sketch matching Autodesk Sketchbook showcase
   LaunchedEffect(Unit) {
     if (layers.isEmpty()) {
-      val lPaper = Layer(
-        id = UUID.randomUUID().toString(),
-        name = "Layer 1: Paper (ব্যাকগ্রাউন্ড)",
-        type = LayerType.BACKGROUND,
-        backgroundColor = Color.White
-      )
-
-      val lCaricature = Layer(
-        id = UUID.randomUUID().toString(),
-        name = "Layer 2: Sketch Art",
-        type = LayerType.DRAWING
-      )
-
-      fun makeStroke(points: List<Offset>, width: Float = 3.6f, opacity: Float = 0.85f): PencilStroke {
-        return PencilStroke(
-          points = points.map { StrokePoint(it, 0.75f) },
-          color = Color(0xFF1B222C),
-          width = width,
-          opacity = opacity,
-          pencilGrade = "2B"
-        )
-      }
-
-      // Vertically center the starter sketch on the 1080x1920 Reels canvas
-      val yShift = (currentCanvasSize.height - 1080f) / 2f
-
-      // Cap outline
-      lCaricature.strokes.add(
-        makeStroke(listOf(
-          Offset(360f, 260f + yShift), Offset(420f, 210f + yShift), Offset(540f, 200f + yShift),
-          Offset(660f, 220f + yShift), Offset(740f, 310f + yShift), Offset(710f, 340f + yShift),
-          Offset(480f, 330f + yShift), Offset(360f, 310f + yShift), Offset(360f, 260f + yShift)
-        ), 4.2f)
-      )
-
-      // Face contour
-      lCaricature.strokes.add(
-        makeStroke(listOf(
-          Offset(340f, 400f + yShift), Offset(320f, 460f + yShift), Offset(340f, 520f + yShift),
-          Offset(420f, 580f + yShift), Offset(520f, 600f + yShift), Offset(630f, 570f + yShift),
-          Offset(720f, 490f + yShift), Offset(740f, 410f + yShift)
-        ), 4.2f)
-      )
-
-      // Eyes & Eyebrows
-      lCaricature.strokes.add(
-        makeStroke(listOf(
-          Offset(390f, 400f + yShift), Offset(430f, 385f + yShift), Offset(480f, 400f + yShift),
-          Offset(460f, 420f + yShift), Offset(410f, 420f + yShift), Offset(390f, 400f + yShift)
-        ), 3.2f)
-      )
-      lCaricature.strokes.add(
-        makeStroke(listOf(
-          Offset(580f, 400f + yShift), Offset(630f, 385f + yShift), Offset(680f, 405f + yShift),
-          Offset(660f, 425f + yShift), Offset(610f, 425f + yShift), Offset(580f, 400f + yShift)
-        ), 3.2f)
-      )
-
-      // Smile & Beard
-      lCaricature.strokes.add(
-        makeStroke(listOf(
-          Offset(440f, 480f + yShift), Offset(490f, 520f + yShift), Offset(540f, 525f + yShift),
-          Offset(620f, 515f + yShift), Offset(660f, 475f + yShift)
-        ), 4.0f)
-      )
-      lCaricature.strokes.add(
-        makeStroke(listOf(
-          Offset(320f, 520f + yShift), Offset(340f, 590f + yShift), Offset(420f, 640f + yShift),
-          Offset(540f, 660f + yShift), Offset(640f, 630f + yShift), Offset(720f, 560f + yShift), Offset(740f, 500f + yShift)
-        ), 3.8f)
-      )
-
-      // Shirt & Shoulders
-      lCaricature.strokes.add(
-        makeStroke(listOf(
-          Offset(280f, 750f + yShift), Offset(360f, 650f + yShift), Offset(450f, 620f + yShift),
-          Offset(540f, 630f + yShift), Offset(650f, 650f + yShift), Offset(750f, 750f + yShift)
-        ), 4.2f)
-      )
-
-      // Layer 3: Detail & Live Recording Target
-      val lDetail = Layer(
-        id = UUID.randomUUID().toString(),
-        name = "Layer 3: Live Drawing (রেকর্ড টার্গেট)",
-        type = LayerType.DRAWING,
-        isRecTarget = true
-      )
-
+      val (lDetail, lCaricature, lPaper) = buildStarterSketchLayers(currentCanvasSize)
       layers.addAll(listOf(lDetail, lCaricature, lPaper))
       activeLayerId = lDetail.id
       recTargetLayerId = lDetail.id
-
-      // Register initial caricature sketch strokes into undo history so they can also be undone!
       lCaricature.strokes.forEach { stroke ->
         undoStack.add(UndoActionItem(lCaricature.id, stroke, isErased = false))
       }
@@ -1274,7 +1219,14 @@ fun SketchbookAppScreen() {
         activeLayerId = activeLayerId,
         recTargetLayerId = recTargetLayerId,
         recordedStrokes = recordedStrokesForTarget.toList(),
-        timelineEvents = timelineEvents.toList()
+        timelineEvents = timelineEvents.toList(),
+        boardConfig = boardConfig?.let { bc ->
+          val curStrokes = layers.find { it.id == activeLayerId }?.strokes ?: emptyList()
+          val ensured = bc.ensureAtLeastOnePage(curStrokes)
+          val pages = ensured.pages.toMutableList()
+          pages[ensured.safeActivePageIndex] = pages[ensured.safeActivePageIndex].copy(strokes = curStrokes.toList())
+          ensured.copy(pages = pages)
+        }
       )
       coroutineScope.launch {
         try {
@@ -1310,6 +1262,7 @@ fun SketchbookAppScreen() {
         recordedStrokesForTarget.addAll(snap.recordedStrokes)
         timelineEvents.clear()
         timelineEvents.addAll(snap.timelineEvents)
+        boardConfig = snap.boardConfig
         activeExportTakeContext = null
         appendSession = null
         isLiveRecording = false
@@ -1357,6 +1310,7 @@ fun SketchbookAppScreen() {
     redoStack.clear()
     activeExportTakeContext = null
     appendSession = null
+    boardConfig = null
     isLiveRecording = false
     recordingElapsedSeconds = 0
     canvasRevision++
@@ -1583,6 +1537,9 @@ fun SketchbookAppScreen() {
         },
         onScanSketch = {
           showSketchScanDialog = true
+        },
+        onOpenBoardClass = {
+          showBoardTemplatePicker = true
         },
         onExportDraft = { draft ->
           exportMenuDraftTarget = draft
@@ -1971,138 +1928,22 @@ fun SketchbookAppScreen() {
           }
         )
 
-        // Subtle Active Fill Tool Pill (Settings + Back to Brush so user never gets stuck)
-        if (activeCanvasTool == ActiveCanvasTool.FLOOD_FILL ||
-          activeCanvasTool == ActiveCanvasTool.LASSO_FILL ||
-          activeCanvasTool == ActiveCanvasTool.GRADIENT_FILL
-        ) {
-          androidx.compose.material3.Surface(
-            color = AkibukiColors.LightSurface.copy(alpha = 0.96f),
-            shape = RoundedCornerShape(24.dp),
-            shadowElevation = 4.dp,
-            border = androidx.compose.foundation.BorderStroke(1.dp, AkibukiColors.LightPrimary.copy(alpha = 0.35f)),
-            modifier = Modifier
-              .align(Alignment.BottomCenter)
-              .padding(bottom = 12.dp)
-              .zIndex(28f)
-              .alpha(chromeAlpha)
-              .testTag("active_fill_pill")
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-              modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
-            ) {
-              Text(
-                text = activeCanvasTool.labelBn,
-                fontFamily = HindSiliguri,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                color = AkibukiColors.LightPrimary
-              )
-              if (activeCanvasTool == ActiveCanvasTool.FLOOD_FILL || activeCanvasTool == ActiveCanvasTool.GRADIENT_FILL) {
-                TextButton(
-                  onClick = {
-                    if (activeCanvasTool == ActiveCanvasTool.FLOOD_FILL) isFloodFillSheetOpen = true
-                    else isGradientSheetOpen = true
-                  }
-                ) {
-                  Text("সেটিংস", fontFamily = HindSiliguri, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AkibukiColors.LightAmber)
-                }
-              }
-              TextButton(onClick = { activeCanvasTool = ActiveCanvasTool.BRUSH }) {
-                Text("ব্রাশে ফিরুন", fontFamily = HindSiliguri, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AkibukiColors.LightInk)
-              }
-            }
-          }
-        }
-
-        // Brief progress indicator only shown if large flood fill takes > 150ms
-        if (isFillingProgress) {
-          androidx.compose.material3.Surface(
-            color = AkibukiColors.LightInk.copy(alpha = 0.90f),
-            shape = RoundedCornerShape(18.dp),
-            modifier = Modifier.align(Alignment.Center).zIndex(40f)
-          ) {
-            Text(
-              text = "রঙ ভরাট হচ্ছে…",
-              fontFamily = HindSiliguri,
-              fontSize = 13.sp,
-              fontWeight = FontWeight.Bold,
-              color = Color.White,
-              modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
-            )
-          }
-        }
-
-        // Ultra-Compact Live Recording Active Banner
-        if (isLiveRecording) {
-          Box(modifier = Modifier.align(Alignment.TopCenter)) {
-            RecordingOverlay(
-              layerName = recTargetLayer?.name ?: "Layer",
-              recordedSeconds = recordingElapsedSeconds,
-              recordedStrokeCount = recordedStrokesForTarget.size,
-              onPausePreviewClick = {
-                showRecordStopConfirmDialog = true
-              }
-            )
-          }
-        }
-
-        // Subtle Right-Edge Layer Pull-Tab (warm cream + deep green token, fades while drawing)
-        if (!isLayerPanelOpen) {
-          Box(
-            modifier = Modifier
-              .align(Alignment.CenterEnd)
-              .zIndex(25f)
-              .alpha(chromeAlpha)
-              .clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
-              .shadow(elevation = 4.dp, shape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
-              .background(AkibukiColors.LightSurface)
-              .border(
-                width = 1.dp,
-                color = AkibukiColors.LightBorder,
-                shape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp)
-              )
-              .clickable { isLayerPanelOpen = true }
-              .padding(horizontal = 8.dp, vertical = 12.dp)
-              .testTag("layer_pull_tab"),
-            contentAlignment = Alignment.Center
-          ) {
-            Column(
-              horizontalAlignment = Alignment.CenterHorizontally,
-              verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-              Icon(
-                imageVector = Icons.Default.Layers,
-                contentDescription = "লেয়ার প্যানেল খুলুন",
-                tint = AkibukiColors.LightPrimary,
-                modifier = Modifier.size(20.dp)
-              )
-              Text(
-                text = "লেয়ার",
-                fontFamily = HindSiliguri,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                color = AkibukiColors.LightInk
-              )
-              Box(
-                modifier = Modifier
-                  .clip(CircleShape)
-                  .background(AkibukiColors.LightPrimaryContainer)
-                  .padding(horizontal = 6.dp, vertical = 1.dp)
-              ) {
-                Text(
-                  text = com.example.ui.toBanglaDigits(layers.size),
-                  fontFamily = HindSiliguri,
-                  fontSize = 11.sp,
-                  fontWeight = FontWeight.Bold,
-                  color = AkibukiColors.LightPrimary
-                )
-              }
-            }
-          }
-        }
+        DrawScreenHudOverlays(
+          activeCanvasTool = activeCanvasTool,
+          chromeAlpha = chromeAlpha,
+          isFillingProgress = isFillingProgress,
+          isLiveRecording = isLiveRecording,
+          recTargetLayerName = recTargetLayer?.name ?: "Layer",
+          recordingElapsedSeconds = recordingElapsedSeconds,
+          recordedStrokeCount = recordedStrokesForTarget.size,
+          isLayerPanelOpen = isLayerPanelOpen,
+          layersCount = layers.size,
+          onOpenFloodFillSheet = { isFloodFillSheetOpen = true },
+          onOpenGradientSheet = { isGradientSheetOpen = true },
+          onBackToBrush = { activeCanvasTool = ActiveCanvasTool.BRUSH },
+          onPausePreviewClick = { showRecordStopConfirmDialog = true },
+          onOpenLayerPanel = { isLayerPanelOpen = true }
+        )
 
         // 2. Right-Side Layer Drawer (extracted to StudioLayerDrawerHost)
         if (isLayerPanelOpen) {
@@ -2140,6 +1981,37 @@ fun SketchbookAppScreen() {
           DockPosition.LEFT -> Alignment.CenterStart
           DockPosition.RIGHT -> Alignment.CenterEnd
         }
+        com.example.ui.BoardClassDrawOverlay(
+          boardConfig = boardConfig,
+          currentCanvasStrokes = activeLayer?.strokes?.toList() ?: emptyList(),
+          chromeAlpha = chromeAlpha,
+          topModifier = Modifier
+            .align(Alignment.TopCenter)
+            .padding(top = 8.dp)
+            .zIndex(28f)
+            .alpha(chromeAlpha),
+          bottomModifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(bottom = 86.dp)
+            .zIndex(28f)
+            .alpha(chromeAlpha),
+          onOpenTitleEditor = { showBoardTitleEditor = true },
+          onOpenPageManager = { showBoardPageManager = true },
+          onOpenVoiceSubtitles = { showBoardVoiceStudio = true },
+          onBoardUpdated = { updated, newStrokes, msg ->
+            boardConfig = updated
+            if (newStrokes != null) {
+              activeLayer?.let { l ->
+                l.strokes.clear()
+                l.strokes.addAll(newStrokes)
+              }
+              canvasRevision++
+            }
+            if (msg != null) {
+              Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
+          }
+        )
         StudioToolDock(
           modifier = Modifier
             .align(dockAlignment)
@@ -2147,6 +2019,7 @@ fun SketchbookAppScreen() {
             .alpha(chromeAlpha),
           dockPosition = uiCustomization.dockPosition,
           activeToolLabel = when (activeCanvasTool) {
+            ActiveCanvasTool.VISIBLE_ERASER -> "ডাস্টার"
             ActiveCanvasTool.FLOOD_FILL -> "বালতি"
             ActiveCanvasTool.LASSO_FILL -> "ল্যাসো"
             ActiveCanvasTool.GRADIENT_FILL -> "গ্রেড"
@@ -2269,145 +2142,43 @@ fun SketchbookAppScreen() {
 
     // 4. Modals & Dialogs
 
-    // Canvas Size & Background Dialog (A4, A5, Square, Custom, Color, Image)
-    if (isCanvasSizeDialogOpen) {
-      CanvasSizeDialog(
-        currentCanvasSize = currentCanvasSize,
-        currentCanvasColor = canvasBackgroundColor,
-        currentBackgroundImage = canvasBackgroundImage,
-        onApplyCanvasConfig = { newSize, newColor, clearBgImage ->
-          currentCanvasSize = newSize
-          canvasBackgroundColor = newColor
-          fitCanvasToViewport(newSize)
-          canvasRotation = 0f
-
-          val bgLayer = layers.find { it.type == LayerType.BACKGROUND }
-          bgLayer?.backgroundColor = newColor
-          if (clearBgImage) {
-            canvasBackgroundImage = null
-            bgLayer?.backgroundImageBitmap = null
-            bgLayer?.backgroundImageUri = null
-          }
-          Toast.makeText(context, "ক্যানভাস সেটআপ ও ব্যাকগ্রাউন্ড সম্পন্ন হয়েছে!", Toast.LENGTH_SHORT).show()
-        },
-        onRequestPickBackgroundImage = {
-          bgPhotoPickerLauncher.launch(
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-          )
-        },
-        onDismiss = { isCanvasSizeDialogOpen = false }
-      )
-    }
-
-    // Image Transform Dialog (Numeric Pos X, Pos Y, Scale, Rotation, Fit)
-    if (isImageTransformDialogOpen && activeLayer != null && activeLayer.type == LayerType.IMAGE) {
-      ImageTransformDialog(
-        layer = activeLayer,
-        paperWidth = currentCanvasSize.width,
-        paperHeight = currentCanvasSize.height,
-        onUpdateTransform = { x, y, s, r ->
-          activeLayer.imageOffsetX = x
-          activeLayer.imageOffsetY = y
-          activeLayer.imageScale = s
-          activeLayer.imageRotation = r
-        },
-        onDismiss = { isImageTransformDialogOpen = false }
-      )
-    }
-
-    // Tracing Text Guide Dialog (Bangla & English Calligraphy Fonts — excluded from export)
-    if (isAddTextDialogOpen) {
-      val existingGuide = layers.find { it.type == LayerType.TEXT && it.isTracingGuide }
-      AddTextDialog(
-        initialText = existingGuide?.text ?: "",
-        initialSize = existingGuide?.textSize ?: 108f,
-        initialOpacity = existingGuide?.opacity ?: 0.48f,
-        initialFontStyle = existingGuide?.textFontStyle ?: com.example.model.TracingFontStyle.HIND_SILIGURI,
-        initialLineSpacing = existingGuide?.textLineSpacing ?: 1.42f,
-        initialAlignCenter = existingGuide?.textAlignCenter ?: true,
-        initialOffsetY = existingGuide?.textOffsetY ?: 0f,
-        initialOutlineMode = existingGuide?.isOutlineMode ?: false,
-        initialShowBaselineGuide = existingGuide?.showBaselineGuide ?: false,
-        onAddText = { config ->
-          if (existingGuide != null) {
-            existingGuide.name = "গাইড: ${config.text.take(10)}"
-            existingGuide.text = config.text
-            existingGuide.textSize = config.size
-            existingGuide.opacity = config.opacity
-            existingGuide.textFontStyle = config.fontStyle
-            existingGuide.textLineSpacing = config.lineSpacing
-            existingGuide.textAlignCenter = config.alignCenter
-            existingGuide.textOffsetY = config.offsetY
-            existingGuide.isOutlineMode = config.isOutlineMode
-            existingGuide.showBaselineGuide = config.showBaselineGuide
-            existingGuide.visible = true
-            existingGuide.locked = true
-            existingGuide.isTracingGuide = true
-          } else {
-            val lText = Layer(
-              name = "গাইড: ${config.text.take(10)}",
-              type = LayerType.TEXT,
-              text = config.text,
-              textSize = config.size,
-              opacity = config.opacity,
-              textColor = Color(0xFF0F172A),
-              textFontStyle = config.fontStyle,
-              textLineSpacing = config.lineSpacing,
-              textAlignCenter = config.alignCenter,
-              textOffsetY = config.offsetY,
-              isOutlineMode = config.isOutlineMode,
-              showBaselineGuide = config.showBaselineGuide,
-              isTracingGuide = true,
-              locked = true,
-              width = currentCanvasSize.width,
-              height = currentCanvasSize.height
-            )
-            // Place tracing text guide right ABOVE the background layer so user traces directly on top
-            val bgIndex = layers.indexOfLast { it.type == LayerType.BACKGROUND }
-            if (bgIndex >= 0) {
-              layers.add(bgIndex, lText)
-            } else {
-              layers.add(lText)
-            }
-          }
-          // Ensure active layer stays a DRAWING layer so user can trace immediately!
-          if (activeLayer?.type != LayerType.DRAWING) {
-            val drawLayer = layers.find { it.type == LayerType.DRAWING }
-            if (drawLayer != null) {
-              activeLayerId = drawLayer.id
-            }
-          }
-          canvasRevision++
-          Toast.makeText(
-            context,
-            "ট্রেসিং গাইড প্রস্তুত! এখন এর ওপর হাত ঘোরান (এক্সপোর্টে আসবে না)",
-            Toast.LENGTH_LONG
-          ).show()
-        },
-        onDismiss = { isAddTextDialogOpen = false }
-      )
-    }
-
-    // Add Shape Dialog
-    if (isAddShapeDialogOpen) {
-      AddShapeDialog(
-        onSelectShape = { shapeType ->
-          val lShape = Layer(
-            name = "Shape: ${shapeType.name}",
-            type = LayerType.SHAPE,
-            shapeType = shapeType,
-            shapeFill = brushColor.copy(alpha = 0.4f),
-            shapeStroke = brushColor,
-            width = currentCanvasSize.width * 0.6f,
-            height = currentCanvasSize.height * 0.6f
-          )
-          layers.add(0, lShape)
-          activeLayerId = lShape.id
-          Toast.makeText(context, "শেপ লেয়ার যোগ করা হয়েছে", Toast.LENGTH_SHORT).show()
-        },
-        onDismiss = { isAddShapeDialogOpen = false }
-      )
-    }
+    CanvasAndInsertDialogsHost(
+      context = context,
+      isCanvasSizeDialogOpen = isCanvasSizeDialogOpen,
+      currentCanvasSize = currentCanvasSize,
+      canvasBackgroundColor = canvasBackgroundColor,
+      canvasBackgroundImage = canvasBackgroundImage,
+      layers = layers,
+      activeLayer = activeLayer,
+      activeLayerId = activeLayerId,
+      brushColor = brushColor,
+      isImageTransformDialogOpen = isImageTransformDialogOpen,
+      isAddTextDialogOpen = isAddTextDialogOpen,
+      isAddShapeDialogOpen = isAddShapeDialogOpen,
+      onApplyCanvasConfig = { newSize, newColor, clearBgImage ->
+        currentCanvasSize = newSize
+        canvasBackgroundColor = newColor
+        fitCanvasToViewport(newSize)
+        canvasRotation = 0f
+        val bgLayer = layers.find { it.type == LayerType.BACKGROUND }
+        bgLayer?.backgroundColor = newColor
+        if (clearBgImage) {
+          canvasBackgroundImage = null
+          bgLayer?.backgroundImageBitmap = null
+          bgLayer?.backgroundImageUri = null
+        }
+        Toast.makeText(context, "ক্যানভাস সেটআপ ও ব্যাকগ্রাউন্ড সম্পন্ন হয়েছে!", Toast.LENGTH_SHORT).show()
+      },
+      onRequestPickBackgroundImage = {
+        bgPhotoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+      },
+      onDismissCanvasSize = { isCanvasSizeDialogOpen = false },
+      onDismissImageTransform = { isImageTransformDialogOpen = false },
+      onSetActiveLayerId = { activeLayerId = it },
+      onBumpCanvasRevision = { canvasRevision++ },
+      onDismissAddText = { isAddTextDialogOpen = false },
+      onDismissAddShape = { isAddShapeDialogOpen = false }
+    )
 
     // Grouped "আরও" Tools Bottom Sheet (delegated to own class file to stay well under JVM 64KB limit)
     val moreToolsCallbacks = remember {
@@ -2482,7 +2253,9 @@ fun SketchbookAppScreen() {
         override fun onClearLayer() { showClearLayerConfirmDialog = true }
         override fun onDismiss() { isToolsMenuOpen = false }
         override fun onSelectFillTool(tool: ActiveCanvasTool) {
-          activeCanvasTool = tool; isEraser = false; isPanMode = false; isImageEditMode = false; isEyedropperMode = false
+          activeCanvasTool = tool
+          isEraser = (tool == ActiveCanvasTool.ERASER || tool == ActiveCanvasTool.VISIBLE_ERASER)
+          isPanMode = false; isImageEditMode = false; isEyedropperMode = false
           Toast.makeText(context, "${tool.labelBn} চালু হয়েছে", Toast.LENGTH_SHORT).show()
         }
         override fun onOpenFloodFillSettings() { isFloodFillSheetOpen = true }
@@ -2822,6 +2595,65 @@ fun SketchbookAppScreen() {
         canvasRevision++
       },
       onDismissPaperTexture = { isPaperTextureDialogOpen = false }
+    )
+
+    com.example.ui.BoardClassModalsHost(
+      draftId = currentDraftId,
+      activeTakeId = appendSession?.takeId ?: activeExportTakeContext?.takeId,
+      boardConfig = boardConfig,
+      currentCanvasStrokes = activeLayer?.strokes?.toList() ?: emptyList(),
+      showTemplatePicker = showBoardTemplatePicker,
+      showPageManager = showBoardPageManager,
+      showVoiceStudio = showBoardVoiceStudio,
+      showTitleEditor = showBoardTitleEditor,
+      onDismissTemplatePicker = { showBoardTemplatePicker = false },
+      onStartBoardClass = { template, seriesTitle ->
+        val boardSize = CanvasSize("বোর্ড ক্লাস (9:16)", 1080f, 1920f, "1080 × 1920 (9:16)")
+        startFreshCanvasWithSize(boardSize, template.displayName)
+        val bgCol = Color(template.boardSurfaceColorArgb)
+        canvasBackgroundColor = bgCol
+        layers.find { it.type == LayerType.BACKGROUND }?.backgroundColor = bgCol
+        val defaultBrush = PencilPalette.getGrade(template.defaultBrushName)
+        activePencil = defaultBrush
+        brushColor = Color(template.defaultInkColorArgb)
+        brushSize = if (template == com.example.model.BoardTemplateType.BLACKBOARD) 10f else 8f
+        isEraser = false
+        activeCanvasTool = ActiveCanvasTool.BRUSH
+        boardConfig = com.example.model.BoardLessonConfig(
+          template = template,
+          seriesTitle = seriesTitle,
+          showBookNameProp = false,
+          showHand = StudioPreferences.loadBoardShowHand(context),
+          showSubtitles = StudioPreferences.loadBoardShowSubtitles(context),
+          subtitleSize = StudioPreferences.loadBoardSubtitleSize(context),
+          highlightCurrentWord = StudioPreferences.loadBoardHighlightWord(context),
+          pages = listOf(
+            com.example.model.BoardPage(
+              label = "পেজ ১",
+              strokes = emptyList(),
+              backgroundColorArgb = template.boardSurfaceColorArgb
+            )
+          ),
+          activePageIndex = 0
+        )
+        currentDestination = AppDestination.DRAW
+        saveCurrentDraft(false)
+        Toast.makeText(context, "${template.displayName} প্রস্তুত — লেখা শুরু করুন", Toast.LENGTH_SHORT).show()
+      },
+      onDismissPageManager = { showBoardPageManager = false },
+      onDismissVoiceStudio = { showBoardVoiceStudio = false },
+      onDismissTitleEditor = { showBoardTitleEditor = false },
+      onUpdateBoardConfig = { updated, syncStrokes ->
+        boardConfig = updated
+        if (syncStrokes != null) {
+          activeLayer?.let { l ->
+            l.strokes.clear()
+            l.strokes.addAll(syncStrokes)
+          }
+          canvasRevision++
+        }
+        saveCurrentDraft(false)
+      }
     )
 
     // Brush Library, Custom Brush Editor & Color Wheel modals (delegated to own class file)
@@ -3705,6 +3537,359 @@ private fun PaperAndQuickControlsHost(
       },
       onDismiss = onDismissPaperTexture
     )
+  }
+}
+
+@Composable
+private fun CanvasAndInsertDialogsHost(
+  context: android.content.Context,
+  isCanvasSizeDialogOpen: Boolean,
+  currentCanvasSize: CanvasSize,
+  canvasBackgroundColor: Color,
+  canvasBackgroundImage: androidx.compose.ui.graphics.ImageBitmap?,
+  layers: androidx.compose.runtime.snapshots.SnapshotStateList<Layer>,
+  activeLayer: Layer?,
+  activeLayerId: String,
+  brushColor: Color,
+  isImageTransformDialogOpen: Boolean,
+  isAddTextDialogOpen: Boolean,
+  isAddShapeDialogOpen: Boolean,
+  onApplyCanvasConfig: (CanvasSize, Color, Boolean) -> Unit,
+  onRequestPickBackgroundImage: () -> Unit,
+  onDismissCanvasSize: () -> Unit,
+  onDismissImageTransform: () -> Unit,
+  onSetActiveLayerId: (String) -> Unit,
+  onBumpCanvasRevision: () -> Unit,
+  onDismissAddText: () -> Unit,
+  onDismissAddShape: () -> Unit
+) {
+  if (isCanvasSizeDialogOpen) {
+    CanvasSizeDialog(
+      currentCanvasSize = currentCanvasSize,
+      currentCanvasColor = canvasBackgroundColor,
+      currentBackgroundImage = canvasBackgroundImage,
+      onApplyCanvasConfig = onApplyCanvasConfig,
+      onRequestPickBackgroundImage = onRequestPickBackgroundImage,
+      onDismiss = onDismissCanvasSize
+    )
+  }
+
+  if (isImageTransformDialogOpen && activeLayer != null && activeLayer.type == LayerType.IMAGE) {
+    ImageTransformDialog(
+      layer = activeLayer,
+      paperWidth = currentCanvasSize.width,
+      paperHeight = currentCanvasSize.height,
+      onUpdateTransform = { x, y, s, r ->
+        activeLayer.imageOffsetX = x
+        activeLayer.imageOffsetY = y
+        activeLayer.imageScale = s
+        activeLayer.imageRotation = r
+      },
+      onDismiss = onDismissImageTransform
+    )
+  }
+
+  if (isAddTextDialogOpen) {
+    val existingGuide = layers.find { it.type == LayerType.TEXT && it.isTracingGuide }
+    AddTextDialog(
+      initialText = existingGuide?.text ?: "",
+      initialSize = existingGuide?.textSize ?: 108f,
+      initialOpacity = existingGuide?.opacity ?: 0.48f,
+      initialFontStyle = existingGuide?.textFontStyle ?: com.example.model.TracingFontStyle.HIND_SILIGURI,
+      initialLineSpacing = existingGuide?.textLineSpacing ?: 1.42f,
+      initialAlignCenter = existingGuide?.textAlignCenter ?: true,
+      initialOffsetY = existingGuide?.textOffsetY ?: 0f,
+      initialOutlineMode = existingGuide?.isOutlineMode ?: false,
+      initialShowBaselineGuide = existingGuide?.showBaselineGuide ?: false,
+      onAddText = { config ->
+        if (existingGuide != null) {
+          existingGuide.name = "গাইড: ${config.text.take(10)}"
+          existingGuide.text = config.text
+          existingGuide.textSize = config.size
+          existingGuide.opacity = config.opacity
+          existingGuide.textFontStyle = config.fontStyle
+          existingGuide.textLineSpacing = config.lineSpacing
+          existingGuide.textAlignCenter = config.alignCenter
+          existingGuide.textOffsetY = config.offsetY
+          existingGuide.isOutlineMode = config.isOutlineMode
+          existingGuide.showBaselineGuide = config.showBaselineGuide
+          existingGuide.visible = true
+          existingGuide.locked = true
+          existingGuide.isTracingGuide = true
+        } else {
+          val lText = Layer(
+            name = "গাইড: ${config.text.take(10)}",
+            type = LayerType.TEXT,
+            text = config.text,
+            textSize = config.size,
+            opacity = config.opacity,
+            textColor = Color(0xFF0F172A),
+            textFontStyle = config.fontStyle,
+            textLineSpacing = config.lineSpacing,
+            textAlignCenter = config.alignCenter,
+            textOffsetY = config.offsetY,
+            isOutlineMode = config.isOutlineMode,
+            showBaselineGuide = config.showBaselineGuide,
+            isTracingGuide = true,
+            locked = true,
+            width = currentCanvasSize.width,
+            height = currentCanvasSize.height
+          )
+          val bgIndex = layers.indexOfLast { it.type == LayerType.BACKGROUND }
+          if (bgIndex >= 0) layers.add(bgIndex, lText) else layers.add(lText)
+        }
+        if (activeLayer?.type != LayerType.DRAWING) {
+          layers.find { it.type == LayerType.DRAWING }?.let { onSetActiveLayerId(it.id) }
+        }
+        onBumpCanvasRevision()
+        Toast.makeText(
+          context,
+          "ট্রেসিং গাইড প্রস্তুত! এখন এর ওপর হাত ঘোরান (এক্সপোর্টে আসবে না)",
+          Toast.LENGTH_LONG
+        ).show()
+      },
+      onDismiss = onDismissAddText
+    )
+  }
+
+  if (isAddShapeDialogOpen) {
+    AddShapeDialog(
+      onSelectShape = { shapeType ->
+        val lShape = Layer(
+          name = "Shape: ${shapeType.name}",
+          type = LayerType.SHAPE,
+          shapeType = shapeType,
+          shapeFill = brushColor.copy(alpha = 0.4f),
+          shapeStroke = brushColor,
+          width = currentCanvasSize.width * 0.6f,
+          height = currentCanvasSize.height * 0.6f
+        )
+        layers.add(0, lShape)
+        onSetActiveLayerId(lShape.id)
+        Toast.makeText(context, "শেপ লেয়ার যোগ করা হয়েছে", Toast.LENGTH_SHORT).show()
+      },
+      onDismiss = onDismissAddShape
+    )
+  }
+}
+
+private fun buildStarterSketchLayers(canvasSize: CanvasSize): Triple<Layer, Layer, Layer> {
+  val lPaper = Layer(
+    id = UUID.randomUUID().toString(),
+    name = "Layer 1: Paper (ব্যাকগ্রাউন্ড)",
+    type = LayerType.BACKGROUND,
+    backgroundColor = Color.White
+  )
+  val lCaricature = Layer(
+    id = UUID.randomUUID().toString(),
+    name = "Layer 2: Sketch Art",
+    type = LayerType.DRAWING
+  )
+  fun makeStroke(points: List<Offset>, width: Float = 3.6f, opacity: Float = 0.85f): PencilStroke {
+    return PencilStroke(
+      points = points.map { StrokePoint(it, 0.75f) },
+      color = Color(0xFF1B222C),
+      width = width,
+      opacity = opacity,
+      pencilGrade = "2B"
+    )
+  }
+  val yShift = (canvasSize.height - 1080f) / 2f
+  lCaricature.strokes.add(
+    makeStroke(listOf(
+      Offset(360f, 260f + yShift), Offset(420f, 210f + yShift), Offset(540f, 200f + yShift),
+      Offset(660f, 220f + yShift), Offset(740f, 310f + yShift), Offset(710f, 340f + yShift),
+      Offset(480f, 330f + yShift), Offset(360f, 310f + yShift), Offset(360f, 260f + yShift)
+    ), 4.2f)
+  )
+  lCaricature.strokes.add(
+    makeStroke(listOf(
+      Offset(340f, 400f + yShift), Offset(320f, 460f + yShift), Offset(340f, 520f + yShift),
+      Offset(420f, 580f + yShift), Offset(520f, 600f + yShift), Offset(630f, 570f + yShift),
+      Offset(720f, 490f + yShift), Offset(740f, 410f + yShift)
+    ), 4.2f)
+  )
+  lCaricature.strokes.add(
+    makeStroke(listOf(
+      Offset(390f, 400f + yShift), Offset(430f, 385f + yShift), Offset(480f, 400f + yShift),
+      Offset(460f, 420f + yShift), Offset(410f, 420f + yShift), Offset(390f, 400f + yShift)
+    ), 3.2f)
+  )
+  lCaricature.strokes.add(
+    makeStroke(listOf(
+      Offset(580f, 400f + yShift), Offset(630f, 385f + yShift), Offset(680f, 405f + yShift),
+      Offset(660f, 425f + yShift), Offset(610f, 425f + yShift), Offset(580f, 400f + yShift)
+    ), 3.2f)
+  )
+  lCaricature.strokes.add(
+    makeStroke(listOf(
+      Offset(440f, 480f + yShift), Offset(490f, 520f + yShift), Offset(540f, 525f + yShift),
+      Offset(620f, 515f + yShift), Offset(660f, 475f + yShift)
+    ), 4.0f)
+  )
+  lCaricature.strokes.add(
+    makeStroke(listOf(
+      Offset(320f, 520f + yShift), Offset(340f, 590f + yShift), Offset(420f, 640f + yShift),
+      Offset(540f, 660f + yShift), Offset(640f, 630f + yShift), Offset(720f, 560f + yShift), Offset(740f, 500f + yShift)
+    ), 3.8f)
+  )
+  lCaricature.strokes.add(
+    makeStroke(listOf(
+      Offset(280f, 750f + yShift), Offset(360f, 650f + yShift), Offset(450f, 620f + yShift),
+      Offset(540f, 630f + yShift), Offset(650f, 650f + yShift), Offset(750f, 750f + yShift)
+    ), 4.2f)
+  )
+  val lDetail = Layer(
+    id = UUID.randomUUID().toString(),
+    name = "Layer 3: Live Drawing (রেকর্ড টার্গেট)",
+    type = LayerType.DRAWING,
+    isRecTarget = true
+  )
+  return Triple(lDetail, lCaricature, lPaper)
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.DrawScreenHudOverlays(
+  activeCanvasTool: ActiveCanvasTool,
+  chromeAlpha: Float,
+  isFillingProgress: Boolean,
+  isLiveRecording: Boolean,
+  recTargetLayerName: String,
+  recordingElapsedSeconds: Int,
+  recordedStrokeCount: Int,
+  isLayerPanelOpen: Boolean,
+  layersCount: Int,
+  onOpenFloodFillSheet: () -> Unit,
+  onOpenGradientSheet: () -> Unit,
+  onBackToBrush: () -> Unit,
+  onPausePreviewClick: () -> Unit,
+  onOpenLayerPanel: () -> Unit
+) {
+  if (activeCanvasTool == ActiveCanvasTool.FLOOD_FILL ||
+    activeCanvasTool == ActiveCanvasTool.LASSO_FILL ||
+    activeCanvasTool == ActiveCanvasTool.GRADIENT_FILL
+  ) {
+    androidx.compose.material3.Surface(
+      color = AkibukiColors.LightSurface.copy(alpha = 0.96f),
+      shape = RoundedCornerShape(24.dp),
+      shadowElevation = 4.dp,
+      border = androidx.compose.foundation.BorderStroke(1.dp, AkibukiColors.LightPrimary.copy(alpha = 0.35f)),
+      modifier = Modifier
+        .align(Alignment.BottomCenter)
+        .padding(bottom = 12.dp)
+        .zIndex(28f)
+        .alpha(chromeAlpha)
+        .testTag("active_fill_pill")
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
+      ) {
+        Text(
+          text = activeCanvasTool.labelBn,
+          fontFamily = HindSiliguri,
+          fontSize = 13.sp,
+          fontWeight = FontWeight.Bold,
+          color = AkibukiColors.LightPrimary
+        )
+        if (activeCanvasTool == ActiveCanvasTool.FLOOD_FILL || activeCanvasTool == ActiveCanvasTool.GRADIENT_FILL) {
+          TextButton(
+            onClick = {
+              if (activeCanvasTool == ActiveCanvasTool.FLOOD_FILL) onOpenFloodFillSheet()
+              else onOpenGradientSheet()
+            }
+          ) {
+            Text("সেটিংস", fontFamily = HindSiliguri, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AkibukiColors.LightAmber)
+          }
+        }
+        TextButton(onClick = onBackToBrush) {
+          Text("ব্রাশে ফিরুন", fontFamily = HindSiliguri, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AkibukiColors.LightInk)
+        }
+      }
+    }
+  }
+
+  if (isFillingProgress) {
+    androidx.compose.material3.Surface(
+      color = AkibukiColors.LightInk.copy(alpha = 0.90f),
+      shape = RoundedCornerShape(18.dp),
+      modifier = Modifier.align(Alignment.Center).zIndex(40f)
+    ) {
+      Text(
+        text = "রঙ ভরাট হচ্ছে…",
+        fontFamily = HindSiliguri,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Bold,
+        color = Color.White,
+        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+      )
+    }
+  }
+
+  if (isLiveRecording) {
+    Box(modifier = Modifier.align(Alignment.TopCenter)) {
+      RecordingOverlay(
+        layerName = recTargetLayerName,
+        recordedSeconds = recordingElapsedSeconds,
+        recordedStrokeCount = recordedStrokeCount,
+        onPausePreviewClick = onPausePreviewClick
+      )
+    }
+  }
+
+  if (!isLayerPanelOpen) {
+    Box(
+      modifier = Modifier
+        .align(Alignment.CenterEnd)
+        .zIndex(25f)
+        .alpha(chromeAlpha)
+        .clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
+        .shadow(elevation = 4.dp, shape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
+        .background(AkibukiColors.LightSurface)
+        .border(
+          width = 1.dp,
+          color = AkibukiColors.LightBorder,
+          shape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp)
+        )
+        .clickable(onClick = onOpenLayerPanel)
+        .padding(horizontal = 8.dp, vertical = 12.dp)
+        .testTag("layer_pull_tab"),
+      contentAlignment = Alignment.Center
+    ) {
+      Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+      ) {
+        Icon(
+          imageVector = Icons.Default.Layers,
+          contentDescription = "লেয়ার প্যানেল খুলুন",
+          tint = AkibukiColors.LightPrimary,
+          modifier = Modifier.size(20.dp)
+        )
+        Text(
+          text = "লেয়ার",
+          fontFamily = HindSiliguri,
+          fontSize = 11.sp,
+          fontWeight = FontWeight.Bold,
+          color = AkibukiColors.LightInk
+        )
+        Box(
+          modifier = Modifier
+            .clip(CircleShape)
+            .background(AkibukiColors.LightPrimaryContainer)
+            .padding(horizontal = 6.dp, vertical = 1.dp)
+        ) {
+          Text(
+            text = com.example.ui.toBanglaDigits(layersCount),
+            fontFamily = HindSiliguri,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = AkibukiColors.LightPrimary
+          )
+        }
+      }
+    }
   }
 }
 
