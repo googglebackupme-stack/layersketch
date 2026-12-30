@@ -282,28 +282,49 @@ object GalleryExporter {
       val bgLayer = layers.find { it.type == LayerType.BACKGROUND }
       val resolvedColor = canvasColor ?: bgLayer?.backgroundColor ?: Color.White
       val resolvedTexture = bgLayer?.paperTexture ?: com.example.model.PaperTextureType.COLD_PRESS
-      val snapshotBitmap = Bitmap.createBitmap(paperWidth, paperHeight, Bitmap.Config.ARGB_8888)
-      val snapCanvas = Canvas(snapshotBitmap)
-      snapCanvas.drawColor(resolvedColor.toArgb())
-      renderPaperTextureToCanvas(snapCanvas, paperWidth, paperHeight, resolvedTexture)
-
       val resolvedBgImage = canvasBgImage ?: bgLayer?.backgroundImageBitmap
-      resolvedBgImage?.let { composeBg ->
-        val androidBg = composeBg.asAndroidBitmap()
-        val scaledBg = Bitmap.createScaledBitmap(androidBg, paperWidth, paperHeight, true)
-        snapCanvas.drawBitmap(scaledBg, 0f, 0f, null)
-      }
+      val boardMode = boardConfig != null && boardConfig.isActiveBoardClass
+      val snapshotBitmap = if (boardMode) {
+        BoardVideoFrameExporter.renderBoardCoverBitmap(
+          context = context,
+          boardConfig = boardConfig!!,
+          fallbackStrokes = strokes,
+          canvasSize = com.example.model.CanvasSize(
+            name = "Board",
+            width = paperWidth.toFloat(),
+            height = paperHeight.toFloat(),
+            description = "Board"
+          ),
+          outWidth = paperWidth,
+          outHeight = paperHeight,
+          customHandConfig = customHandConfig,
+          thumbnailTextConfig = reelConfig.thumbnailTextConfig,
+          watermarkConfig = watermarkConfig
+        )
+      } else {
+        Bitmap.createBitmap(paperWidth, paperHeight, Bitmap.Config.ARGB_8888).also { bmp ->
+          val snapCanvas = Canvas(bmp)
+          snapCanvas.drawColor(resolvedColor.toArgb())
+          renderPaperTextureToCanvas(snapCanvas, paperWidth, paperHeight, resolvedTexture)
 
-      renderStrokesToCanvas(
-        snapCanvas,
-        strokes,
-        1.0f,
-        strokes.size,
-        1.0f,
-        resolvedTexture,
-        eraseAsClear = false,
-        eraserColor = resolvedColor.toArgb()
-      )
+          resolvedBgImage?.let { composeBg ->
+            val androidBg = composeBg.asAndroidBitmap()
+            val scaledBg = Bitmap.createScaledBitmap(androidBg, paperWidth, paperHeight, true)
+            snapCanvas.drawBitmap(scaledBg, 0f, 0f, null)
+          }
+
+          renderStrokesToCanvas(
+            snapCanvas,
+            strokes,
+            1.0f,
+            strokes.size,
+            1.0f,
+            resolvedTexture,
+            eraseAsClear = false,
+            eraserColor = resolvedColor.toArgb()
+          )
+        }
+      }
       saveBitmapToGallery(context, snapshotBitmap, "${videoFileName}_Art.png")
       snapshotBitmap.recycle()
 
@@ -391,13 +412,39 @@ object GalleryExporter {
     studioEffects: StudioExportEffects,
     watermarkConfig: WatermarkConfig,
     thumbnailTextConfig: ThumbnailTextConfig,
-    resolution: com.example.model.VideoResolution
+    resolution: com.example.model.VideoResolution,
+    boardConfig: com.example.model.BoardLessonConfig? = null,
+    customHandConfig: com.example.model.CustomHandPhotoConfig? = null
   ): Uri? = withContext(Dispatchers.IO) {
     try {
       val maxDim = resolution.maxDimensionPx
       val aspect = paperWidth.toFloat() / paperHeight.toFloat().coerceAtLeast(1f)
       val width = (((if (aspect >= 1f) maxDim else maxDim * aspect).toInt() / 16) * 16).coerceAtLeast(320)
       val height = (((if (aspect >= 1f) maxDim / aspect else maxDim).toInt() / 16) * 16).coerceAtLeast(320)
+
+      if (boardConfig != null && boardConfig.isActiveBoardClass) {
+        val boardCoverBmp = BoardVideoFrameExporter.renderBoardCoverBitmap(
+          context = context,
+          boardConfig = boardConfig,
+          fallbackStrokes = strokes,
+          canvasSize = com.example.model.CanvasSize(
+            name = "Board",
+            width = paperWidth.toFloat(),
+            height = paperHeight.toFloat(),
+            description = "Board"
+          ),
+          outWidth = width,
+          outHeight = height,
+          customHandConfig = customHandConfig,
+          thumbnailTextConfig = thumbnailTextConfig,
+          watermarkConfig = watermarkConfig
+        )
+        val fileName = "mahfujdrawing_${System.currentTimeMillis()}_Cover.png"
+        val uri = saveBitmapToGallery(context, boardCoverBmp, fileName)
+        boardCoverBmp.recycle()
+        return@withContext uri
+      }
+
       val placement = StudioSceneRenderer.computePaperPlacement(
         frameWidth = width.toFloat(),
         frameHeight = height.toFloat(),
@@ -558,17 +605,33 @@ object GalleryExporter {
       val encoded = if (boardMode) {
         val boardFps = 24
         val exportJob = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-        val (_, durSec) = BoardVideoFrameExporter.encodeBoardClassToMp4(
+        val boardCanvasSize = com.example.model.CanvasSize(
+          name = "Board",
+          width = sourcePaperWidth,
+          height = sourcePaperHeight,
+          description = "Board"
+        )
+        if (reelConfig.saveCoverThumbnail) {
+          val boardCoverBmp = BoardVideoFrameExporter.renderBoardCoverBitmap(
+            context = context,
+            boardConfig = boardConfig!!,
+            fallbackStrokes = strokes,
+            canvasSize = boardCanvasSize,
+            outWidth = width,
+            outHeight = height,
+            customHandConfig = customHandConfig,
+            thumbnailTextConfig = reelConfig.thumbnailTextConfig,
+            watermarkConfig = watermarkConfig
+          )
+          saveBitmapToGallery(context, boardCoverBmp, "${fileName}_Cover.png")
+          boardCoverBmp.recycle()
+        }
+        val (ok, durSec) = BoardVideoFrameExporter.encodeBoardClassToMp4(
           context = context,
           outputFile = tempVideoFile,
           boardConfig = boardConfig!!,
           fallbackStrokes = strokes,
-          canvasSize = com.example.model.CanvasSize(
-            name = "Board",
-            width = sourcePaperWidth,
-            height = sourcePaperHeight,
-            description = "Board"
-          ),
+          canvasSize = boardCanvasSize,
           videoWidth = width,
           videoHeight = height,
           speedMultiplier = speedMultiplier,
@@ -579,6 +642,12 @@ object GalleryExporter {
           },
           isCancelled = { exportJob?.isActive == false }
         )
+        if (exportJob?.isActive == false) {
+          throw CancellationException("Board export cancelled")
+        }
+        if (!ok || !tempVideoFile.exists() || tempVideoFile.length() == 0L) {
+          throw IllegalStateException("বোর্ড ভিডিও এনকোড সম্পন্ন হয়নি")
+        }
         val totalBoardFrames = (durSec * VIDEO_FPS).toInt().coerceAtLeast(VIDEO_FPS * 2)
         EncodedVideoInfo(
           hookFrames = 0,
@@ -1486,7 +1555,7 @@ object GalleryExporter {
   /**
    * Renders the artist signature / watermark stamp onto exported video frames.
    */
-  private fun drawWatermarkToCanvas(
+  internal fun drawWatermarkToCanvas(
     canvas: Canvas,
     width: Int,
     height: Int,

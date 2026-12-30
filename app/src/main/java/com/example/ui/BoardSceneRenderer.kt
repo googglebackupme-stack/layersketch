@@ -112,34 +112,49 @@ object BoardSceneRenderer {
                 BoardTemplateType.PARCHMENT -> drawParchmentOuterBorder(canvas, metrics.frameOuterRect)
                 BoardTemplateType.NONE -> Unit
             }
-        }
 
-        // Straight-on center writing surface
-        drawBoardSurface(canvas, metrics.boardRect, template)
+            // Straight-on center writing surface
+            drawBoardSurface(canvas, metrics.boardRect, template)
 
-        if (!drawSurfaceOnly) {
             when (template) {
                 BoardTemplateType.BLACKBOARD -> drawChalkTrayWithProps(canvas, metrics.trayRect)
                 BoardTemplateType.WHITEBOARD -> drawMarkerTrayWithProps(canvas, metrics.trayRect)
                 else -> Unit
             }
+
+            // Soft global vignette behind text/badges so writing, titles and subtitles stay crisp
+            if (template == BoardTemplateType.BLACKBOARD) {
+                drawVignette(canvas, w, h, maxAlpha = 84)
+            } else if (template == BoardTemplateType.PARCHMENT) {
+                drawVignette(canvas, w, h, maxAlpha = 62)
+            }
         }
 
         if (drawBadgesAndTitle) {
-            drawSeriesTitleBar(canvas, context, metrics.titleBarRect, config)
-            if (config.showBookNameProp && config.bookName.isNotBlank()) {
-                drawBookNamePropPill(canvas, context, metrics.bookPropRect, config.bookName, template)
-            }
-            drawPageIndicator(canvas, context, metrics, config.toPageIndicatorText(activePageIndex), template)
-            drawAkibukiSignatureLogo(canvas, context, metrics.logoRect, template)
+            drawChromeAndBadges(canvas, context, metrics, config, activePageIndex)
         }
+    }
 
-        // Soft global vignette for blackboard classroom mood
-        if (!drawSurfaceOnly && template == BoardTemplateType.BLACKBOARD) {
-            drawVignette(canvas, w, h, maxAlpha = 92)
-        } else if (!drawSurfaceOnly && template == BoardTemplateType.PARCHMENT) {
-            drawVignette(canvas, w, h, maxAlpha = 68)
+    /**
+     * Draws only the top series title bar, optional book-name prop (OFF by default),
+     * corner page indicator badge, and Akibuki signature logo — NEVER overwriting
+     * the board surface or strokes underneath.
+     */
+    fun drawChromeAndBadges(
+        canvas: Canvas,
+        context: Context?,
+        metrics: BoardLayoutMetrics,
+        config: BoardLessonConfig,
+        activePageIndex: Int = config.safeActivePageIndex
+    ) {
+        val template = config.template
+        if (!template.isBoardTemplate) return
+        drawSeriesTitleBar(canvas, context, metrics.titleBarRect, config)
+        if (config.showBookNameProp && config.bookName.isNotBlank()) {
+            drawBookNamePropPill(canvas, context, metrics.bookPropRect, config.bookName, template)
         }
+        drawPageIndicator(canvas, context, metrics, config.toPageIndicatorText(activePageIndex), template)
+        drawAkibukiSignatureLogo(canvas, context, metrics.logoRect, template)
     }
 
     /**

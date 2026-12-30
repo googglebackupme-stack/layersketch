@@ -165,8 +165,8 @@ data class ImmutableExportSnapshot(
         timelineEvents = timelineEvents.toList(),
         draftId = draftId,
         takeId = takeId,
-        boardConfig = boardConfig,
-        customHandConfig = customHandConfig
+        boardConfig = boardConfig?.deepCopy(),
+        customHandConfig = customHandConfig?.copy()
       )
     }
   }

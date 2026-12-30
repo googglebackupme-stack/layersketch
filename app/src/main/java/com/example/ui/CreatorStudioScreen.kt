@@ -176,6 +176,8 @@ fun CreatorStudioScreen(
   showBatteryOptCard: Boolean = false,
   onAllowBatteryOpt: () -> Unit = {},
   onDismissBatteryOpt: () -> Unit = {},
+  boardConfig: com.example.model.BoardLessonConfig? = null,
+  customHandConfig: com.example.model.CustomHandPhotoConfig? = null,
   modifier: Modifier = Modifier
 ) {
   val context = LocalContext.current
@@ -187,8 +189,13 @@ fun CreatorStudioScreen(
     else layers.filter { it.type == LayerType.DRAWING && it.visible }.flatMap { it.strokes }
   }
 
+  val isBoardMode = boardConfig != null && boardConfig.isActiveBoardClass
   val savedSettings = remember { StudioPreferences.loadStudioSettings(context) }
-  var isPlaying by remember { mutableStateOf(effectiveStrokes.isNotEmpty()) }
+  var isPlaying by remember {
+    mutableStateOf(
+      effectiveStrokes.isNotEmpty() || (boardConfig?.pages?.any { it.strokes.isNotEmpty() } == true)
+    )
+  }
   var elapsedSeconds by remember { mutableFloatStateOf(0f) }
   var selectedTab by remember { mutableIntStateOf(0) } // 0 = হুক, 1 = পোস্টের লেখা, 2 = এক্সপোর্ট
 
@@ -355,9 +362,22 @@ fun CreatorStudioScreen(
       enableLoopEnding = hookConfig.enableLoopEnding
     )
   }
-  val totalSec = timingBreakdown.totalSec.coerceAtLeast(1f)
-  val hookSec = timingBreakdown.hookSec
-  val drawSec = timingBreakdown.drawSec
+  val boardPlan = remember(isBoardMode, boardConfig, effectiveStrokes, selectedSpeed.multiplier) {
+    if (isBoardMode && boardConfig != null) {
+      BoardVideoFrameExporter.buildTimelinePlan(
+        boardConfig = boardConfig,
+        fallbackStrokes = effectiveStrokes,
+        speedMultiplier = selectedSpeed.multiplier
+      )
+    } else null
+  }
+  val totalSec = if (isBoardMode && boardPlan != null) {
+    boardPlan.totalDurationSec.coerceAtLeast(1f)
+  } else {
+    timingBreakdown.totalSec.coerceAtLeast(1f)
+  }
+  val hookSec = if (isBoardMode) 0f else timingBreakdown.hookSec
+  val drawSec = if (isBoardMode) totalSec else timingBreakdown.drawSec
   val holdSec = timingBreakdown.holdSec
   val loopSec = timingBreakdown.loopSec
   val holdStartSec = hookSec + drawSec
@@ -423,7 +443,7 @@ fun CreatorStudioScreen(
     var prevIdx = -2
     while (isPlaying && elapsedSeconds < totalSec) {
       val activeDraw = elapsedSeconds >= hookSec && elapsedSeconds < holdStartSec
-      if (audioConfig.enableToolSpecificAsmr && activeDraw && !timeline.isEmpty && drawSec > 0f) {
+      if (!isBoardMode && audioConfig.enableToolSpecificAsmr && activeDraw && !timeline.isEmpty && drawSec > 0f) {
         val lin = ((elapsedSeconds - hookSec) / drawSec).coerceIn(0f, 1f)
         val ramped = ReelTimingCalculator.applySpeedRamp(lin, enableSpeedRamp)
         val s = timeline.sampleAt(ramped)
@@ -453,10 +473,45 @@ fun CreatorStudioScreen(
     }
   }
 
+  val boardVoicePlayer = remember { mutableStateOf<android.media.MediaPlayer?>(null) }
+  LaunchedEffect(isBoardMode, boardConfig?.voiceAudioPath, boardConfig?.voiceVolume, isPlaying) {
+    val voicePath = boardConfig?.voiceAudioPath
+    if (!isBoardMode || !isPlaying || voicePath.isNullOrBlank()) {
+      try { boardVoicePlayer.value?.pause() } catch (_: Exception) {}
+      return@LaunchedEffect
+    }
+    try {
+      val f = java.io.File(voicePath)
+      if (!f.exists() || f.length() <= 44L) return@LaunchedEffect
+      var mp = boardVoicePlayer.value
+      if (mp == null) {
+        mp = android.media.MediaPlayer().apply {
+          setDataSource(f.absolutePath)
+          prepare()
+        }
+        boardVoicePlayer.value = mp
+      }
+      val vol = (boardConfig.voiceVolume).coerceIn(0f, 1.5f).coerceAtMost(1f)
+      mp.setVolume(vol, vol)
+      val targetMs = (elapsedSeconds * 1000f).toInt().coerceIn(0, (mp.duration - 50).coerceAtLeast(0))
+      if (kotlin.math.abs(mp.currentPosition - targetMs) > 350) {
+        mp.seekTo(targetMs)
+      }
+      if (!mp.isPlaying) mp.start()
+    } catch (_: Exception) {}
+  }
+
   DisposableEffect(Unit) {
     onDispose {
       AsmrSketchAudioGenerator.pausePreviewSound()
       AsmrSketchAudioGenerator.releaseCustomMusicPreview()
+      try {
+        boardVoicePlayer.value?.stop()
+      } catch (_: Exception) {}
+      try {
+        boardVoicePlayer.value?.release()
+      } catch (_: Exception) {}
+      boardVoicePlayer.value = null
     }
   }
 
@@ -620,6 +675,32 @@ fun CreatorStudioScreen(
                     .clipToBounds()
                 ) {
                   Canvas(modifier = Modifier.fillMaxSize()) {
+                    if (isBoardMode && boardPlan != null) {
+                      drawIntoCanvas { drawCanvas ->
+                        val nativeCanvas = drawCanvas.nativeCanvas
+                        BoardVideoFrameExporter.renderBoardFrameToCanvas(
+                          canvas = nativeCanvas,
+                          context = context,
+                          frameWidth = size.width,
+                          frameHeight = size.height,
+                          plan = boardPlan,
+                          canvasSize = canvasSize,
+                          elapsedMs = (elapsedSeconds * 1000f).toLong().coerceIn(0L, boardPlan.computedTotalMs),
+                          customHandConfig = customHandConfig,
+                          animSeed = (elapsedSeconds * 24f).toLong()
+                        )
+                        if (selectedTab == 1 && thumbnailTextConfig.enabled && thumbnailTextConfig.text.isNotBlank()) {
+                          ReelsOverlayRenderer.drawThumbnailTextOverlayToCanvas(
+                            context = context,
+                            canvas = nativeCanvas,
+                            frameW = size.width.toInt(),
+                            frameH = size.height.toInt(),
+                            config = thumbnailTextConfig
+                          )
+                        }
+                      }
+                      return@Canvas
+                    }
                     val placement = StudioSceneRenderer.computePaperPlacement(
                       frameWidth = size.width,
                       frameHeight = size.height,
@@ -998,7 +1079,7 @@ fun CreatorStudioScreen(
                     inHoldPhase -> (1f - ReelsOverlayRenderer.smoothStep((holdElapsedSec / 0.8f).coerceIn(0f, 1f)))
                     else -> 0f
                   }
-                  if (pipConfig.enabled && pipPreviewBitmap != null && pipAlpha > 0.02f) {
+                  if (!isBoardMode && pipConfig.enabled && pipPreviewBitmap != null && pipAlpha > 0.02f) {
                     val align = when (pipConfig.corner) {
                       PipCorner.TOP_LEFT -> Alignment.TopStart
                       PipCorner.TOP_RIGHT -> Alignment.TopEnd
@@ -1029,7 +1110,7 @@ fun CreatorStudioScreen(
                   }
 
                   // Hook title overlay preview
-                  if (inDrawPhase && hookConfig.enableTitleOverlay && hookConfig.titleText.isNotBlank()) {
+                  if (!isBoardMode && inDrawPhase && hookConfig.enableTitleOverlay && hookConfig.titleText.isNotBlank()) {
                     val (tAlpha, tSlide) = ReelsOverlayRenderer.titleHookState(drawElapsedSec)
                     if (tAlpha > 0.02f) {
                       Box(
@@ -1057,7 +1138,7 @@ fun CreatorStudioScreen(
                   }
 
                   // Watermark preview
-                  if (watermarkConfig.enabled && watermarkConfig.text.isNotBlank()) {
+                  if (!isBoardMode && watermarkConfig.enabled && watermarkConfig.text.isNotBlank()) {
                     val wmAlign = when (watermarkConfig.position) {
                       WatermarkPosition.BOTTOM_RIGHT -> Alignment.BottomEnd
                       WatermarkPosition.BOTTOM_LEFT -> Alignment.BottomStart
@@ -1257,7 +1338,9 @@ fun CreatorStudioScreen(
                         ),
                         watermarkConfig = watermarkConfig,
                         thumbnailTextConfig = thumbnailTextConfig,
-                        resolution = videoResolution
+                        resolution = videoResolution,
+                        boardConfig = boardConfig,
+                        customHandConfig = customHandConfig
                       )
                       isSavingCover = false
                       Toast.makeText(

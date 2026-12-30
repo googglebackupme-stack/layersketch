@@ -16,20 +16,27 @@ import com.example.model.BoardTimelineActionType
 import com.example.model.CanvasSize
 import com.example.model.CustomHandPhotoConfig
 import com.example.model.PencilStroke
+import com.example.model.ThumbnailTextConfig
+import com.example.model.WatermarkConfig
 import java.io.File
 import kotlin.math.ceil
 
 /**
- * Self-contained MP4 encoder for Board Class (classroom teaching-video) mode.
- * Shares exact geometry and procedural renderers with the live editor & preview so
- * wall, lighting, wooden/aluminium frame, tray, series title bar, optional book prop,
- * page indicator, Akibuki logo, writing hand, visible duster/eraser, chalk dust,
- * page-turn transitions, full-board sweep wipe, and bottom subtitle band ALL match
- * pixel-for-pixel in the exported video.
+ * Single-source-of-truth Board Class (classroom teaching-video) timeline planner and frame renderer.
+ * Shared identically by:
+ * 1) Export Screen live preview (CreatorStudioScreen)
+ * 2) Foreground-service & in-process fallback MP4 encoding (GalleryExporter)
+ * 3) Re-export from recording takes
+ * 4) Cover/thumbnail & art snapshot PNG generation
+ *
+ * Frame layer order (strict):
+ * classroom wall + lighting -> board frame & tray -> board surface with strokes in recorded order ->
+ * visible eraser/duster during erase strokes & board wipes -> writing hand following stroke tip ->
+ * series title bar -> page indicator -> আঁকিবুঁকি signature -> bottom subtitle band.
  */
 object BoardVideoFrameExporter {
 
-    private data class BoardRenderSegment(
+    data class BoardRenderSegment(
         val pageIndex: Int,
         val startMs: Long,
         val endMs: Long,
@@ -40,30 +47,19 @@ object BoardVideoFrameExporter {
         val toPageIndex: Int = pageIndex
     )
 
-    /**
-     * Encodes a full Board Class teaching video (H.264 video-only MP4, audio mixed immediately
-     * afterwards by AsmrSketchAudioGenerator including voice + ducked music + ASMR).
-     */
-    fun encodeBoardClassToMp4(
-        context: Context,
-        outputFile: File,
+    data class BoardTimelinePlan(
+        val config: BoardLessonConfig,
+        val segments: List<BoardRenderSegment>,
+        val computedTotalMs: Long,
+        val totalDurationSec: Float
+    )
+
+    fun buildTimelinePlan(
         boardConfig: BoardLessonConfig,
         fallbackStrokes: List<PencilStroke>,
-        canvasSize: CanvasSize,
-        videoWidth: Int,
-        videoHeight: Int,
-        speedMultiplier: Float,
-        customHandConfig: CustomHandPhotoConfig?,
-        fps: Int = 24,
-        onProgress: (Float) -> Unit,
-        isCancelled: () -> Boolean
-    ): Pair<Boolean, Float> {
+        speedMultiplier: Float
+    ): BoardTimelinePlan {
         val ensured = boardConfig.ensureAtLeastOnePage(fallbackStrokes)
-        val w = (videoWidth / 2) * 2
-        val h = (videoHeight / 2) * 2
-        val metrics = BoardLayoutMetrics.compute(w.toFloat(), h.toFloat(), ensured.template)
-
-        // Precompute realistic total teaching timeline duration (respects voice duration if longer!)
         val pageStrokesList = ensured.pages.map { it.strokes }
         val totalStrokes = pageStrokesList.sumOf { it.size }
         val speed = speedMultiplier.coerceIn(0.4f, 4.0f)
@@ -79,9 +75,7 @@ object BoardVideoFrameExporter {
             4500L
         )
         val totalDurationSec = (computedTotalMs / 1000f).coerceAtLeast(4.5f)
-        val totalFrames = ceil(totalDurationSec * fps).toInt().coerceAtLeast(fps * 4)
 
-        // Build proportional timeline segments for each page + soft page-turn wipe + optional board wipe
         val segments = mutableListOf<BoardRenderSegment>()
         val contentBudgetMs = (computedTotalMs - holdEndMs - transitionOverheadMs - wipeOverheadMs).coerceAtLeast(2000L)
         var cursorMs = 0L
@@ -100,7 +94,6 @@ object BoardVideoFrameExporter {
             )
             cursorMs += segDur
 
-            // If this page has a recorded BOARD_WIPE action, append a sweep-wipe animation
             val hasWipe = ensured.boardActions.any {
                 it.type == BoardTimelineActionType.BOARD_WIPE && it.fromPageIndex == idx
             }
@@ -135,7 +128,34 @@ object BoardVideoFrameExporter {
             }
         }
 
-        // Scale strokes from source canvasSpace strictly into boardRect
+        return BoardTimelinePlan(
+            config = ensured,
+            segments = segments,
+            computedTotalMs = computedTotalMs,
+            totalDurationSec = totalDurationSec
+        )
+    }
+
+    /**
+     * Renders a single complete board-class frame onto [targetCanvas] using the exact shared
+     * pipeline for live preview, cover thumbnails, and MP4 export.
+     */
+    fun renderBoardFrameToCanvas(
+        canvas: Canvas,
+        context: Context?,
+        frameWidth: Float,
+        frameHeight: Float,
+        plan: BoardTimelinePlan,
+        canvasSize: CanvasSize,
+        elapsedMs: Long,
+        customHandConfig: CustomHandPhotoConfig?,
+        cachedSceneBackground: Bitmap? = null,
+        wipeFromBmp: Bitmap? = null,
+        wipeToBmp: Bitmap? = null,
+        animSeed: Long = elapsedMs / 40L
+    ) {
+        val ensured = plan.config
+        val metrics = BoardLayoutMetrics.compute(frameWidth, frameHeight, ensured.template)
         val boardRect = metrics.boardRect
         val sx = boardRect.width() / canvasSize.width.coerceAtLeast(1f)
         val sy = boardRect.height() / canvasSize.height.coerceAtLeast(1f)
@@ -143,10 +163,312 @@ object BoardVideoFrameExporter {
         val offsetX = boardRect.left + (boardRect.width() - canvasSize.width * strokeScale) / 2f
         val offsetY = boardRect.top + (boardRect.height() - canvasSize.height * strokeScale) / 2f
 
-        val boardContentW = boardRect.width().toInt().coerceAtLeast(16)
-        val boardContentH = boardRect.height().toInt().coerceAtLeast(16)
+        val clampedElapsed = elapsedMs.coerceIn(0L, plan.computedTotalMs)
+        val seg = plan.segments.firstOrNull { clampedElapsed in it.startMs..it.endMs }
+            ?: plan.segments.lastOrNull()
+            ?: BoardRenderSegment(0, 0L, plan.computedTotalMs, 0)
 
-        // Pre-render static background frame once for fast encoding
+        // 1 & 2) Classroom wall + lighting + board frame & tray + clean board surface
+        if (cachedSceneBackground != null && !cachedSceneBackground.isRecycled) {
+            canvas.drawBitmap(cachedSceneBackground, 0f, 0f, null)
+        } else {
+            BoardSceneRenderer.drawSceneBackground(
+                canvas = canvas,
+                context = context,
+                metrics = metrics,
+                config = ensured,
+                activePageIndex = seg.pageIndex,
+                drawBadgesAndTitle = false
+            )
+        }
+
+        var activeTipX = Float.NaN
+        var activeTipY = Float.NaN
+        var prevTipX = Float.NaN
+        var prevTipY = Float.NaN
+        var activeInkArgb = ensured.template.defaultInkColorArgb
+        var activeVisibleEraser = false
+
+        // 3) Board surface strokes in recorded order / page turn / board wipe
+        when {
+            seg.isWipeAnimation -> {
+                val progress = ((clampedElapsed - seg.startMs).toFloat() / (seg.endMs - seg.startMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
+                val fromBmp = wipeFromBmp ?: renderBoardPageBitmap(
+                    boardWidth = boardRect.width().toInt().coerceAtLeast(16),
+                    boardHeight = boardRect.height().toInt().coerceAtLeast(16),
+                    plan = plan,
+                    pageIdx = seg.fromPageIndex,
+                    canvasSize = canvasSize,
+                    drawStrokes = true
+                )
+                VisibleEraserRenderer.drawBoardSweepWipe(
+                    canvas = canvas,
+                    boardRect = boardRect,
+                    beforeBmp = fromBmp,
+                    progress = progress,
+                    template = ensured.template
+                )
+                if (wipeFromBmp == null && !fromBmp.isRecycled) fromBmp.recycle()
+            }
+
+            seg.isPageTurnTransition -> {
+                val progress = ((clampedElapsed - seg.startMs).toFloat() / (seg.endMs - seg.startMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
+                val bw = boardRect.width().toInt().coerceAtLeast(16)
+                val bh = boardRect.height().toInt().coerceAtLeast(16)
+                val fromBmp = wipeFromBmp ?: renderBoardPageBitmap(bw, bh, plan, seg.fromPageIndex, canvasSize, drawStrokes = true)
+                val toBmp = wipeToBmp ?: renderBoardPageBitmap(bw, bh, plan, seg.toPageIndex, canvasSize, drawStrokes = false)
+                BoardSceneRenderer.drawPageTurnTransition(
+                    canvas = canvas,
+                    boardRect = boardRect,
+                    fromPageBmp = fromBmp,
+                    toPageBmp = toBmp,
+                    progress = progress,
+                    template = ensured.template
+                )
+                if (wipeFromBmp == null && !fromBmp.isRecycled) fromBmp.recycle()
+                if (wipeToBmp == null && !toBmp.isRecycled) toBmp.recycle()
+            }
+
+            else -> {
+                val pStrokes = ensured.strokesForPage(seg.pageIndex)
+                val segSpan = (seg.endMs - seg.startMs).coerceAtLeast(1L)
+                val prog = ((clampedElapsed - seg.startMs).toFloat() / segSpan).coerceIn(0f, 1f)
+                val totalPts = pStrokes.sumOf { it.points.size.coerceAtLeast(1) }
+
+                canvas.save()
+                canvas.clipRect(boardRect)
+                if (pStrokes.isNotEmpty() && totalPts > 0) {
+                    val targetPt = (prog * totalPts).toInt().coerceIn(0, totalPts)
+                    var remaining = targetPt
+                    val completed = mutableListOf<PencilStroke>()
+                    var partialStroke: PencilStroke? = null
+                    for (st in pStrokes) {
+                        val sz = st.points.size.coerceAtLeast(1)
+                        if (remaining >= sz) {
+                            completed.add(st)
+                            remaining -= sz
+                        } else if (remaining > 0) {
+                            val subPts = st.points.take(remaining)
+                            partialStroke = st.copy(points = subPts)
+                            val lastPt = subPts.last()
+                            val prevPt = subPts.getOrElse((subPts.size - 2).coerceAtLeast(0)) { lastPt }
+                            activeTipX = offsetX + lastPt.offset.x * strokeScale
+                            activeTipY = offsetY + lastPt.offset.y * strokeScale
+                            prevTipX = offsetX + prevPt.offset.x * strokeScale
+                            prevTipY = offsetY + prevPt.offset.y * strokeScale
+                            activeInkArgb = st.color.toArgb()
+                            activeVisibleEraser = st.isVisibleEraser
+                            break
+                        } else {
+                            break
+                        }
+                    }
+                    canvas.save()
+                    canvas.translate(offsetX, offsetY)
+                    if (completed.isNotEmpty()) {
+                        GalleryExporter.renderStrokesToCanvas(
+                            canvas = canvas,
+                            strokes = completed,
+                            scale = strokeScale,
+                            count = completed.size,
+                            eraseAsClear = false,
+                            eraserColor = ensured.template.boardSurfaceColorArgb
+                        )
+                    }
+                    partialStroke?.let { ps ->
+                        GalleryExporter.renderStrokesToCanvas(
+                            canvas = canvas,
+                            strokes = listOf(ps),
+                            scale = strokeScale,
+                            count = 1,
+                            eraseAsClear = false,
+                            eraserColor = ensured.template.boardSurfaceColorArgb
+                        )
+                    }
+                    canvas.restore()
+                }
+                canvas.restore()
+            }
+        }
+
+        // 4 & 5) Visible eraser/duster OR writing hand (clipped strictly above subtitle band)
+        if (!activeTipX.isNaN() && !activeTipY.isNaN()) {
+            if (activeVisibleEraser) {
+                VisibleEraserRenderer.drawEraserAtPoint(
+                    canvas = canvas,
+                    tipX = activeTipX,
+                    tipY = activeTipY,
+                    prevX = prevTipX,
+                    prevY = prevTipY,
+                    scalePx = (boardRect.width() * 0.11f).coerceIn(22f, 110f),
+                    style = VisibleEraserRenderer.styleForTemplate(ensured.template),
+                    seed = animSeed
+                )
+            } else if (ensured.showHand) {
+                WritingHandRenderer.drawWritingHand(
+                    canvas = canvas,
+                    tipX = activeTipX,
+                    tipY = activeTipY,
+                    prevX = prevTipX,
+                    prevY = prevTipY,
+                    template = ensured.template,
+                    inkColorArgb = activeInkArgb,
+                    scaleBasePx = (frameWidth * 0.135f).coerceIn(28f, 178f),
+                    maxVisibleBottomY = metrics.subtitleBandRect.top,
+                    customConfig = customHandConfig
+                )
+            }
+        }
+
+        // 6, 7 & 8) Series title bar -> page indicator -> আঁকিবুঁকি signature (NEVER erases strokes!)
+        BoardSceneRenderer.drawChromeAndBadges(
+            canvas = canvas,
+            context = context,
+            metrics = metrics,
+            config = ensured,
+            activePageIndex = seg.pageIndex
+        )
+
+        // 9) Dedicated bottom subtitle band (right-edge safe zone stays empty)
+        SubtitleOverlayRenderer.drawSubtitleBand(
+            canvas = canvas,
+            context = context,
+            subtitleBandRect = metrics.subtitleBandRect,
+            subtitles = ensured.subtitles,
+            elapsedMs = clampedElapsed,
+            totalDurationMs = plan.computedTotalMs,
+            showSubtitles = ensured.showSubtitles,
+            subtitleSize = ensured.subtitleSize,
+            highlightCurrentWord = ensured.highlightCurrentWord
+        )
+    }
+
+    /**
+     * Renders a clean bitmap of one board page's surface + optional strokes (used for page turns & wipes).
+     */
+    fun renderBoardPageBitmap(
+        boardWidth: Int,
+        boardHeight: Int,
+        plan: BoardTimelinePlan,
+        pageIdx: Int,
+        canvasSize: CanvasSize,
+        drawStrokes: Boolean,
+        target: Bitmap? = null
+    ): Bitmap {
+        val bw = boardWidth.coerceAtLeast(16)
+        val bh = boardHeight.coerceAtLeast(16)
+        val bmp = target ?: Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        BoardSceneRenderer.drawBoardSurface(c, RectF(0f, 0f, bw.toFloat(), bh.toFloat()), plan.config.template)
+        if (drawStrokes) {
+            val pStrokes = plan.config.strokesForPage(pageIdx)
+            if (pStrokes.isNotEmpty()) {
+                val sx = bw.toFloat() / canvasSize.width.coerceAtLeast(1f)
+                val sy = bh.toFloat() / canvasSize.height.coerceAtLeast(1f)
+                val strokeScale = minOf(sx, sy)
+                val offsetX = (bw.toFloat() - canvasSize.width * strokeScale) / 2f
+                val offsetY = (bh.toFloat() - canvasSize.height * strokeScale) / 2f
+                c.save()
+                c.translate(offsetX, offsetY)
+                GalleryExporter.renderStrokesToCanvas(
+                    canvas = c,
+                    strokes = pStrokes,
+                    scale = strokeScale,
+                    count = pStrokes.size,
+                    eraseAsClear = false,
+                    eraserColor = plan.config.template.boardSurfaceColorArgb
+                )
+                c.restore()
+            }
+        }
+        return bmp
+    }
+
+    /**
+     * Renders a full board-scene cover/thumbnail PNG bitmap (classroom wall, frame, tray,
+     * finished writing on the latest non-empty page, title bar, page indicator, আঁকিবুঁকি logo,
+     * optional subtitle line, and optional thumbnail text/watermark).
+     */
+    fun renderBoardCoverBitmap(
+        context: Context?,
+        boardConfig: BoardLessonConfig,
+        fallbackStrokes: List<PencilStroke>,
+        canvasSize: CanvasSize,
+        outWidth: Int,
+        outHeight: Int,
+        customHandConfig: CustomHandPhotoConfig? = null,
+        thumbnailTextConfig: ThumbnailTextConfig? = null,
+        watermarkConfig: WatermarkConfig? = null
+    ): Bitmap {
+        val w = outWidth.coerceAtLeast(120)
+        val h = outHeight.coerceAtLeast(120)
+        val plan = buildTimelinePlan(boardConfig, fallbackStrokes, speedMultiplier = 1.0f)
+
+        // Pick the final non-wiped page segment with strokes (fallback to final page segment)
+        val targetSeg = plan.segments.lastOrNull {
+            !it.isWipeAnimation && !it.isPageTurnTransition && plan.config.strokesForPage(it.pageIndex).isNotEmpty()
+        } ?: plan.segments.lastOrNull { !it.isWipeAnimation && !it.isPageTurnTransition }
+        val coverElapsedMs = targetSeg?.endMs ?: plan.computedTotalMs
+
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        renderBoardFrameToCanvas(
+            canvas = canvas,
+            context = context,
+            frameWidth = w.toFloat(),
+            frameHeight = h.toFloat(),
+            plan = plan,
+            canvasSize = canvasSize,
+            elapsedMs = coverElapsedMs,
+            customHandConfig = customHandConfig,
+            animSeed = 0L
+        )
+        if (context != null && thumbnailTextConfig != null && thumbnailTextConfig.enabled && thumbnailTextConfig.text.isNotBlank()) {
+            ReelsOverlayRenderer.drawThumbnailTextOverlayToCanvas(
+                context = context,
+                canvas = canvas,
+                frameW = w,
+                frameH = h,
+                config = thumbnailTextConfig
+            )
+        }
+        if (watermarkConfig != null && watermarkConfig.enabled && watermarkConfig.text.isNotBlank()) {
+            GalleryExporter.drawWatermarkToCanvas(canvas, w, h, watermarkConfig)
+        }
+        return bmp
+    }
+
+    /**
+     * Encodes a full Board Class teaching video (H.264 video-only MP4, audio mixed immediately
+     * afterwards by AsmrSketchAudioGenerator including voice + ducked music + ASMR).
+     * Returns (success, durationSeconds). Deletes [outputFile] on cancel or error.
+     */
+    fun encodeBoardClassToMp4(
+        context: Context,
+        outputFile: File,
+        boardConfig: BoardLessonConfig,
+        fallbackStrokes: List<PencilStroke>,
+        canvasSize: CanvasSize,
+        videoWidth: Int,
+        videoHeight: Int,
+        speedMultiplier: Float,
+        customHandConfig: CustomHandPhotoConfig?,
+        fps: Int = 24,
+        onProgress: (Float) -> Unit,
+        isCancelled: () -> Boolean
+    ): Pair<Boolean, Float> {
+        val plan = buildTimelinePlan(boardConfig, fallbackStrokes, speedMultiplier)
+        val ensured = plan.config
+        val w = (videoWidth / 2) * 2
+        val h = (videoHeight / 2) * 2
+        val metrics = BoardLayoutMetrics.compute(w.toFloat(), h.toFloat(), ensured.template)
+        val totalDurationSec = plan.totalDurationSec
+        val totalFrames = ceil(totalDurationSec * fps).toInt().coerceAtLeast(fps * 4)
+
+        val boardContentW = metrics.boardRect.width().toInt().coerceAtLeast(16)
+        val boardContentH = metrics.boardRect.height().toInt().coerceAtLeast(16)
+
+        // Pre-render static classroom wall + lighting + frame + tray + board surface once for speed
         val bgBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val bgCanvas = Canvas(bgBitmap)
         BoardSceneRenderer.drawSceneBackground(
@@ -158,7 +480,6 @@ object BoardVideoFrameExporter {
             drawBadgesAndTitle = false
         )
 
-        // Prepare codec
         val mime = MediaFormat.MIMETYPE_VIDEO_AVC
         val format = MediaFormat.createVideoFormat(mime, w, h).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
@@ -171,8 +492,13 @@ object BoardVideoFrameExporter {
         var muxer: MediaMuxer? = null
         var muxerStarted = false
         var trackIndex = -1
+        var success = false
         val frameBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val frameCanvas = Canvas(frameBmp)
+        val tempFromBmp = Bitmap.createBitmap(boardContentW, boardContentH, Bitmap.Config.ARGB_8888)
+        val tempToBmp = Bitmap.createBitmap(boardContentW, boardContentH, Bitmap.Config.ARGB_8888)
+        var cachedFromPageIdx = -1
+        var cachedToPageIdx = -1
 
         try {
             encoder = MediaCodec.createEncoderByType(mime)
@@ -183,200 +509,18 @@ object BoardVideoFrameExporter {
 
             val bufferInfo = MediaCodec.BufferInfo()
             val frameStepUs = 1_000_000L / fps
+            var encodedPtsUs = 0L
 
-            // Reusable page-snapshot bitmap for wipe/page-turn transitions
-            val tempFromBmp = Bitmap.createBitmap(boardContentW, boardContentH, Bitmap.Config.ARGB_8888)
-            val tempToBmp = Bitmap.createBitmap(boardContentW, boardContentH, Bitmap.Config.ARGB_8888)
-            var cachedFromPageIdx = -1
-            var cachedToPageIdx = -1
-
-            fun renderPageToSurfaceBitmap(target: Bitmap, pageIdx: Int, drawStrokes: Boolean) {
-                val c = Canvas(target)
-                BoardSceneRenderer.drawBoardSurface(c, RectF(0f, 0f, boardContentW.toFloat(), boardContentH.toFloat()), ensured.template)
-                if (drawStrokes) {
-                    val pStrokes = ensured.strokesForPage(pageIdx)
-                    if (pStrokes.isNotEmpty()) {
-                        c.save()
-                        c.translate(offsetX - boardRect.left, offsetY - boardRect.top)
-                        GalleryExporter.renderStrokesToCanvas(
-                            canvas = c,
-                            strokes = pStrokes,
-                            scale = strokeScale,
-                            count = pStrokes.size
-                        )
-                        c.restore()
+            fun drainOutput(endOfStream: Boolean) {
+                var drainTries = 0
+                val maxTries = if (endOfStream) 120 else 1
+                while (drainTries < maxTries) {
+                    val outIdx = encoder.dequeueOutputBuffer(bufferInfo, if (endOfStream) 10_000L else 0L)
+                    if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                        if (!endOfStream) break
+                        drainTries++
+                        continue
                     }
-                }
-            }
-
-            for (frameIdx in 0 until totalFrames) {
-                if (isCancelled()) return false to 0f
-                val elapsedMs = ((frameIdx.toLong() * 1000L) / fps).coerceAtMost(computedTotalMs)
-
-                // Find active segment
-                val seg = segments.firstOrNull { elapsedMs in it.startMs..it.endMs }
-                    ?: segments.lastOrNull()
-                    ?: BoardRenderSegment(0, 0L, computedTotalMs, 0)
-
-                // 1) Draw cached classroom wall + frame + tray + lighting
-                frameCanvas.drawBitmap(bgBitmap, 0f, 0f, null)
-
-                var activeTipX = Float.NaN
-                var activeTipY = Float.NaN
-                var prevTipX = Float.NaN
-                var prevTipY = Float.NaN
-                var activeInkArgb = ensured.template.defaultInkColorArgb
-                var activeVisibleEraser = false
-
-                when {
-                    seg.isWipeAnimation -> {
-                        if (cachedFromPageIdx != seg.fromPageIndex) {
-                            renderPageToSurfaceBitmap(tempFromBmp, seg.fromPageIndex, drawStrokes = true)
-                            cachedFromPageIdx = seg.fromPageIndex
-                        }
-                        val progress = ((elapsedMs - seg.startMs).toFloat() / (seg.endMs - seg.startMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
-                        VisibleEraserRenderer.drawBoardSweepWipe(
-                            canvas = frameCanvas,
-                            boardRect = boardRect,
-                            beforeBmp = tempFromBmp,
-                            progress = progress,
-                            template = ensured.template
-                        )
-                    }
-
-                    seg.isPageTurnTransition -> {
-                        if (cachedFromPageIdx != seg.fromPageIndex) {
-                            renderPageToSurfaceBitmap(tempFromBmp, seg.fromPageIndex, drawStrokes = true)
-                            cachedFromPageIdx = seg.fromPageIndex
-                        }
-                        if (cachedToPageIdx != seg.toPageIndex) {
-                            renderPageToSurfaceBitmap(tempToBmp, seg.toPageIndex, drawStrokes = false)
-                            cachedToPageIdx = seg.toPageIndex
-                        }
-                        val progress = ((elapsedMs - seg.startMs).toFloat() / (seg.endMs - seg.startMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
-                        BoardSceneRenderer.drawPageTurnTransition(
-                            canvas = frameCanvas,
-                            boardRect = boardRect,
-                            fromPageBmp = tempFromBmp,
-                            toPageBmp = tempToBmp,
-                            progress = progress,
-                            template = ensured.template
-                        )
-                    }
-
-                    else -> {
-                        val pStrokes = ensured.strokesForPage(seg.pageIndex)
-                        val segSpan = (seg.endMs - seg.startMs).coerceAtLeast(1L)
-                        val prog = ((elapsedMs - seg.startMs).toFloat() / segSpan).coerceIn(0f, 1f)
-                        val totalPts = pStrokes.sumOf { it.points.size.coerceAtLeast(1) }
-
-                        frameCanvas.save()
-                        frameCanvas.clipRect(boardRect)
-                        if (pStrokes.isNotEmpty() && totalPts > 0) {
-                            val targetPt = (prog * totalPts).toInt().coerceIn(0, totalPts)
-                            var remaining = targetPt
-                            val completed = mutableListOf<PencilStroke>()
-                            var partialStroke: PencilStroke? = null
-                            for (st in pStrokes) {
-                                val sz = st.points.size.coerceAtLeast(1)
-                                if (remaining >= sz) {
-                                    completed.add(st)
-                                    remaining -= sz
-                                } else if (remaining > 0) {
-                                    val subPts = st.points.take(remaining)
-                                    partialStroke = st.copy(points = subPts)
-                                    val lastPt = subPts.last()
-                                    val prevPt = subPts.getOrElse((subPts.size - 2).coerceAtLeast(0)) { lastPt }
-                                    activeTipX = offsetX + lastPt.offset.x * strokeScale
-                                    activeTipY = offsetY + lastPt.offset.y * strokeScale
-                                    prevTipX = offsetX + prevPt.offset.x * strokeScale
-                                    prevTipY = offsetY + prevPt.offset.y * strokeScale
-                                    activeInkArgb = st.color.toArgb()
-                                    activeVisibleEraser = st.isVisibleEraser
-                                    break
-                                } else {
-                                    break
-                                }
-                            }
-                            frameCanvas.save()
-                            frameCanvas.translate(offsetX, offsetY)
-                            if (completed.isNotEmpty()) {
-                                GalleryExporter.renderStrokesToCanvas(frameCanvas, completed, strokeScale, completed.size)
-                            }
-                            partialStroke?.let { ps ->
-                                GalleryExporter.renderStrokesToCanvas(frameCanvas, listOf(ps), strokeScale, 1)
-                            }
-                            frameCanvas.restore()
-                        }
-                        frameCanvas.restore()
-                    }
-                }
-
-                // 2) Draw title bar, page indicator badge, optional book prop & Akibuki logo on top
-                BoardSceneRenderer.drawSceneBackground(
-                    canvas = frameCanvas,
-                    context = context,
-                    metrics = metrics,
-                    config = ensured,
-                    activePageIndex = seg.pageIndex,
-                    drawBadgesAndTitle = true,
-                    drawSurfaceOnly = true
-                )
-
-                // 3) Draw active tool (visible duster/eraser OR writing hand)
-                if (!activeTipX.isNaN() && !activeTipY.isNaN()) {
-                    if (activeVisibleEraser) {
-                        VisibleEraserRenderer.drawEraserAtPoint(
-                            canvas = frameCanvas,
-                            tipX = activeTipX,
-                            tipY = activeTipY,
-                            prevX = prevTipX,
-                            prevY = prevTipY,
-                            scalePx = (boardRect.width() * 0.11f).coerceIn(36f, 110f),
-                            style = VisibleEraserRenderer.styleForTemplate(ensured.template),
-                            seed = frameIdx.toLong()
-                        )
-                    } else if (ensured.showHand) {
-                        WritingHandRenderer.drawWritingHand(
-                            canvas = frameCanvas,
-                            tipX = activeTipX,
-                            tipY = activeTipY,
-                            prevX = prevTipX,
-                            prevY = prevTipY,
-                            template = ensured.template,
-                            inkColorArgb = activeInkArgb,
-                            scaleBasePx = (w * 0.135f).coerceIn(64f, 178f),
-                            maxVisibleBottomY = metrics.subtitleBandRect.top,
-                            customConfig = customHandConfig
-                        )
-                    }
-                }
-
-                // 4) Dedicated bottom subtitle band (never overlaps board writing)
-                SubtitleOverlayRenderer.drawSubtitleBand(
-                    canvas = frameCanvas,
-                    context = context,
-                    subtitleBandRect = metrics.subtitleBandRect,
-                    subtitles = ensured.subtitles,
-                    elapsedMs = elapsedMs,
-                    totalDurationMs = computedTotalMs,
-                    showSubtitles = ensured.showSubtitles,
-                    subtitleSize = ensured.subtitleSize,
-                    highlightCurrentWord = ensured.highlightCurrentWord
-                )
-
-                // Lock canvas surface and blit frame
-                val surfCanvas = inputSurface.lockCanvas(null)
-                try {
-                    surfCanvas.drawBitmap(frameBmp, 0f, 0f, null)
-                } finally {
-                    inputSurface.unlockCanvasAndPost(surfCanvas)
-                }
-
-                // Drain encoded output buffers
-                while (true) {
-                    val outIdx = encoder.dequeueOutputBuffer(bufferInfo, 0L)
-                    if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) break
                     if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                         if (!muxerStarted) {
                             trackIndex = muxer.addTrack(encoder.outputFormat)
@@ -386,59 +530,81 @@ object BoardVideoFrameExporter {
                     } else if (outIdx >= 0) {
                         val outBuf = encoder.getOutputBuffer(outIdx)
                         if (outBuf != null && bufferInfo.size > 0 && muxerStarted) {
-                            bufferInfo.presentationTimeUs = frameIdx.toLong() * frameStepUs
+                            bufferInfo.presentationTimeUs = encodedPtsUs
+                            encodedPtsUs += frameStepUs
                             outBuf.position(bufferInfo.offset)
                             outBuf.limit(bufferInfo.offset + bufferInfo.size)
                             muxer.writeSampleData(trackIndex, outBuf, bufferInfo)
                         }
+                        val eos = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
                         encoder.releaseOutputBuffer(outIdx, false)
+                        if (eos && endOfStream) break
+                    }
+                }
+            }
+
+            for (frameIdx in 0 until totalFrames) {
+                if (isCancelled()) return false to 0f
+                val elapsedMs = ((frameIdx.toLong() * 1000L) / fps).coerceAtMost(plan.computedTotalMs)
+                val seg = plan.segments.firstOrNull { elapsedMs in it.startMs..it.endMs }
+                    ?: plan.segments.lastOrNull()
+
+                if (seg != null && (seg.isWipeAnimation || seg.isPageTurnTransition)) {
+                    if (cachedFromPageIdx != seg.fromPageIndex) {
+                        renderBoardPageBitmap(boardContentW, boardContentH, plan, seg.fromPageIndex, canvasSize, drawStrokes = true, target = tempFromBmp)
+                        cachedFromPageIdx = seg.fromPageIndex
+                    }
+                    if (seg.isPageTurnTransition && cachedToPageIdx != seg.toPageIndex) {
+                        renderBoardPageBitmap(boardContentW, boardContentH, plan, seg.toPageIndex, canvasSize, drawStrokes = false, target = tempToBmp)
+                        cachedToPageIdx = seg.toPageIndex
                     }
                 }
 
+                renderBoardFrameToCanvas(
+                    canvas = frameCanvas,
+                    context = context,
+                    frameWidth = w.toFloat(),
+                    frameHeight = h.toFloat(),
+                    plan = plan,
+                    canvasSize = canvasSize,
+                    elapsedMs = elapsedMs,
+                    customHandConfig = customHandConfig,
+                    cachedSceneBackground = bgBitmap,
+                    wipeFromBmp = if (seg?.isWipeAnimation == true || seg?.isPageTurnTransition == true) tempFromBmp else null,
+                    wipeToBmp = if (seg?.isPageTurnTransition == true) tempToBmp else null,
+                    animSeed = frameIdx.toLong()
+                )
+
+                val surfCanvas = inputSurface.lockCanvas(null)
+                try {
+                    surfCanvas.drawBitmap(frameBmp, 0f, 0f, null)
+                } finally {
+                    inputSurface.unlockCanvasAndPost(surfCanvas)
+                }
+
+                drainOutput(endOfStream = false)
                 onProgress(frameIdx.toFloat() / totalFrames.toFloat())
             }
 
-            // Signal end of stream and drain remaining packets
             encoder.signalEndOfInputStream()
-            var drainTries = 0
-            while (drainTries < 120) {
-                val outIdx = encoder.dequeueOutputBuffer(bufferInfo, 10_000L)
-                if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
-                    drainTries++
-                    continue
-                }
-                if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    if (!muxerStarted) {
-                        trackIndex = muxer.addTrack(encoder.outputFormat)
-                        muxer.start()
-                        muxerStarted = true
-                    }
-                } else if (outIdx >= 0) {
-                    val outBuf = encoder.getOutputBuffer(outIdx)
-                    if (outBuf != null && bufferInfo.size > 0 && muxerStarted) {
-                        outBuf.position(bufferInfo.offset)
-                        outBuf.limit(bufferInfo.offset + bufferInfo.size)
-                        muxer.writeSampleData(trackIndex, outBuf, bufferInfo)
-                    }
-                    val eos = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
-                    encoder.releaseOutputBuffer(outIdx, false)
-                    if (eos) break
-                }
-            }
-
-            tempFromBmp.recycle()
-            tempToBmp.recycle()
+            drainOutput(endOfStream = true)
             onProgress(1f)
-            return muxerStarted to totalDurationSec
+            success = muxerStarted
+            return success to totalDurationSec
         } catch (_: Exception) {
             return false to 0f
         } finally {
             try { bgBitmap.recycle() } catch (_: Exception) {}
             try { frameBmp.recycle() } catch (_: Exception) {}
+            try { tempFromBmp.recycle() } catch (_: Exception) {}
+            try { tempToBmp.recycle() } catch (_: Exception) {}
             try { encoder?.stop() } catch (_: Exception) {}
             try { encoder?.release() } catch (_: Exception) {}
             try { if (muxerStarted) muxer?.stop() } catch (_: Exception) {}
             try { muxer?.release() } catch (_: Exception) {}
+            if (!success) {
+                try { outputFile.delete() } catch (_: Exception) {}
+            }
         }
     }
 }

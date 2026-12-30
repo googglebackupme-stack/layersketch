@@ -610,7 +610,8 @@ fun SketchbookAppScreen() {
           timelineEvents = resolvedEvents,
           draftId = resolvedDraftId,
           takeId = resolvedTakeId,
-          boardConfig = boundTake?.boardConfig ?: boardConfig,
+          boardConfig = (boundTake?.boardConfig?.deepCopy()
+            ?: boardConfig?.syncActivePageStrokes(activeLayer?.strokes?.toList() ?: req.strokes)),
           customHandConfig = StudioPreferences.loadCustomHandPhotoConfig(context)
         )
         when (ExportJobManager.startExportWithOutcome(context, snapshot)) {
@@ -1345,6 +1346,7 @@ fun SketchbookAppScreen() {
           recordedStrokesForTarget.addAll(snap.recordedStrokes)
           timelineEvents.clear()
           timelineEvents.addAll(snap.timelineEvents)
+          boardConfig = snap.boardConfig
           undoStack.clear()
           redoStack.clear()
           canvasRevision++
@@ -2136,7 +2138,10 @@ fun SketchbookAppScreen() {
         },
         showBatteryOptCard = showBatteryOptCard,
         onAllowBatteryOpt = onAllowBatteryOpt,
-        onDismissBatteryOpt = onDismissBatteryOpt
+        onDismissBatteryOpt = onDismissBatteryOpt,
+        boardConfig = boundTake?.boardConfig
+          ?: boardConfig?.syncActivePageStrokes(activeLayer?.strokes?.toList() ?: emptyList()),
+        customHandConfig = remember(context, isSettingsSheetOpen) { StudioPreferences.loadCustomHandPhotoConfig(context) }
       )
     }
 
@@ -2827,7 +2832,8 @@ fun SketchbookAppScreen() {
               paperTexture = payload.paperTexture,
               layers = payload.layersSnapshot,
               strokes = payload.recordedStrokes,
-              timelineEvents = payload.timelineEvents
+              timelineEvents = payload.timelineEvents,
+              boardConfig = payload.boardConfig?.deepCopy()
             )
             isTakesSheetOpen = false
             currentDestination = AppDestination.CREATOR
@@ -2908,7 +2914,8 @@ fun SketchbookAppScreen() {
               paperTexture = paperTexture,
               layers = LayerGroupOps.deepCopyLayers(layers.toList()),
               strokes = recordedStrokesForTarget.toList(),
-              timelineEvents = timelineEvents.toList()
+              timelineEvents = timelineEvents.toList(),
+              boardConfig = boardConfig?.syncActivePageStrokes(activeLayer?.strokes?.toList() ?: emptyList())
             )
             Toast.makeText(context, "${savedMeta.name} সেভ হয়েছে", Toast.LENGTH_SHORT).show()
           } else if (hadStrokes) {

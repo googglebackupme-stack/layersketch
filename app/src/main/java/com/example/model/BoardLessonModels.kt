@@ -212,6 +212,30 @@ data class BoardLessonConfig(
             activePageIndex = 0
         )
     }
+
+    /** Returns an independent copy with synced active page strokes for immutable export snapshots. */
+    fun syncActivePageStrokes(currentStrokes: List<PencilStroke>): BoardLessonConfig {
+        val ensured = ensureAtLeastOnePage(currentStrokes)
+        val idx = ensured.safeActivePageIndex
+        val updatedPages = ensured.pages.mapIndexed { i, page ->
+            if (i == idx) page.copy(strokes = currentStrokes.map { it.copy(points = it.points.toList()) })
+            else page.copy(strokes = page.strokes.map { it.copy(points = it.points.toList()) })
+        }
+        return ensured.copy(
+            pages = updatedPages,
+            subtitles = ensured.subtitles.map { it.copy() },
+            boardActions = ensured.boardActions.map { it.copy() }
+        )
+    }
+
+    /** Creates a deep immutable copy so concurrent draft edits cannot mutate export snapshots. */
+    fun deepCopy(): BoardLessonConfig = copy(
+        pages = pages.map { p ->
+            p.copy(strokes = p.strokes.map { s -> s.copy(points = s.points.toList()) })
+        },
+        subtitles = subtitles.map { it.copy() },
+        boardActions = boardActions.map { it.copy() }
+    )
 }
 
 /**
@@ -308,7 +332,7 @@ data class BoardLayoutMetrics(
             val pageIndicatorX = boardRect.left + badgeMargin
             val pageIndicatorY = boardRect.top + badgeMargin + h * 0.022f
 
-            val logoW = (boardRect.width() * 0.20f).coerceIn(72f, 220f)
+            val logoW = (boardRect.width() * 0.20f).coerceIn(24f, 220f)
             val logoH = logoW * 0.48f
             val logoRect = RectF(
                 boardRect.right - badgeMargin - logoW,
