@@ -263,7 +263,7 @@ fun StudioLayerDrawerHost(
             onCanvasRevisionBump()
             Toast.makeText(
               context,
-              if (updated.locked) "🔒 '${updated.name}' লক করা হয়েছে" else "🔓 '${updated.name}' আনলক হয়েছে",
+              if (updated.locked) "🔒 '${updated.name}' লক করা হয়েছে" else "🔓 '${updated.name}' আনলক হয়েছে",
               Toast.LENGTH_SHORT
             ).show()
           }
@@ -281,7 +281,7 @@ fun StudioLayerDrawerHost(
               onCanvasRevisionBump()
               Toast.makeText(
                 context,
-                "'${upper.name}' নিচের '${lower.name}' লেয়ারে মার্জ হয়েছে",
+                "'${upper.name}' নিচের '${lower.name}' লেয়ারে মার্জ হয়েছে",
                 Toast.LENGTH_SHORT
               ).show()
             } else if (lower.locked) {

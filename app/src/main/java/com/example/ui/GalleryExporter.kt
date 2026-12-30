@@ -222,7 +222,7 @@ object GalleryExporter {
       withContext(Dispatchers.Main) {
         Toast.makeText(
           context,
-          "📸 ক্যানভাসের ছবি ও ব্যাকগ্রাউন্ড গ্যালারিতে সেভ হয়েছে! (mahfujdrawing)",
+          "📸 ক্যানভাসের ছবি ও ব্যাকগ্রাউন্ড গ্যালারিতে সেভ হয়েছে! (mahfujdrawing)",
           Toast.LENGTH_LONG
         ).show()
       }
@@ -231,7 +231,7 @@ object GalleryExporter {
     } catch (e: Exception) {
       e.printStackTrace()
       withContext(Dispatchers.Main) {
-        Toast.makeText(context, "ছবি সেভ করতে সমস্যা হয়েছে", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "ছবি সেভ করতে সমস্যা হয়েছে", Toast.LENGTH_SHORT).show()
       }
       null
     }
@@ -372,7 +372,7 @@ object GalleryExporter {
           if (showToasts) {
             Toast.makeText(
               context,
-              "ভিডিও এবং আর্ট গ্যালারিতে সেভ হয়েছে! (mahfujdrawing)",
+              "ভিডিও এবং আর্ট গ্যালারিতে সেভ হয়েছে! (mahfujdrawing)",
               Toast.LENGTH_LONG
             ).show()
           }

@@ -449,9 +449,9 @@ fun HomeScreen(
           item {
             HomeEmptyCard(
               icon = Icons.Default.Brush,
-              title = "এখনো কোনো কাজ সংরক্ষিত নেই",
-              subtitle = "উপরের “নতুন আঁকা শুরু করুন” বোতামে চাপ দিয়ে প্রথম কাজ শুরু করুন।",
-              actionLabel = "এখনই আঁকুন",
+              title = "এখনো কোনো আঁকা জমা নেই — প্রথম কাজটি শুরু করুন।",
+              subtitle = "",
+              actionLabel = "নতুন আঁকা শুরু করুন",
               onActionClick = onStartNewCanvas,
               modifier = Modifier.fillMaxWidth().widthIn(max = 600.dp)
             )
@@ -501,8 +501,8 @@ fun HomeScreen(
           item {
             HomeEmptyCard(
               icon = Icons.Default.VideoLibrary,
-              title = "এখনো কোনো ভিডিও তৈরি হয়নি",
-              subtitle = "আঁকা শেষে ভিডিও ট্যাব থেকে MP4 তৈরি করলে এখানে দেখাবে।",
+              title = "এখনো কোনো ভিডিও তৈরি হয়নি — এক্সপোর্ট করলে এখানে দেখাবে।",
+              subtitle = "",
               actionLabel = "ভিডিও স্টুডিও খুলুন",
               onActionClick = onOpenCreatorTab,
               modifier = Modifier.fillMaxWidth().widthIn(max = 600.dp)
@@ -1063,15 +1063,19 @@ private fun HomeEmptyCard(
         text = title,
         fontFamily = HindSiliguri,
         fontSize = 14.sp,
-        fontWeight = FontWeight.Bold,
-        color = AkibukiColors.LightInk
+        fontWeight = FontWeight.SemiBold,
+        color = AkibukiColors.LightInk,
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center
       )
-      Text(
-        text = subtitle,
-        fontFamily = HindSiliguri,
-        fontSize = 12.sp,
-        color = AkibukiColors.LightSecondary
-      )
+      if (subtitle.isNotBlank()) {
+        Text(
+          text = subtitle,
+          fontFamily = HindSiliguri,
+          fontSize = 12.sp,
+          color = AkibukiColors.LightSecondary,
+          textAlign = androidx.compose.ui.text.style.TextAlign.Center
+        )
+      }
       Spacer(modifier = Modifier.height(2.dp))
       OutlinedButton(
         onClick = onActionClick,

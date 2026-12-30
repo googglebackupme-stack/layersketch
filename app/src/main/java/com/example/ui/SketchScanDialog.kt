@@ -1,7 +1,5 @@
 package com.example.ui
 
-import android.Manifest
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -81,7 +79,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.model.ScanCleanupParams
 import com.example.model.ScanImportRole
@@ -189,16 +186,6 @@ fun SketchScanDialog(
       cameraLauncher.launch(uri)
     } catch (_: Exception) {
       errorMessage = "ক্যামেরা চালু করা যায়নি। গ্যালারি থেকে ছবি বাছাই করতে পারেন।"
-    }
-  }
-
-  val cameraPermissionLauncher = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.RequestPermission()
-  ) { granted ->
-    if (granted) {
-      launchCameraCapture()
-    } else {
-      errorMessage = "ক্যামেরা অনুমতি দেওয়া হয়নি। গ্যালারি থেকে ছবি বেছে নিন অথবা সেটিংস থেকে অনুমতি দিন।"
     }
   }
 
@@ -387,14 +374,7 @@ fun SketchScanDialog(
                 )
                 Spacer(Modifier.height(20.dp))
                 Button(
-                  onClick = {
-                    val hasPerm = ContextCompat.checkSelfPermission(
-                      context,
-                      Manifest.permission.CAMERA
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (hasPerm) launchCameraCapture()
-                    else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                  },
+                  onClick = { launchCameraCapture() },
                   shape = AkibukiRadii.Button,
                   colors = ButtonDefaults.buttonColors(containerColor = AkibukiColors.LightPrimary),
                   modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("scan_camera_btn")

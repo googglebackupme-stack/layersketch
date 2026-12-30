@@ -177,7 +177,9 @@ class MainActivity : ComponentActivity() {
 
     setContent {
       MyApplicationTheme {
-        SketchbookAppScreen()
+        com.example.ui.AkibukiLaunchHost {
+          SketchbookAppScreen()
+        }
       }
     }
   }

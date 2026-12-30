@@ -157,29 +157,38 @@ fun TakesSheet(
         Column(
           modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 40.dp),
+            .padding(horizontal = 24.dp, vertical = 34.dp),
           horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(8.dp)
+          verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
           Icon(
             imageVector = Icons.Default.VideoLibrary,
             contentDescription = null,
-            tint = AkibukiColors.LightSecondary,
+            tint = AkibukiColors.LightPrimary,
             modifier = Modifier.size(36.dp)
           )
           Text(
-            text = "এখনো কোনো টেক সেভ হয়নি",
+            text = "এখনো কোনো টেক সেভ হয়নি — রেকর্ড করলেই এখানে জমা হবে।",
             fontFamily = HindSiliguri,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Bold,
-            color = AkibukiColors.LightInk
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = AkibukiColors.LightInk,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center
           )
-          Text(
-            text = "আঁকার সময় উপরের \"রেকর্ড\" বাটনে চাপ দিয়ে শুরু করুন — থামালেই সেটি স্বয়ংক্রিয়ভাবে টেক হিসেবে জমা হবে।",
-            fontFamily = HindSiliguri,
-            fontSize = 12.sp,
-            color = AkibukiColors.LightSecondary
-          )
+          OutlinedButton(
+            onClick = onDismiss,
+            shape = AkibukiRadii.Button,
+            border = BorderStroke(1.dp, AkibukiColors.LightPrimary),
+            modifier = Modifier.heightIn(min = 48.dp).testTag("takes_empty_back_btn")
+          ) {
+            Text(
+              text = "আঁকায় ফিরুন",
+              fontFamily = HindSiliguri,
+              fontSize = 13.sp,
+              fontWeight = FontWeight.Bold,
+              color = AkibukiColors.LightPrimary
+            )
+          }
         }
       } else {
         LazyColumn(

@@ -95,8 +95,7 @@ import kotlin.math.roundToInt
 
 /**
  * Tab 1 — "হুক" (Concept B dark styling)
- * Wires real existing hook toggles ("শেষ ছবির ঝলক", "প্রশ্ন"/title overlay)
- * and honestly marks unimplemented modes ("আগে-পরে", "লুপ এন্ডিং") as "শীঘ্রই আসছে".
+ * Wires hook style choices ("শেষ ছবির ঝলক", "প্রশ্ন", "আগে-পরে"), title overlay, and "লুপ এন্ডিং".
  */
 @Composable
 fun CreatorHookTab(

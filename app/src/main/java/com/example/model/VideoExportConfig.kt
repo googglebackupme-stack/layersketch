@@ -37,7 +37,7 @@ enum class PenStyle(
     id = "artist_hand",
     title = "শিল্পী হাত ও কলম",
     icon = "✍️",
-    description = "বাস্তব মানুষের হাত দিয়ে আর্ট করার ভাইরাল ভিজ্যুয়াল"
+    description = "বাস্তব মানুষের হাত দিয়ে আর্ট করার ভাইরাল ভিজ্যুয়াল"
   ),
   CALLIGRAPHY_BRUSH(
     id = "calligraphy_brush",
@@ -164,7 +164,7 @@ enum class ExportCameraMode(
     shortLabel = "সিনেমাটিক",
     icon = "🎥",
     maxZoom = 1.24f,
-    description = "লেখার ওপর নরম জুম হয়ে শেষে পুরো পেজ দেখাবে"
+    description = "লেখার ওপর নরম জুম হয়ে শেষে পুরো পেজ দেখাবে"
   ),
   PEN_FOLLOW(
     id = "follow",

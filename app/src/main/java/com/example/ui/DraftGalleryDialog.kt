@@ -303,15 +303,16 @@ fun DraftGalleryDialog(
         Box(
           modifier = Modifier
             .fillMaxWidth()
-            .height(200.dp)
+            .padding(vertical = 8.dp)
             .clip(AkibukiRadii.Card)
             .background(AkibukiColors.LightSurface)
-            .border(1.dp, AkibukiColors.LightBorder, AkibukiRadii.Card),
+            .border(1.dp, AkibukiColors.LightBorder, AkibukiRadii.Card)
+            .padding(horizontal = 20.dp, vertical = 26.dp),
           contentAlignment = Alignment.Center
         ) {
           Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
           ) {
             Box(
               modifier = Modifier
@@ -328,18 +329,30 @@ fun DraftGalleryDialog(
               )
             }
             Text(
-              "এখনো কোনো খসড়া সংরক্ষিত নেই",
+              "এখনো কোনো খসড়া জমা নেই — আঁকলেই অটো-সংরক্ষিত হবে।",
               fontFamily = HindSiliguri,
               fontSize = 14.sp,
-              fontWeight = FontWeight.Bold,
-              color = AkibukiColors.LightInk
+              fontWeight = FontWeight.SemiBold,
+              color = AkibukiColors.LightInk,
+              textAlign = androidx.compose.ui.text.style.TextAlign.Center
             )
-            Text(
-              "আঁকা শুরু করলেই এখানে অটো-সংরক্ষিত হবে",
-              fontFamily = HindSiliguri,
-              fontSize = 12.sp,
-              color = AkibukiColors.LightSecondary
-            )
+            OutlinedButton(
+              onClick = {
+                onNewCanvas()
+                onDismiss()
+              },
+              shape = AkibukiRadii.Button,
+              border = androidx.compose.foundation.BorderStroke(1.dp, AkibukiColors.LightPrimary),
+              modifier = Modifier.heightIn(min = 48.dp).testTag("draft_empty_new_canvas_btn")
+            ) {
+              Text(
+                "নতুন আঁকা শুরু করুন",
+                fontFamily = HindSiliguri,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = AkibukiColors.LightPrimary
+              )
+            }
           }
         }
       } else {

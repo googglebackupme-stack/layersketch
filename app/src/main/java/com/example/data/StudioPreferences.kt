@@ -61,6 +61,14 @@ object StudioPreferences {
     prefs(context).edit().putBoolean("live_canvas_sound", enabled).apply()
   }
 
+  fun hasCompletedOnboarding(context: Context): Boolean {
+    return prefs(context).getBoolean("onboarding_completed", false)
+  }
+
+  fun setOnboardingCompleted(context: Context, completed: Boolean) {
+    prefs(context).edit().putBoolean("onboarding_completed", completed).apply()
+  }
+
   fun loadLastDraftId(context: Context): String? {
     return prefs(context).getString("last_draft_id", null)
   }
