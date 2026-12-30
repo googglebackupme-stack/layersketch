@@ -420,6 +420,10 @@ fun SketchbookAppScreen() {
   var showCanvasResetConfirmDialog by remember { mutableStateOf(false) }
   var showClearLayerConfirmDialog by remember { mutableStateOf(false) }
   var showUndoHistoryDialog by remember { mutableStateOf(false) }
+  var savedContentFingerprint by remember { mutableIntStateOf(0) }
+  var pendingLeaveReason by remember { mutableStateOf<com.example.ui.CanvasLeaveReason?>(null) }
+  var pendingLeaveAction by remember { mutableStateOf<com.example.ui.PendingLeaveAction?>(null) }
+  var creatorOpenedFromDraw by remember { mutableStateOf(false) }
 
   // Top-level navigation preserving ALL drawing, recording & creator state
   var currentDestination by remember { mutableStateOf(AppDestination.HOME) }
@@ -558,91 +562,19 @@ fun SketchbookAppScreen() {
     ?: lastExportedVideoUriFallback
 
   val startCreatorExport: (CreatorExportRequest) -> Unit = { req ->
-    try {
-      if (ExportJobManager.isRunning) {
-        Toast.makeText(
-          context,
-          "আগে থেকে একটি ভিডিও তৈরি হচ্ছে, শেষ হলে আবার চেষ্টা করুন",
-          Toast.LENGTH_SHORT
-        ).show()
-      } else {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-          try {
-            val granted = ContextCompat.checkSelfPermission(
-              context,
-              Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) {
-              notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-          } catch (pt: Throwable) {
-            android.util.Log.e("MainActivity", "Notification permission check/request failed", pt)
-          }
-        }
-        val boundTake = activeExportTakeContext
-        val resolvedDraftId = boundTake?.draftId ?: currentDraftId
-        val resolvedTakeId = boundTake?.takeId
-        val resolvedEvents = try {
-          boundTake?.timelineEvents?.toList() ?: timelineEvents.toList()
-        } catch (et: Throwable) {
-          android.util.Log.e("MainActivity", "Failed to copy timeline events for export", et)
-          emptyList()
-        }
-        val resolvedTitle = boundTake?.takeName?.let { "$currentDraftTitle • $it" } ?: currentDraftTitle
-        val snapshot = ImmutableExportSnapshot.from(
-          draftTitle = resolvedTitle,
-          layerName = req.layerName,
-          strokes = req.strokes,
-          canvasSize = req.canvasSize,
-          canvasColor = req.canvasColor,
-          canvasBgImage = req.canvasBgImage,
-          layers = req.layers,
-          includePenAnimation = req.includePenAnimation,
-          penScale = req.penScale,
-          penAngle = req.penAngle,
-          penStyle = req.penStyle,
-          autoMatchBrushTool = req.autoMatchBrushTool,
-          speedMultiplier = req.speedMultiplier,
-          includeAsmrAudio = req.includeAsmrAudio,
-          watermarkConfig = req.watermarkConfig,
-          cameraMode = req.cameraMode,
-          studioEffects = req.studioEffects,
-          reelConfig = req.reelConfig,
-          durationLabel = req.durationLabel,
-          timelineEvents = resolvedEvents,
-          draftId = resolvedDraftId,
-          takeId = resolvedTakeId,
-          boardConfig = (boundTake?.boardConfig?.deepCopy()
-            ?: boardConfig?.syncActivePageStrokes(activeLayer?.strokes?.toList() ?: req.strokes)),
-          customHandConfig = StudioPreferences.loadCustomHandPhotoConfig(context)
-        )
-        when (ExportJobManager.startExportWithOutcome(context, snapshot)) {
-          com.example.export.StartExportOutcome.ALREADY_RUNNING -> {
-            Toast.makeText(
-              context,
-              "আগে থেকে একটি ভিডিও তৈরি হচ্ছে, শেষ হলে আবার চেষ্টা করুন",
-              Toast.LENGTH_SHORT
-            ).show()
-          }
-          com.example.export.StartExportOutcome.FAILED -> {
-            Toast.makeText(
-              context,
-              "ভিডিও এক্সপোর্ট শুরু করতে সমস্যা হয়েছে। আপনার আঁকা নিরাপদ আছে।",
-              Toast.LENGTH_LONG
-            ).show()
-          }
-          com.example.export.StartExportOutcome.STARTED_SERVICE,
-          com.example.export.StartExportOutcome.STARTED_IN_PROCESS -> Unit
-        }
+    executeCreatorExport(
+      context = context,
+      req = req,
+      boundTake = activeExportTakeContext,
+      currentDraftId = currentDraftId,
+      currentDraftTitle = currentDraftTitle,
+      timelineEvents = timelineEvents,
+      boardConfig = boardConfig,
+      activeLayerStrokes = activeLayer?.strokes?.toList(),
+      requestNotificationPermission = {
+        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
       }
-    } catch (t: Throwable) {
-      android.util.Log.e("MainActivity", "startCreatorExport failed unexpectedly", t)
-      Toast.makeText(
-        context,
-        "ভিডিও এক্সপোর্ট শুরু করতে সমস্যা হয়েছে। আপনার আঁকা নিরাপদ আছে।",
-        Toast.LENGTH_LONG
-      ).show()
-    }
+    )
   }
 
   val cancelCreatorExport: () -> Unit = {
@@ -911,99 +843,19 @@ fun SketchbookAppScreen() {
 
   // Common Undo Handler (আগের সমস্ত হিস্টোরি স্ট্রোক এক এক করে সম্পূর্ণ মুছে ফেলার নিখুঁত সিস্টেম)
   val performUndo: () -> Unit = {
-    val activeAppend = appendSession
-    if (activeAppend != null && undoStack.size <= activeAppend.baseUndoDepth) {
-      Toast.makeText(context, "মূল টেকের স্ট্রোক আনডু করা যাবে না", Toast.LENGTH_SHORT).show()
-    } else {
-      var undone = false
-      if (undoStack.isNotEmpty()) {
-        val item = undoStack.removeLast()
-        if (item.isFullSnapshot && item.snapshotBefore != null && item.snapshotAfter != null) {
-          restoreFullSnapshot(item.snapshotBefore)
-          redoStack.add(item)
-          item.actionLabelBn?.let { Toast.makeText(context, "আনডু: $it", Toast.LENGTH_SHORT).show() }
-          undone = true
-        } else {
-          val targetL = layers.find { it.id == item.layerId }
-          if (targetL != null) {
-            if (item.isBatch && item.batchLayerBefore != null && item.batchLayerAfter != null) {
-              targetL.strokes.clear()
-              targetL.strokes.addAll(item.batchLayerBefore)
-              redoStack.add(
-                UndoActionItem(
-                  layerId = item.layerId,
-                  batchLayerBefore = item.batchLayerBefore,
-                  batchLayerAfter = item.batchLayerAfter
-                )
-              )
-              undone = true
-            } else if (item.stroke != null) {
-              if (!item.isErased && item.replacedOriginalStroke != null) {
-                // Predictive Stroke Undo (Step 1): replace crisp shape with the exact original rough stroke!
-                val idx = targetL.strokes.indexOfFirst { it.id == item.stroke.id }
-                if (idx >= 0) {
-                  targetL.strokes[idx] = item.replacedOriginalStroke
-                } else {
-                  targetL.strokes.add(item.replacedOriginalStroke)
-                }
-                if (isLiveRecording && item.layerId == recTargetLayerId) {
-                  val recIdx = recordedStrokesForTarget.indexOfFirst { it.id == item.stroke.id }
-                  if (recIdx >= 0) recordedStrokesForTarget[recIdx] = item.replacedOriginalStroke
-                }
-                redoStack.add(
-                  UndoActionItem(
-                    layerId = item.layerId,
-                    stroke = item.stroke,
-                    isErased = false,
-                    replacedOriginalStroke = item.replacedOriginalStroke
-                  )
-                )
-                // Keep original rough stroke on undoStack so 2nd undo removes it completely
-                undoStack.add(UndoActionItem(item.layerId, item.replacedOriginalStroke, isErased = false))
-                undone = true
-              } else if (!item.isErased) {
-                // ড্রয়িং স্ট্রোক মুছে ফেলা (Undo Draw)
-                val removed = targetL.strokes.removeAll { it.id == item.stroke.id }
-                if (!removed && targetL.strokes.isNotEmpty() && activeAppend == null) {
-                  targetL.strokes.removeLast()
-                }
-                redoStack.add(UndoActionItem(item.layerId, item.stroke, isErased = false))
-                if (isLiveRecording && item.layerId == recTargetLayerId && (activeAppend == null || item.stroke.id !in activeAppend.baseStrokeIds)) {
-                  recordedStrokesForTarget.removeAll { it.id == item.stroke.id }
-                }
-                undone = true
-              } else {
-                // ইরেজ করা স্ট্রোক পুনরায় ফিরিয়ে আনা (Undo Erase)
-                targetL.strokes.add(item.stroke)
-                redoStack.add(UndoActionItem(item.layerId, item.stroke, isErased = true))
-                if (isLiveRecording && item.layerId == recTargetLayerId) {
-                  recordedStrokesForTarget.add(item.stroke)
-                }
-                undone = true
-              }
-            }
-          }
-        }
-      }
-
-      if (!undone && activeAppend == null) {
-        // Fallback: undoStack শেষ হয়ে গেলেও একটিভ লেয়ার বা পূর্বের ড্রয়িং লেয়ার থেকে আগের স্ট্রোক মুছুন
-        val targetL = activeLayer?.takeIf { it.strokes.isNotEmpty() }
-          ?: layers.firstOrNull { it.type == LayerType.DRAWING && it.strokes.isNotEmpty() }
-        if (targetL != null && targetL.strokes.isNotEmpty()) {
-          val stroke = targetL.strokes.removeLast()
-          redoStack.add(UndoActionItem(targetL.id, stroke, isErased = false))
-          if (isLiveRecording && targetL.id == recTargetLayerId) {
-            recordedStrokesForTarget.removeAll { it.id == stroke.id }
-          }
-          undone = true
-        }
-      }
-
-      if (undone) {
-        canvasRevision++
-      }
-    }
+    executeUndo(
+      context = context,
+      activeAppend = appendSession,
+      undoStack = undoStack,
+      redoStack = redoStack,
+      layers = layers,
+      activeLayer = activeLayer,
+      isLiveRecording = isLiveRecording,
+      recTargetLayerId = recTargetLayerId,
+      recordedStrokesForTarget = recordedStrokesForTarget,
+      restoreFullSnapshot = restoreFullSnapshot,
+      onCanvasChanged = { canvasRevision++ }
+    )
   }
 
   // Multi-step Undo Handler (আগের একাধিক স্ট্রোক একসাথে মোছা)
@@ -1048,68 +900,17 @@ fun SketchbookAppScreen() {
 
   // Common Redo Handler
   val performRedo: () -> Unit = {
-    if (redoStack.isNotEmpty()) {
-      val item = redoStack.removeLast()
-      if (item.isFullSnapshot && item.snapshotBefore != null && item.snapshotAfter != null) {
-        restoreFullSnapshot(item.snapshotAfter)
-        undoStack.add(item)
-        item.actionLabelBn?.let { Toast.makeText(context, "রিডু: $it", Toast.LENGTH_SHORT).show() }
-      } else {
-      val targetL = layers.find { it.id == item.layerId }
-      if (targetL != null) {
-        if (item.isBatch && item.batchLayerBefore != null && item.batchLayerAfter != null) {
-          targetL.strokes.clear()
-          targetL.strokes.addAll(item.batchLayerAfter)
-          undoStack.add(
-            UndoActionItem(
-              layerId = item.layerId,
-              batchLayerBefore = item.batchLayerBefore,
-              batchLayerAfter = item.batchLayerAfter
-            )
-          )
-        } else if (item.stroke != null) {
-          if (!item.isErased && item.replacedOriginalStroke != null) {
-            // Predictive Stroke Redo: swap raw rough stroke back to crisp recognized shape
-            val idx = targetL.strokes.indexOfFirst { it.id == item.replacedOriginalStroke.id }
-            if (idx >= 0) {
-              targetL.strokes[idx] = item.stroke
-            } else {
-              targetL.strokes.add(item.stroke)
-            }
-            if (isLiveRecording && item.layerId == recTargetLayerId) {
-              val recIdx = recordedStrokesForTarget.indexOfFirst { it.id == item.replacedOriginalStroke.id }
-              if (recIdx >= 0) recordedStrokesForTarget[recIdx] = item.stroke else recordedStrokesForTarget.add(item.stroke)
-            }
-            // Drop redundant raw undo entry directly beneath so 1 undo goes back to raw again
-            if (undoStack.isNotEmpty() && undoStack.last().stroke?.id == item.replacedOriginalStroke.id && undoStack.last().replacedOriginalStroke == null) {
-              undoStack.removeLast()
-            }
-            undoStack.add(
-              UndoActionItem(
-                layerId = item.layerId,
-                stroke = item.stroke,
-                isErased = false,
-                replacedOriginalStroke = item.replacedOriginalStroke
-              )
-            )
-          } else if (!item.isErased) {
-            targetL.strokes.add(item.stroke)
-            undoStack.add(UndoActionItem(item.layerId, item.stroke, isErased = false))
-            if (isLiveRecording && item.layerId == recTargetLayerId) {
-              recordedStrokesForTarget.add(item.stroke)
-            }
-          } else {
-            targetL.strokes.removeAll { it.id == item.stroke.id }
-            undoStack.add(UndoActionItem(item.layerId, item.stroke, isErased = true))
-            if (isLiveRecording && item.layerId == recTargetLayerId) {
-              recordedStrokesForTarget.removeAll { it.id == item.stroke.id }
-            }
-          }
-        }
-        canvasRevision++
-      }
-      }
-    }
+    executeRedo(
+      context = context,
+      undoStack = undoStack,
+      redoStack = redoStack,
+      layers = layers,
+      isLiveRecording = isLiveRecording,
+      recTargetLayerId = recTargetLayerId,
+      recordedStrokesForTarget = recordedStrokesForTarget,
+      restoreFullSnapshot = restoreFullSnapshot,
+      onCanvasChanged = { canvasRevision++ }
+    )
   }
 
   val performRedoMultiple: (Int) -> Unit = { count ->
@@ -1207,11 +1008,32 @@ fun SketchbookAppScreen() {
       lCaricature.strokes.forEach { stroke ->
         undoStack.add(UndoActionItem(lCaricature.id, stroke, isErased = false))
       }
+      savedContentFingerprint = com.example.ui.computeDraftContentFingerprint(
+        currentDraftId, currentDraftTitle, canvasBackgroundColor.toArgb(), paperTexture.name,
+        layers.toList(), recordedStrokesForTarget.toList(), timelineEvents.toList(), boardConfig
+      )
     }
   }
 
-  val saveCurrentDraft: (Boolean) -> Unit = { showToast ->
-    if (layers.isNotEmpty()) {
+  val currentContentFingerprint: () -> Int = {
+    val activeStrokes = layers.find { it.id == activeLayerId }?.strokes?.toList() ?: emptyList()
+    com.example.ui.computeDraftContentFingerprint(
+      currentDraftId, currentDraftTitle, canvasBackgroundColor.toArgb(), paperTexture.name,
+      layers.toList(), recordedStrokesForTarget.toList(), timelineEvents.toList(),
+      com.example.ui.syncBoardWithStrokes(boardConfig, activeStrokes)
+    )
+  }
+
+  val saveCurrentDraftWithCallback: (Boolean, () -> Unit) -> Unit = { showToast, onSaved ->
+    if (layers.isEmpty()) {
+      onSaved()
+    } else {
+      val activeStrokes = layers.find { it.id == activeLayerId }?.strokes?.toList() ?: emptyList()
+      val syncedBoard = com.example.ui.syncBoardWithStrokes(boardConfig, activeStrokes)
+      val fpAtSave = com.example.ui.computeDraftContentFingerprint(
+        currentDraftId, currentDraftTitle, canvasBackgroundColor.toArgb(), paperTexture.name,
+        layers.toList(), recordedStrokesForTarget.toList(), timelineEvents.toList(), syncedBoard
+      )
       val snapshot = DraftSnapshot(
         draftId = currentDraftId,
         title = currentDraftTitle,
@@ -1223,27 +1045,124 @@ fun SketchbookAppScreen() {
         recTargetLayerId = recTargetLayerId,
         recordedStrokes = recordedStrokesForTarget.toList(),
         timelineEvents = timelineEvents.toList(),
-        boardConfig = boardConfig?.let { bc ->
-          val curStrokes = layers.find { it.id == activeLayerId }?.strokes ?: emptyList()
-          val ensured = bc.ensureAtLeastOnePage(curStrokes)
-          val pages = ensured.pages.toMutableList()
-          pages[ensured.safeActivePageIndex] = pages[ensured.safeActivePageIndex].copy(strokes = curStrokes.toList())
-          ensured.copy(pages = pages)
-        }
+        boardConfig = syncedBoard
       )
       coroutineScope.launch {
         try {
           draftRepository.saveDraft(snapshot)
           StudioPreferences.saveLastDraftId(context, currentDraftId)
-          val timeStr = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
-          lastAutoSaveLabel = timeStr
+          savedContentFingerprint = fpAtSave
+          lastAutoSaveLabel = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
           hasAutoSaved = true
-          if (showToast) {
-            Toast.makeText(context, "ড্রাফট সেভ হয়েছে / Draft saved", Toast.LENGTH_SHORT).show()
-          }
+          if (showToast) Toast.makeText(context, "ড্রাফট সেভ হয়েছে / Draft saved", Toast.LENGTH_SHORT).show()
         } catch (_: Exception) {}
+        onSaved()
       }
     }
+  }
+
+  val saveCurrentDraft: (Boolean) -> Unit = { showToast -> saveCurrentDraftWithCallback(showToast) {} }
+
+  val performLeaveAction: (com.example.ui.PendingLeaveAction) -> Unit = { action ->
+    when (action) {
+      com.example.ui.PendingLeaveAction.GO_HOME -> currentDestination = AppDestination.HOME
+      com.example.ui.PendingLeaveAction.OPEN_CREATOR -> {
+        creatorOpenedFromDraw = (currentDestination == AppDestination.DRAW)
+        currentDestination = AppDestination.CREATOR
+      }
+      com.example.ui.PendingLeaveAction.OPEN_SETTINGS -> isSettingsSheetOpen = true
+    }
+  }
+
+  val requestLeaveFromCanvas: (com.example.ui.PendingLeaveAction) -> Unit = { action ->
+    val dirty = com.example.ui.hasUnsavedCanvasWork(
+      hasAutoSaved = hasAutoSaved,
+      hasAnyStrokesOrBoard = layers.any { it.type == LayerType.DRAWING && it.strokes.isNotEmpty() } || boardConfig?.isActiveBoardClass == true,
+      currentFingerprint = currentContentFingerprint(),
+      savedFingerprint = savedContentFingerprint
+    )
+    val reason = com.example.ui.resolveCanvasLeaveReason(
+      isLiveRecording, appendSession != null, dirty, boardConfig?.isActiveBoardClass == true
+    )
+    if (reason == null) performLeaveAction(action) else { pendingLeaveReason = reason; pendingLeaveAction = action }
+  }
+
+  val guardBottomNavSwitch: (com.example.ui.PendingLeaveAction) -> Unit = { action ->
+    if (isLiveRecording || appendSession != null) {
+      pendingLeaveReason = com.example.ui.CanvasLeaveReason.RECORDING
+      pendingLeaveAction = action
+    } else performLeaveAction(action)
+  }
+
+  val stopRecordingSaveTakeAndThen: ((Boolean) -> Unit) -> Unit = { onDone ->
+    val hadStrokes = recordedStrokesForTarget.isNotEmpty()
+    isLiveRecording = false
+    val strokesSnap = recordedStrokesForTarget.toList()
+    val layersSnap = LayerGroupOps.deepCopyLayers(layers.toList())
+    val syncedBoard = com.example.ui.syncBoardWithStrokes(boardConfig, activeLayer?.strokes?.toList() ?: emptyList())
+    val layerTitle = layers.find { it.id == recTargetLayerId }?.name ?: "লেয়ার"
+    saveNewTakeFromCurrentRecording { savedMeta ->
+      if (savedMeta != null) {
+        activeExportTakeContext = ActiveExportTakeContext(
+          currentDraftId, savedMeta.id, savedMeta.name, layerTitle,
+          currentCanvasSize.copy(), canvasBackgroundColor, paperTexture,
+          layersSnap, strokesSnap, timelineEvents.toList(), syncedBoard?.deepCopy()
+        )
+        Toast.makeText(context, "${savedMeta.name} সেভ হয়েছে", Toast.LENGTH_SHORT).show()
+      } else if (hadStrokes) refreshDraftTakes(false)
+      onDone(savedMeta != null)
+    }
+  }
+
+  val handlePreviewVideoFromCanvas: () -> Unit = {
+    val boundTake = activeExportTakeContext?.takeIf { it.draftId == currentDraftId }
+    val syncedBoard = com.example.ui.syncBoardWithStrokes(boardConfig, activeLayer?.strokes?.toList() ?: emptyList())
+    com.example.ui.dispatchCanvasPreviewTap(
+      isLiveRecording = isLiveRecording,
+      hasAppendSession = appendSession != null,
+      liveRecordedStrokeCount = recordedStrokesForTarget.size,
+      hasSavedTakeForDraft = draftTakes.isNotEmpty(),
+      hasBoundTakeForDraft = boundTake != null,
+      onNeedRecording = {
+        Toast.makeText(context, com.example.ui.MSG_RECORD_FIRST_FOR_PREVIEW, Toast.LENGTH_SHORT).show()
+      },
+      onFinishAppend = {
+        finishAppendSession()
+        activeExportTakeContext = null
+        if (syncedBoard != null) boardConfig = syncedBoard
+        saveCurrentDraft(false)
+        creatorOpenedFromDraw = true
+        currentDestination = AppDestination.CREATOR
+      },
+      onStopAndSaveTake = {
+        stopRecordingSaveTakeAndThen { saveCurrentDraft(false) }
+        creatorOpenedFromDraw = true
+        currentDestination = AppDestination.CREATOR
+      },
+      onOpenExisting = {
+        if (boundTake != null) {
+          activeExportTakeContext = boundTake.copy(boardConfig = syncedBoard?.deepCopy() ?: boundTake.boardConfig)
+          creatorOpenedFromDraw = true; currentDestination = AppDestination.CREATOR
+        } else if (recordedStrokesForTarget.isNotEmpty()) {
+          creatorOpenedFromDraw = true; currentDestination = AppDestination.CREATOR
+        } else {
+          val newest = draftTakes.firstOrNull()
+          if (newest != null) coroutineScope.launch {
+            val payload = takeRepository.loadTake(currentDraftId, newest.id)
+            if (payload != null) {
+              activeExportTakeContext = ActiveExportTakeContext(
+                currentDraftId, payload.meta.id, payload.meta.name,
+                payload.layersSnapshot.find { it.id == payload.recTargetLayerId }?.name ?: payload.meta.name,
+                payload.canvasSize, payload.canvasBackgroundColor, payload.paperTexture,
+                payload.layersSnapshot, payload.recordedStrokes, payload.timelineEvents,
+                syncedBoard?.deepCopy() ?: payload.boardConfig?.deepCopy()
+              )
+              creatorOpenedFromDraw = true; currentDestination = AppDestination.CREATOR
+            } else Toast.makeText(context, com.example.ui.MSG_RECORD_FIRST_FOR_PREVIEW, Toast.LENGTH_SHORT).show()
+          }
+        }
+      }
+    )
   }
 
   val loadDraftIntoStudio: (String) -> Unit = { draftId ->
@@ -1275,7 +1194,11 @@ fun SketchbookAppScreen() {
         StudioPreferences.saveLastDraftId(context, currentDraftId)
         fitCanvasToViewport(currentCanvasSize)
         hasAutoSaved = true
-        Toast.makeText(context, "ড্রাফট খোলা হয়েছে: ${snap.title}", Toast.LENGTH_SHORT).show()
+        savedContentFingerprint = com.example.ui.computeDraftContentFingerprint(
+          snap.draftId, snap.title, snap.canvasBackgroundColor.toArgb(), snap.paperTexture.name,
+          snap.layers, snap.recordedStrokes, snap.timelineEvents, snap.boardConfig
+        )
+        Toast.makeText(context, "ড্রাফট খোলা হয়েছে: ${snap.title}", Toast.LENGTH_SHORT).show()
       }
     }
   }
@@ -1353,6 +1276,10 @@ fun SketchbookAppScreen() {
           redoStack.clear()
           canvasRevision++
           hasAutoSaved = true
+          savedContentFingerprint = com.example.ui.computeDraftContentFingerprint(
+            snap.draftId, snap.title, snap.canvasBackgroundColor.toArgb(), snap.paperTexture.name,
+            snap.layers, snap.recordedStrokes, snap.timelineEvents, snap.boardConfig
+          )
           fitCanvasToViewport(currentCanvasSize)
         }
       }
@@ -1427,10 +1354,13 @@ fun SketchbookAppScreen() {
       isBrushLibraryOpen -> isBrushLibraryOpen = false
       isColorWheelOpen -> isColorWheelOpen = false
       isToolsMenuOpen -> isToolsMenuOpen = false
-      currentDestination == AppDestination.DRAW && appendSession != null -> {
-        Toast.makeText(context, "আগে উপরের ব্যানারে 'সম্পন্ন' বা 'বাতিল' ট্যাপ করুন", Toast.LENGTH_SHORT).show()
+      currentDestination == AppDestination.DRAW -> {
+        requestLeaveFromCanvas(com.example.ui.PendingLeaveAction.GO_HOME)
       }
-      currentDestination == AppDestination.DRAW && isLiveRecording -> showRecordStopConfirmDialog = true
+      currentDestination == AppDestination.CREATOR && creatorOpenedFromDraw -> {
+        creatorOpenedFromDraw = false
+        currentDestination = AppDestination.DRAW
+      }
       currentDestination != AppDestination.HOME -> {
         saveCurrentDraft(false)
         currentDestination = AppDestination.HOME
@@ -1487,13 +1417,15 @@ fun SketchbookAppScreen() {
         )
     ) {
     if (currentDestination == AppDestination.HOME) {
-      HomeScreen(
+      HomeDestinationHost(
+        context = context,
+        coroutineScope = coroutineScope,
+        draftRepository = draftRepository,
         drafts = savedDrafts,
         exportedVideos = exportedVideos.toList(),
-        onStartNewCanvas = {
-          startFreshCanvasWithSize(currentCanvasSize, "নতুন আঁকা")
-          currentDestination = AppDestination.DRAW
-        },
+        currentDraftId = currentDraftId,
+        currentCanvasSize = currentCanvasSize,
+        onUpdateCurrentDraftTitle = { currentDraftTitle = it },
         onStartFormatCanvas = { size, prefix ->
           startFreshCanvasWithSize(size, prefix)
           currentDestination = AppDestination.DRAW
@@ -1502,49 +1434,14 @@ fun SketchbookAppScreen() {
           loadDraftIntoStudio(draft.id)
           currentDestination = AppDestination.DRAW
         },
-        onRenameDraft = { draft, newTitle ->
-          coroutineScope.launch {
-            draftRepository.renameDraft(draft.id, newTitle)
-            if (draft.id == currentDraftId) currentDraftTitle = newTitle.trim().ifBlank { "নতুন আঁকা" }
-          }
-        },
-        onDuplicateDraft = { draft ->
-          coroutineScope.launch {
-            saveCurrentDraft(false)
-            draftRepository.duplicateDraft(draft.id)
-            Toast.makeText(context, "ড্রাফট কপি হয়েছে", Toast.LENGTH_SHORT).show()
-          }
-        },
-        onDeleteDraft = { draft ->
-          coroutineScope.launch {
-            draftRepository.deleteDraft(draft.id)
-            if (draft.id == currentDraftId) {
-              startFreshCanvas()
-            }
-          }
-        },
-        onSeeAllDrafts = {
-          saveCurrentDraft(false)
-          isDraftGalleryOpen = true
-        },
-        onShareExportedVideo = { video ->
-          shareVideoUri(Uri.parse(video.uriString), video.title)
-        },
-        onOpenCreatorTab = {
-          currentDestination = AppDestination.CREATOR
-        },
-        onOpenDrawTab = {
-          currentDestination = AppDestination.DRAW
-        },
-        onOpenSettings = {
-          isSettingsSheetOpen = true
-        },
-        onScanSketch = {
-          showSketchScanDialog = true
-        },
-        onOpenBoardClass = {
-          showBoardTemplatePicker = true
-        },
+        onSaveDraftSilent = { saveCurrentDraft(false) },
+        onStartFreshCanvas = { startFreshCanvas() },
+        onOpenDraftGallery = { isDraftGalleryOpen = true },
+        onShareExportedVideo = { video -> shareVideoUri(Uri.parse(video.uriString), video.title) },
+        onGuardNav = guardBottomNavSwitch,
+        onOpenDrawTab = { currentDestination = AppDestination.DRAW },
+        onOpenScanSketch = { showSketchScanDialog = true },
+        onOpenBoardClass = { showBoardTemplatePicker = true },
         onExportDraft = { draft ->
           exportMenuDraftTarget = draft
           isExportMenuOpen = true
@@ -1558,7 +1455,7 @@ fun SketchbookAppScreen() {
           .fillMaxSize()
           .safeDrawingPadding()
       ) {
-      // 1. Concept A Slim Top Bar (max 5 actions, fades smoothly while drawing)
+      // 1. Concept A Slim Top Bar (fades smoothly while drawing)
       SketchbookTopBar(
         modifier = Modifier.fillMaxWidth().zIndex(30f).alpha(chromeAlpha),
         draftTitle = currentDraftTitle,
@@ -1567,15 +1464,11 @@ fun SketchbookAppScreen() {
         canRedo = redoStack.isNotEmpty(),
         isRecording = isLiveRecording,
         recordingElapsedSeconds = recordingElapsedSeconds,
+        hasRecordingToPreview = recordedStrokesForTarget.isNotEmpty() ||
+          draftTakes.isNotEmpty() ||
+          activeExportTakeContext?.draftId == currentDraftId,
         onBackClick = {
-          if (appendSession != null) {
-            Toast.makeText(context, "আগে উপরের ব্যানারে 'সম্পন্ন' বা 'বাতিল' ট্যাপ করুন", Toast.LENGTH_SHORT).show()
-          } else if (isLiveRecording) {
-            showRecordStopConfirmDialog = true
-          } else {
-            saveCurrentDraft(false)
-            currentDestination = AppDestination.HOME
-          }
+          requestLeaveFromCanvas(com.example.ui.PendingLeaveAction.GO_HOME)
         },
         onRenameClick = {
           draftRenameInput = currentDraftTitle
@@ -1585,6 +1478,7 @@ fun SketchbookAppScreen() {
         onRedoClick = performRedo,
         onUndoLongClick = { showUndoHistoryDialog = true },
         onRedoLongClick = { performRedoMultiple(3) },
+        onPreviewVideoClick = handlePreviewVideoFromCanvas,
         onRecordClick = {
           if (appendSession != null) {
             Toast.makeText(context, "টেক যোগ চলছে — শেষ করতে 'সম্পন্ন' ট্যাপ করুন", Toast.LENGTH_SHORT).show()
@@ -1979,56 +1873,65 @@ fun SketchbookAppScreen() {
             onClose = { isLayerPanelOpen = false }
           )
         }
-        // 3. Concept A Floating 6-slot Dock (Bottom / Left / Right per UI customization)
-        val dockAlignment = when (uiCustomization.dockPosition) {
-          DockPosition.BOTTOM -> Alignment.BottomCenter
-          DockPosition.LEFT -> Alignment.CenterStart
-          DockPosition.RIGHT -> Alignment.CenterEnd
-        }
-        com.example.ui.BoardClassDrawOverlay(
-          boardConfig = boardConfig,
-          currentCanvasStrokes = activeLayer?.strokes?.toList() ?: emptyList(),
-          chromeAlpha = chromeAlpha,
-          topModifier = Modifier
-            .align(Alignment.TopCenter)
-            .padding(top = 8.dp)
-            .zIndex(28f)
-            .alpha(chromeAlpha),
-          bottomModifier = Modifier
-            .align(Alignment.BottomCenter)
-            .padding(bottom = 86.dp)
-            .zIndex(28f)
-            .alpha(chromeAlpha),
-          onOpenTitleEditor = { showBoardTitleEditor = true },
-          onOpenPageManager = { showBoardPageManager = true },
-          onOpenVoiceSubtitles = { showBoardVoiceStudio = true },
-          onBoardUpdated = { updated, newStrokes, msg ->
-            boardConfig = updated
-            if (newStrokes != null) {
-              activeLayer?.let { l ->
-                l.strokes.clear()
-                l.strokes.addAll(newStrokes)
+        val drawDockCallbacks = remember {
+          object : DrawDockCallbacks {
+            override fun onOpenTitleEditor() { showBoardTitleEditor = true }
+            override fun onOpenPageManager() { showBoardPageManager = true }
+            override fun onOpenVoiceSubtitles() { showBoardVoiceStudio = true }
+            override fun onBoardUpdated(
+              updated: com.example.model.BoardLessonConfig,
+              newStrokes: List<PencilStroke>?,
+              msg: String?
+            ) {
+              boardConfig = updated
+              if (newStrokes != null) {
+                layers.find { it.id == activeLayerId }?.let { l ->
+                  l.strokes.clear()
+                  l.strokes.addAll(newStrokes)
+                }
+                canvasRevision++
               }
-              canvasRevision++
+              if (msg != null) Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             }
-            if (msg != null) {
-              Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            override fun onBrushClick() {
+              activeCanvasTool = ActiveCanvasTool.BRUSH
+              if (isEraser) {
+                isEraser = false
+                brushSize = activePencil.baseWidth
+              }
+              isPanMode = false
+              isBrushLibraryOpen = true
             }
+            override fun onEraserClick() {
+              activeCanvasTool = ActiveCanvasTool.ERASER
+              if (isEraser) {
+                isEraserQuickSheetOpen = true
+              } else {
+                isEraser = true
+                isPanMode = false
+                isImageEditMode = false
+                brushSize = 18.0f
+              }
+            }
+            override fun onEraserLongClick() {
+              activeCanvasTool = ActiveCanvasTool.ERASER
+              isEraser = true
+              isEraserQuickSheetOpen = true
+            }
+            override fun onColorClick() { isColorQuickSheetOpen = true }
+            override fun onSizeClick() { isSizeQuickSheetOpen = true }
+            override fun onLayersClick() { isLayerPanelOpen = !isLayerPanelOpen }
+            override fun onMoreClick() { isToolsMenuOpen = true }
+            override fun onRestoreChrome() { isActivelyDrawing = false }
           }
-        )
-        StudioToolDock(
-          modifier = Modifier
-            .align(dockAlignment)
-            .zIndex(30f)
-            .alpha(chromeAlpha),
+        }
+        DrawToolDockAndBoardHost(
+          boardConfig = boardConfig,
+          activeLayer = activeLayer,
+          chromeAlpha = chromeAlpha,
           dockPosition = uiCustomization.dockPosition,
-          activeToolLabel = when (activeCanvasTool) {
-            ActiveCanvasTool.VISIBLE_ERASER -> "ডাস্টার"
-            ActiveCanvasTool.FLOOD_FILL -> "বালতি"
-            ActiveCanvasTool.LASSO_FILL -> "ল্যাসো"
-            ActiveCanvasTool.GRADIENT_FILL -> "গ্রেড"
-            else -> if (activePencil.code.startsWith("custom_")) activePencil.name.take(6) else activePencil.code
-          },
+          activeCanvasTool = activeCanvasTool,
+          activePencil = activePencil,
           brushColor = brushColor,
           brushSize = brushSize,
           isEraser = isEraser,
@@ -2037,113 +1940,51 @@ fun SketchbookAppScreen() {
           isMoreOpen = isToolsMenuOpen,
           isColorOpen = isColorQuickSheetOpen,
           isSizeOpen = isSizeQuickSheetOpen,
-          onBrushClick = {
-            activeCanvasTool = ActiveCanvasTool.BRUSH
-            if (isEraser) {
-              isEraser = false
-              brushSize = activePencil.baseWidth
-            }
-            isPanMode = false
-            isBrushLibraryOpen = true
-          },
-          onEraserClick = {
-            activeCanvasTool = ActiveCanvasTool.ERASER
-            if (isEraser) {
-              isEraserQuickSheetOpen = true
-            } else {
-              isEraser = true
-              isPanMode = false
-              isImageEditMode = false
-              brushSize = 18.0f
-            }
-          },
-          onEraserLongClick = {
-            activeCanvasTool = ActiveCanvasTool.ERASER
-            isEraser = true
-            isEraserQuickSheetOpen = true
-          },
-          onColorClick = {
-            isColorQuickSheetOpen = true
-          },
-          onSizeClick = {
-            isSizeQuickSheetOpen = true
-          },
-          onLayersClick = {
-            isLayerPanelOpen = !isLayerPanelOpen
-          },
-          onMoreClick = {
-            isToolsMenuOpen = true
-          }
+          autoHideActive = uiCustomization.autoHideWhileDrawing && isActivelyDrawing,
+          callbacks = drawDockCallbacks,
+          onUndo = performUndo
         )
-
-        // Minimal floating Undo + Active Tool pill visible while auto-hide hides the chrome
-        if (uiCustomization.autoHideWhileDrawing && isActivelyDrawing) {
-          com.example.ui.AutoHideFloatingPill(
-            isEraser = isEraser,
-            brushColor = brushColor,
-            brushSize = brushSize,
-            onRestoreChrome = { isActivelyDrawing = false },
-            onUndo = performUndo,
-            modifier = Modifier
-              .align(Alignment.BottomCenter)
-              .padding(bottom = 14.dp)
-              .zIndex(32f)
-          )
-        }
       }
       }
     }
 
     // Concept B — Dark Creator Studio screen ("ভিডিও")
     if (currentDestination == AppDestination.CREATOR) {
-      LaunchedEffect(Unit) {
-        com.example.ui.AsmrSketchAudioGenerator.pausePreviewSound()
-      }
-      val boundTake = activeExportTakeContext
-      val boundBgImg = boundTake?.layers?.find { it.type == LayerType.BACKGROUND }?.backgroundImageBitmap
-        ?: canvasBackgroundImage
-      CreatorStudioScreen(
-        draftId = boundTake?.draftId ?: currentDraftId,
-        draftTitle = currentDraftTitle,
-        canvasSize = boundTake?.canvasSize ?: currentCanvasSize,
-        layerName = boundTake?.layerName ?: recTargetLayer?.name ?: "লেয়ার",
-        recordedStrokes = boundTake?.strokes ?: recordedStrokesForTarget.toList(),
-        canvasColor = boundTake?.canvasColor ?: canvasBackgroundColor,
-        canvasBgImage = boundBgImg,
-        layers = boundTake?.layers ?: layers.toList(),
+      CreatorDestinationHost(
+        context = context,
+        boundTake = activeExportTakeContext,
+        currentDraftId = currentDraftId,
+        currentDraftTitle = currentDraftTitle,
+        currentCanvasSize = currentCanvasSize,
+        fallbackLayerName = recTargetLayer?.name ?: "লেয়ার",
+        recordedStrokes = recordedStrokesForTarget.toList(),
+        canvasColor = canvasBackgroundColor,
+        canvasBackgroundImage = canvasBackgroundImage,
+        layers = layers.toList(),
+        activeLayerStrokes = activeLayer?.strokes?.toList() ?: emptyList(),
+        boardConfig = boardConfig,
         isExporting = isExportingVideo,
         exportProgress = exportVideoProgress,
         exportStatusText = exportVideoStatus,
         lastExportedVideoUri = lastExportedVideoUri,
         onStartExport = startCreatorExport,
         onCancelExport = cancelCreatorExport,
-        onShareClick = { videoUri ->
-          shareVideoUri(videoUri, currentDraftTitle)
-        },
-        onSelectHome = {
-          currentDestination = AppDestination.HOME
-        },
+        onShareClick = { videoUri -> shareVideoUri(videoUri, currentDraftTitle) },
+        onGuardNav = guardBottomNavSwitch,
         onSelectDraw = {
+          creatorOpenedFromDraw = false
           currentDestination = AppDestination.DRAW
-        },
-        onOpenSettings = {
-          isSettingsSheetOpen = true
         },
         onOpenTakes = {
           refreshDraftTakes(true)
           isTakesSheetOpen = true
         },
         takesCount = draftTakes.size,
-        activeTakeLabel = boundTake?.takeName,
-        onClearActiveTake = {
-          activeExportTakeContext = null
-        },
+        onClearActiveTake = { activeExportTakeContext = null },
         showBatteryOptCard = showBatteryOptCard,
         onAllowBatteryOpt = onAllowBatteryOpt,
         onDismissBatteryOpt = onDismissBatteryOpt,
-        boardConfig = boundTake?.boardConfig
-          ?: boardConfig?.syncActivePageStrokes(activeLayer?.strokes?.toList() ?: emptyList()),
-        customHandConfig = remember(context, isSettingsSheetOpen) { StudioPreferences.loadCustomHandPhotoConfig(context) }
+        settingsVersionKey = isSettingsSheetOpen
       )
     }
 
@@ -2781,117 +2622,61 @@ fun SketchbookAppScreen() {
       callbacks = brushColorCallbacks
     )
 
-    TakesModalsHost(
-      isTakesSheetOpen = isTakesSheetOpen,
-      draftTitle = currentDraftTitle,
+    val takesCallbacks = remember {
+      object : TakesSectionCallbacks {
+        override fun onSetTakesSheetOpen(open: Boolean) { isTakesSheetOpen = open }
+        override fun onSetAppendSafetyTarget(target: RecordingTakePayload?) { pendingAppendSafetyTarget = target }
+        override fun onSetAppendGapTarget(target: RecordingTakePayload?) { pendingAppendGapTarget = target }
+        override fun onSetActiveExportTakeContext(ctx: ActiveExportTakeContext?) { activeExportTakeContext = ctx }
+        override fun onSetAppendSession(session: AppendSessionState?) { appendSession = session }
+        override fun onOpenCreator() { currentDestination = AppDestination.CREATOR }
+      }
+    }
+    TakesSectionHost(
+      context = context,
+      coroutineScope = coroutineScope,
+      takeRepository = takeRepository,
+      currentDraftId = currentDraftId,
+      currentDraftTitle = currentDraftTitle,
       takes = draftTakes.toList(),
-      activeAppendTakeId = appendSession?.takeId,
+      isTakesSheetOpen = isTakesSheetOpen,
+      appendSession = appendSession,
+      activeExportTakeContext = activeExportTakeContext,
       pendingAppendSafetyTarget = pendingAppendSafetyTarget,
       pendingAppendGapTarget = pendingAppendGapTarget,
-      onContinueTake = { takeMeta, isNewest ->
-        coroutineScope.launch {
-          val payload = takeRepository.loadTake(currentDraftId, takeMeta.id)
-          if (payload == null) {
-            refreshDraftTakes(false)
-            Toast.makeText(context, "এই টেকের ডেটা পড়া যায়নি", Toast.LENGTH_SHORT).show()
-          } else {
-            isTakesSheetOpen = false
-            if (takeMeta.hasBeenExported || !isNewest) {
-              pendingAppendSafetyTarget = payload
-            } else {
-              pendingAppendGapTarget = payload
-            }
+      refreshDraftTakes = refreshDraftTakes,
+      startAppendSession = startAppendSession,
+      callbacks = takesCallbacks
+    )
+
+    com.example.ui.CanvasBackWarningHost(
+      pendingReason = pendingLeaveReason,
+      pendingAction = pendingLeaveAction,
+      recordedStrokesCount = recordedStrokesForTarget.size,
+      recordingElapsedSeconds = recordingElapsedSeconds,
+      onClearPending = {
+        pendingLeaveReason = null
+        pendingLeaveAction = null
+      },
+      onSaveAndExecute = { actionAfter ->
+        when {
+          appendSession != null -> {
+            finishAppendSession()
+            saveCurrentDraftWithCallback(false) { performLeaveAction(actionAfter) }
           }
+          isLiveRecording -> stopRecordingSaveTakeAndThen {
+            saveCurrentDraftWithCallback(false) { performLeaveAction(actionAfter) }
+          }
+          else -> saveCurrentDraftWithCallback(false) { performLeaveAction(actionAfter) }
         }
       },
-      onDuplicateTake = { takeMeta ->
-        coroutineScope.launch {
-          val copy = takeRepository.duplicateTake(currentDraftId, takeMeta.id)
-          refreshDraftTakes(false)
-          if (copy != null) {
-            Toast.makeText(context, "কপি হয়েছে: ${copy.name}", Toast.LENGTH_SHORT).show()
-          } else {
-            Toast.makeText(context, "টেক কপি করা যায়নি", Toast.LENGTH_SHORT).show()
-          }
+      onDiscardAndExecute = { actionAfter ->
+        if (appendSession != null) cancelAppendSession()
+        else if (isLiveRecording) {
+          isLiveRecording = false; recordedStrokesForTarget.clear(); recordingElapsedSeconds = 0
         }
-      },
-      onExportTake = { takeMeta ->
-        coroutineScope.launch {
-          val payload = takeRepository.loadTake(currentDraftId, takeMeta.id)
-          if (payload == null) {
-            refreshDraftTakes(false)
-            Toast.makeText(context, "এই টেকের ডেটা পড়া যায়নি", Toast.LENGTH_SHORT).show()
-          } else {
-            val recName = payload.layersSnapshot.find { it.id == payload.recTargetLayerId }?.name
-              ?: payload.meta.name
-            activeExportTakeContext = ActiveExportTakeContext(
-              draftId = currentDraftId,
-              takeId = payload.meta.id,
-              takeName = payload.meta.name,
-              layerName = recName,
-              canvasSize = payload.canvasSize,
-              canvasColor = payload.canvasBackgroundColor,
-              paperTexture = payload.paperTexture,
-              layers = payload.layersSnapshot,
-              strokes = payload.recordedStrokes,
-              timelineEvents = payload.timelineEvents,
-              boardConfig = payload.boardConfig?.deepCopy()
-            )
-            isTakesSheetOpen = false
-            currentDestination = AppDestination.CREATOR
-          }
-        }
-      },
-      onRenameTake = { takeMeta, newName ->
-        coroutineScope.launch {
-          if (takeRepository.renameTake(currentDraftId, takeMeta.id, newName)) {
-            refreshDraftTakes(false)
-            if (activeExportTakeContext?.takeId == takeMeta.id) {
-              activeExportTakeContext = activeExportTakeContext?.copy(takeName = newName.trim())
-            }
-            if (appendSession?.takeId == takeMeta.id) {
-              appendSession = appendSession?.copy(takeName = newName.trim())
-            }
-          }
-        }
-      },
-      onDeleteTake = { takeMeta ->
-        if (appendSession?.takeId == takeMeta.id) {
-          Toast.makeText(context, "এই টেকে এখন আঁকা হচ্ছে—আগে 'সম্পন্ন' বা 'বাতিল' করুন", Toast.LENGTH_SHORT).show()
-        } else {
-          coroutineScope.launch {
-            takeRepository.deleteTake(currentDraftId, takeMeta.id)
-            if (activeExportTakeContext?.takeId == takeMeta.id) {
-              activeExportTakeContext = null
-            }
-            refreshDraftTakes(false)
-            Toast.makeText(context, "টেক মুছে ফেলা হয়েছে", Toast.LENGTH_SHORT).show()
-          }
-        }
-      },
-      onDismissTakesSheet = { isTakesSheetOpen = false },
-      onDuplicateAndAppend = { target ->
-        pendingAppendSafetyTarget = null
-        coroutineScope.launch {
-          val dupMeta = takeRepository.duplicateTake(currentDraftId, target.meta.id)
-          val dupPayload = dupMeta?.let { takeRepository.loadTake(currentDraftId, it.id) }
-          refreshDraftTakes(false)
-          if (dupPayload != null) {
-            pendingAppendGapTarget = dupPayload
-          } else {
-            Toast.makeText(context, "কপি তৈরি করা যায়নি", Toast.LENGTH_SHORT).show()
-          }
-        }
-      },
-      onAppendDirectly = { target ->
-        pendingAppendSafetyTarget = null
-        pendingAppendGapTarget = target
-      },
-      onDismissAppendSafety = { pendingAppendSafetyTarget = null },
-      onSelectAppendGap = { target, gapMs ->
-        startAppendSession(target, gapMs)
-      },
-      onDismissAppendGap = { pendingAppendGapTarget = null }
+        performLeaveAction(actionAfter)
+      }
     )
 
     ConfirmAndHistoryDialogsHost(
@@ -2902,28 +2687,7 @@ fun SketchbookAppScreen() {
       onDismissRecordStop = { showRecordStopConfirmDialog = false },
       onOpenCreatorFromRecordStop = {
         showRecordStopConfirmDialog = false
-        val hadStrokes = recordedStrokesForTarget.isNotEmpty()
-        isLiveRecording = false
-        saveNewTakeFromCurrentRecording { savedMeta ->
-          if (savedMeta != null) {
-            activeExportTakeContext = ActiveExportTakeContext(
-              draftId = currentDraftId,
-              takeId = savedMeta.id,
-              takeName = savedMeta.name,
-              layerName = recTargetLayer?.name ?: "লেয়ার",
-              canvasSize = currentCanvasSize.copy(),
-              canvasColor = canvasBackgroundColor,
-              paperTexture = paperTexture,
-              layers = LayerGroupOps.deepCopyLayers(layers.toList()),
-              strokes = recordedStrokesForTarget.toList(),
-              timelineEvents = timelineEvents.toList(),
-              boardConfig = boardConfig?.syncActivePageStrokes(activeLayer?.strokes?.toList() ?: emptyList())
-            )
-            Toast.makeText(context, "${savedMeta.name} সেভ হয়েছে", Toast.LENGTH_SHORT).show()
-          } else if (hadStrokes) {
-            refreshDraftTakes(false)
-          }
-        }
+        stopRecordingSaveTakeAndThen { saveCurrentDraft(false) }
         currentDestination = AppDestination.CREATOR
       },
       onSaveAndStopRecording = {
@@ -3047,18 +2811,19 @@ fun SketchbookAppScreen() {
         StudioPreferences.saveUiCustomization(context, updated)
       },
       onAfterSettingsRestored = {
-        isLiveCanvasSoundEnabled = StudioPreferences.loadLiveCanvasSoundEnabled(context)
-        predictiveStrokeEnabled = StudioPreferences.loadPredictiveStrokeEnabled(context)
-        favoriteBrushCodes = CustomBrushManager.loadFavoriteCodes(context)
-        recentBrushCodes = CustomBrushManager.loadRecentCodes(context)
-        customBrushes = CustomBrushManager.loadCustomBrushes(context)
-        favoriteGradients = CustomBrushManager.loadFavoriteGradients(context)
-        colorPalettes = ColorPaletteManager.loadPalettes(context)
-        gestureSettings = StudioPreferences.loadGestureSettings(context)
-        uiCustomization = StudioPreferences.loadUiCustomization(context)
-        recentColors.clear()
-        recentColors.addAll(StudioPreferences.loadRecentColors(context).map { Color(it) })
-        Toast.makeText(context, "সেটিংস সফলভাবে রিস্টোর হয়েছে", Toast.LENGTH_SHORT).show()
+        reloadRestoredSettings(
+          context = context,
+          onLiveSound = { isLiveCanvasSoundEnabled = it },
+          onPredictive = { predictiveStrokeEnabled = it },
+          onFavBrushes = { favoriteBrushCodes = it },
+          onRecentBrushes = { recentBrushCodes = it },
+          onCustomBrushes = { customBrushes = it },
+          onFavGradients = { favoriteGradients = it },
+          onPalettes = { colorPalettes = it },
+          onGestures = { gestureSettings = it },
+          onUiCustom = { uiCustomization = it },
+          recentColors = recentColors
+        )
       }
     )
   }
@@ -3900,5 +3665,634 @@ private fun androidx.compose.foundation.layout.BoxScope.DrawScreenHudOverlays(
       }
     }
   }
+}
+
+@Composable
+private fun HomeDestinationHost(
+  context: android.content.Context,
+  coroutineScope: kotlinx.coroutines.CoroutineScope,
+  draftRepository: DraftRepository,
+  drafts: List<com.example.data.DraftEntity>,
+  exportedVideos: List<ExportedVideoItem>,
+  currentDraftId: String,
+  currentCanvasSize: CanvasSize,
+  onUpdateCurrentDraftTitle: (String) -> Unit,
+  onStartFormatCanvas: (CanvasSize, String) -> Unit,
+  onOpenDraft: (com.example.data.DraftEntity) -> Unit,
+  onSaveDraftSilent: () -> Unit,
+  onStartFreshCanvas: () -> Unit,
+  onOpenDraftGallery: () -> Unit,
+  onShareExportedVideo: (ExportedVideoItem) -> Unit,
+  onGuardNav: (com.example.ui.PendingLeaveAction) -> Unit,
+  onOpenDrawTab: () -> Unit,
+  onOpenScanSketch: () -> Unit,
+  onOpenBoardClass: () -> Unit,
+  onExportDraft: (com.example.data.DraftEntity) -> Unit
+) {
+  HomeScreen(
+    drafts = drafts,
+    exportedVideos = exportedVideos,
+    onStartNewCanvas = { onStartFormatCanvas(currentCanvasSize, "নতুন আঁকা") },
+    onStartFormatCanvas = onStartFormatCanvas,
+    onOpenDraft = onOpenDraft,
+    onRenameDraft = { draft, newTitle ->
+      coroutineScope.launch {
+        draftRepository.renameDraft(draft.id, newTitle)
+        if (draft.id == currentDraftId) onUpdateCurrentDraftTitle(newTitle.trim().ifBlank { "নতুন আঁকা" })
+      }
+    },
+    onDuplicateDraft = { draft ->
+      coroutineScope.launch {
+        onSaveDraftSilent()
+        draftRepository.duplicateDraft(draft.id)
+        Toast.makeText(context, "ড্রাফট কপি হয়েছে", Toast.LENGTH_SHORT).show()
+      }
+    },
+    onDeleteDraft = { draft ->
+      coroutineScope.launch {
+        draftRepository.deleteDraft(draft.id)
+        if (draft.id == currentDraftId) onStartFreshCanvas()
+      }
+    },
+    onSeeAllDrafts = {
+      onSaveDraftSilent()
+      onOpenDraftGallery()
+    },
+    onShareExportedVideo = onShareExportedVideo,
+    onOpenCreatorTab = { onGuardNav(com.example.ui.PendingLeaveAction.OPEN_CREATOR) },
+    onOpenDrawTab = onOpenDrawTab,
+    onOpenSettings = { onGuardNav(com.example.ui.PendingLeaveAction.OPEN_SETTINGS) },
+    onScanSketch = onOpenScanSketch,
+    onOpenBoardClass = onOpenBoardClass,
+    onExportDraft = onExportDraft
+  )
+}
+
+@Composable
+private fun CreatorDestinationHost(
+  context: android.content.Context,
+  boundTake: ActiveExportTakeContext?,
+  currentDraftId: String,
+  currentDraftTitle: String,
+  currentCanvasSize: CanvasSize,
+  fallbackLayerName: String,
+  recordedStrokes: List<PencilStroke>,
+  canvasColor: Color,
+  canvasBackgroundImage: androidx.compose.ui.graphics.ImageBitmap?,
+  layers: List<Layer>,
+  activeLayerStrokes: List<PencilStroke>,
+  boardConfig: com.example.model.BoardLessonConfig?,
+  isExporting: Boolean,
+  exportProgress: Float,
+  exportStatusText: String,
+  lastExportedVideoUri: Uri?,
+  onStartExport: (CreatorExportRequest) -> Unit,
+  onCancelExport: () -> Unit,
+  onShareClick: (Uri?) -> Unit,
+  onGuardNav: (com.example.ui.PendingLeaveAction) -> Unit,
+  onSelectDraw: () -> Unit,
+  onOpenTakes: () -> Unit,
+  takesCount: Int,
+  onClearActiveTake: () -> Unit,
+  showBatteryOptCard: Boolean,
+  onAllowBatteryOpt: () -> Unit,
+  onDismissBatteryOpt: () -> Unit,
+  settingsVersionKey: Boolean
+) {
+  LaunchedEffect(Unit) {
+    com.example.ui.AsmrSketchAudioGenerator.pausePreviewSound()
+  }
+  val boundBgImg = boundTake?.layers?.find { it.type == LayerType.BACKGROUND }?.backgroundImageBitmap
+    ?: canvasBackgroundImage
+  CreatorStudioScreen(
+    draftId = boundTake?.draftId ?: currentDraftId,
+    draftTitle = currentDraftTitle,
+    canvasSize = boundTake?.canvasSize ?: currentCanvasSize,
+    layerName = boundTake?.layerName ?: fallbackLayerName,
+    recordedStrokes = boundTake?.strokes ?: recordedStrokes,
+    canvasColor = boundTake?.canvasColor ?: canvasColor,
+    canvasBgImage = boundBgImg,
+    layers = boundTake?.layers ?: layers,
+    isExporting = isExporting,
+    exportProgress = exportProgress,
+    exportStatusText = exportStatusText,
+    lastExportedVideoUri = lastExportedVideoUri,
+    onStartExport = onStartExport,
+    onCancelExport = onCancelExport,
+    onShareClick = onShareClick,
+    onSelectHome = { onGuardNav(com.example.ui.PendingLeaveAction.GO_HOME) },
+    onSelectDraw = onSelectDraw,
+    onOpenSettings = { onGuardNav(com.example.ui.PendingLeaveAction.OPEN_SETTINGS) },
+    onOpenTakes = onOpenTakes,
+    takesCount = takesCount,
+    activeTakeLabel = boundTake?.takeName,
+    onClearActiveTake = onClearActiveTake,
+    showBatteryOptCard = showBatteryOptCard,
+    onAllowBatteryOpt = onAllowBatteryOpt,
+    onDismissBatteryOpt = onDismissBatteryOpt,
+    boardConfig = boundTake?.boardConfig ?: boardConfig?.syncActivePageStrokes(activeLayerStrokes),
+    customHandConfig = remember(context, settingsVersionKey) { StudioPreferences.loadCustomHandPhotoConfig(context) }
+  )
+}
+
+private fun executeCreatorExport(
+  context: android.content.Context,
+  req: CreatorExportRequest,
+  boundTake: ActiveExportTakeContext?,
+  currentDraftId: String,
+  currentDraftTitle: String,
+  timelineEvents: List<TimelineLayerEvent>,
+  boardConfig: com.example.model.BoardLessonConfig?,
+  activeLayerStrokes: List<PencilStroke>?,
+  requestNotificationPermission: () -> Unit
+) {
+  try {
+    if (ExportJobManager.isRunning) {
+      Toast.makeText(
+        context,
+        "আগে থেকে একটি ভিডিও তৈরি হচ্ছে, শেষ হলে আবার চেষ্টা করুন",
+        Toast.LENGTH_SHORT
+      ).show()
+    } else {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        try {
+          val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+          ) == PackageManager.PERMISSION_GRANTED
+          if (!granted) requestNotificationPermission()
+        } catch (pt: Throwable) {
+          android.util.Log.e("MainActivity", "Notification permission check/request failed", pt)
+        }
+      }
+      val resolvedDraftId = boundTake?.draftId ?: currentDraftId
+      val resolvedTakeId = boundTake?.takeId
+      val resolvedEvents = try {
+        boundTake?.timelineEvents?.toList() ?: timelineEvents.toList()
+      } catch (et: Throwable) {
+        android.util.Log.e("MainActivity", "Failed to copy timeline events for export", et)
+        emptyList()
+      }
+      val resolvedTitle = boundTake?.takeName?.let { "$currentDraftTitle • $it" } ?: currentDraftTitle
+      val snapshot = ImmutableExportSnapshot.from(
+        draftTitle = resolvedTitle,
+        layerName = req.layerName,
+        strokes = req.strokes,
+        canvasSize = req.canvasSize,
+        canvasColor = req.canvasColor,
+        canvasBgImage = req.canvasBgImage,
+        layers = req.layers,
+        includePenAnimation = req.includePenAnimation,
+        penScale = req.penScale,
+        penAngle = req.penAngle,
+        penStyle = req.penStyle,
+        autoMatchBrushTool = req.autoMatchBrushTool,
+        speedMultiplier = req.speedMultiplier,
+        includeAsmrAudio = req.includeAsmrAudio,
+        watermarkConfig = req.watermarkConfig,
+        cameraMode = req.cameraMode,
+        studioEffects = req.studioEffects,
+        reelConfig = req.reelConfig,
+        durationLabel = req.durationLabel,
+        timelineEvents = resolvedEvents,
+        draftId = resolvedDraftId,
+        takeId = resolvedTakeId,
+        boardConfig = (boundTake?.boardConfig?.deepCopy()
+          ?: boardConfig?.syncActivePageStrokes(activeLayerStrokes ?: req.strokes)),
+        customHandConfig = StudioPreferences.loadCustomHandPhotoConfig(context)
+      )
+      when (ExportJobManager.startExportWithOutcome(context, snapshot)) {
+        com.example.export.StartExportOutcome.ALREADY_RUNNING -> {
+          Toast.makeText(
+            context,
+            "আগে থেকে একটি ভিডিও তৈরি হচ্ছে, শেষ হলে আবার চেষ্টা করুন",
+            Toast.LENGTH_SHORT
+          ).show()
+        }
+        com.example.export.StartExportOutcome.FAILED -> {
+          Toast.makeText(
+            context,
+            "ভিডিও এক্সপোর্ট শুরু করতে সমস্যা হয়েছে। আপনার আঁকা নিরাপদ আছে।",
+            Toast.LENGTH_LONG
+          ).show()
+        }
+        com.example.export.StartExportOutcome.STARTED_SERVICE,
+        com.example.export.StartExportOutcome.STARTED_IN_PROCESS -> Unit
+      }
+    }
+  } catch (t: Throwable) {
+    android.util.Log.e("MainActivity", "startCreatorExport failed unexpectedly", t)
+    Toast.makeText(
+      context,
+      "ভিডিও এক্সপোর্ট শুরু করতে সমস্যা হয়েছে। আপনার আঁকা নিরাপদ আছে।",
+      Toast.LENGTH_LONG
+    ).show()
+  }
+}
+
+private fun executeUndo(
+  context: android.content.Context,
+  activeAppend: AppendSessionState?,
+  undoStack: MutableList<UndoActionItem>,
+  redoStack: MutableList<UndoActionItem>,
+  layers: List<Layer>,
+  activeLayer: Layer?,
+  isLiveRecording: Boolean,
+  recTargetLayerId: String,
+  recordedStrokesForTarget: MutableList<PencilStroke>,
+  restoreFullSnapshot: (CanvasStateSnapshot) -> Unit,
+  onCanvasChanged: () -> Unit
+) {
+  if (activeAppend != null && undoStack.size <= activeAppend.baseUndoDepth) {
+    Toast.makeText(context, "মূল টেকের স্ট্রোক আনডু করা যাবে না", Toast.LENGTH_SHORT).show()
+    return
+  }
+  var undone = false
+  if (undoStack.isNotEmpty()) {
+    val item = undoStack.removeLast()
+    if (item.isFullSnapshot && item.snapshotBefore != null && item.snapshotAfter != null) {
+      restoreFullSnapshot(item.snapshotBefore)
+      redoStack.add(item)
+      item.actionLabelBn?.let { Toast.makeText(context, "আনডু: $it", Toast.LENGTH_SHORT).show() }
+      undone = true
+    } else {
+      val targetL = layers.find { it.id == item.layerId }
+      if (targetL != null) {
+        if (item.isBatch && item.batchLayerBefore != null && item.batchLayerAfter != null) {
+          targetL.strokes.clear()
+          targetL.strokes.addAll(item.batchLayerBefore)
+          redoStack.add(
+            UndoActionItem(
+              layerId = item.layerId,
+              batchLayerBefore = item.batchLayerBefore,
+              batchLayerAfter = item.batchLayerAfter
+            )
+          )
+          undone = true
+        } else if (item.stroke != null) {
+          if (!item.isErased && item.replacedOriginalStroke != null) {
+            val idx = targetL.strokes.indexOfFirst { it.id == item.stroke.id }
+            if (idx >= 0) targetL.strokes[idx] = item.replacedOriginalStroke else targetL.strokes.add(item.replacedOriginalStroke)
+            if (isLiveRecording && item.layerId == recTargetLayerId) {
+              val recIdx = recordedStrokesForTarget.indexOfFirst { it.id == item.stroke.id }
+              if (recIdx >= 0) recordedStrokesForTarget[recIdx] = item.replacedOriginalStroke
+            }
+            redoStack.add(
+              UndoActionItem(
+                layerId = item.layerId,
+                stroke = item.stroke,
+                isErased = false,
+                replacedOriginalStroke = item.replacedOriginalStroke
+              )
+            )
+            undoStack.add(UndoActionItem(item.layerId, item.replacedOriginalStroke, isErased = false))
+            undone = true
+          } else if (!item.isErased) {
+            val removed = targetL.strokes.removeAll { it.id == item.stroke.id }
+            if (!removed && targetL.strokes.isNotEmpty() && activeAppend == null) targetL.strokes.removeLast()
+            redoStack.add(UndoActionItem(item.layerId, item.stroke, isErased = false))
+            if (isLiveRecording && item.layerId == recTargetLayerId && (activeAppend == null || item.stroke.id !in activeAppend.baseStrokeIds)) {
+              recordedStrokesForTarget.removeAll { it.id == item.stroke.id }
+            }
+            undone = true
+          } else {
+            targetL.strokes.add(item.stroke)
+            redoStack.add(UndoActionItem(item.layerId, item.stroke, isErased = true))
+            if (isLiveRecording && item.layerId == recTargetLayerId) recordedStrokesForTarget.add(item.stroke)
+            undone = true
+          }
+        }
+      }
+    }
+  }
+  if (!undone && activeAppend == null) {
+    val targetL = activeLayer?.takeIf { it.strokes.isNotEmpty() }
+      ?: layers.firstOrNull { it.type == LayerType.DRAWING && it.strokes.isNotEmpty() }
+    if (targetL != null && targetL.strokes.isNotEmpty()) {
+      val stroke = targetL.strokes.removeLast()
+      redoStack.add(UndoActionItem(targetL.id, stroke, isErased = false))
+      if (isLiveRecording && targetL.id == recTargetLayerId) recordedStrokesForTarget.removeAll { it.id == stroke.id }
+      undone = true
+    }
+  }
+  if (undone) onCanvasChanged()
+}
+
+private fun executeRedo(
+  context: android.content.Context,
+  undoStack: MutableList<UndoActionItem>,
+  redoStack: MutableList<UndoActionItem>,
+  layers: List<Layer>,
+  isLiveRecording: Boolean,
+  recTargetLayerId: String,
+  recordedStrokesForTarget: MutableList<PencilStroke>,
+  restoreFullSnapshot: (CanvasStateSnapshot) -> Unit,
+  onCanvasChanged: () -> Unit
+) {
+  if (redoStack.isEmpty()) return
+  val item = redoStack.removeLast()
+  if (item.isFullSnapshot && item.snapshotBefore != null && item.snapshotAfter != null) {
+    restoreFullSnapshot(item.snapshotAfter)
+    undoStack.add(item)
+    item.actionLabelBn?.let { Toast.makeText(context, "রিডু: $it", Toast.LENGTH_SHORT).show() }
+    return
+  }
+  val targetL = layers.find { it.id == item.layerId } ?: return
+  if (item.isBatch && item.batchLayerBefore != null && item.batchLayerAfter != null) {
+    targetL.strokes.clear()
+    targetL.strokes.addAll(item.batchLayerAfter)
+    undoStack.add(
+      UndoActionItem(
+        layerId = item.layerId,
+        batchLayerBefore = item.batchLayerBefore,
+        batchLayerAfter = item.batchLayerAfter
+      )
+    )
+  } else if (item.stroke != null) {
+    if (!item.isErased && item.replacedOriginalStroke != null) {
+      val idx = targetL.strokes.indexOfFirst { it.id == item.replacedOriginalStroke.id }
+      if (idx >= 0) targetL.strokes[idx] = item.stroke else targetL.strokes.add(item.stroke)
+      if (isLiveRecording && item.layerId == recTargetLayerId) {
+        val recIdx = recordedStrokesForTarget.indexOfFirst { it.id == item.replacedOriginalStroke.id }
+        if (recIdx >= 0) recordedStrokesForTarget[recIdx] = item.stroke else recordedStrokesForTarget.add(item.stroke)
+      }
+      if (undoStack.isNotEmpty() && undoStack.last().stroke?.id == item.replacedOriginalStroke.id && undoStack.last().replacedOriginalStroke == null) {
+        undoStack.removeLast()
+      }
+      undoStack.add(
+        UndoActionItem(
+          layerId = item.layerId,
+          stroke = item.stroke,
+          isErased = false,
+          replacedOriginalStroke = item.replacedOriginalStroke
+        )
+      )
+    } else if (!item.isErased) {
+      targetL.strokes.add(item.stroke)
+      undoStack.add(UndoActionItem(item.layerId, item.stroke, isErased = false))
+      if (isLiveRecording && item.layerId == recTargetLayerId) recordedStrokesForTarget.add(item.stroke)
+    } else {
+      targetL.strokes.removeAll { it.id == item.stroke.id }
+      undoStack.add(UndoActionItem(item.layerId, item.stroke, isErased = true))
+      if (isLiveRecording && item.layerId == recTargetLayerId) recordedStrokesForTarget.removeAll { it.id == item.stroke.id }
+    }
+  }
+  onCanvasChanged()
+}
+
+private interface DrawDockCallbacks {
+  fun onOpenTitleEditor()
+  fun onOpenPageManager()
+  fun onOpenVoiceSubtitles()
+  fun onBoardUpdated(updated: com.example.model.BoardLessonConfig, newStrokes: List<PencilStroke>?, msg: String?)
+  fun onBrushClick()
+  fun onEraserClick()
+  fun onEraserLongClick()
+  fun onColorClick()
+  fun onSizeClick()
+  fun onLayersClick()
+  fun onMoreClick()
+  fun onRestoreChrome()
+}
+
+private interface TakesSectionCallbacks {
+  fun onSetTakesSheetOpen(open: Boolean)
+  fun onSetAppendSafetyTarget(target: RecordingTakePayload?)
+  fun onSetAppendGapTarget(target: RecordingTakePayload?)
+  fun onSetActiveExportTakeContext(ctx: ActiveExportTakeContext?)
+  fun onSetAppendSession(session: AppendSessionState?)
+  fun onOpenCreator()
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.DrawToolDockAndBoardHost(
+  boardConfig: com.example.model.BoardLessonConfig?,
+  activeLayer: Layer?,
+  chromeAlpha: Float,
+  dockPosition: DockPosition,
+  activeCanvasTool: ActiveCanvasTool,
+  activePencil: com.example.model.PencilGrade,
+  brushColor: Color,
+  brushSize: Float,
+  isEraser: Boolean,
+  isLayerPanelOpen: Boolean,
+  layersCount: Int,
+  isMoreOpen: Boolean,
+  isColorOpen: Boolean,
+  isSizeOpen: Boolean,
+  autoHideActive: Boolean,
+  callbacks: DrawDockCallbacks,
+  onUndo: () -> Unit
+) {
+  val dockAlignment = when (dockPosition) {
+    DockPosition.BOTTOM -> Alignment.BottomCenter
+    DockPosition.LEFT -> Alignment.CenterStart
+    DockPosition.RIGHT -> Alignment.CenterEnd
+  }
+  com.example.ui.BoardClassDrawOverlay(
+    boardConfig = boardConfig,
+    currentCanvasStrokes = activeLayer?.strokes?.toList() ?: emptyList(),
+    chromeAlpha = chromeAlpha,
+    topModifier = Modifier
+      .align(Alignment.TopCenter)
+      .padding(top = 8.dp)
+      .zIndex(28f)
+      .alpha(chromeAlpha),
+    bottomModifier = Modifier
+      .align(Alignment.BottomCenter)
+      .padding(bottom = 86.dp)
+      .zIndex(28f)
+      .alpha(chromeAlpha),
+    onOpenTitleEditor = callbacks::onOpenTitleEditor,
+    onOpenPageManager = callbacks::onOpenPageManager,
+    onOpenVoiceSubtitles = callbacks::onOpenVoiceSubtitles,
+    onBoardUpdated = callbacks::onBoardUpdated,
+    showTopTitleChip = true
+  )
+  StudioToolDock(
+    modifier = Modifier
+      .align(dockAlignment)
+      .zIndex(30f)
+      .alpha(chromeAlpha),
+    dockPosition = dockPosition,
+    activeToolLabel = when (activeCanvasTool) {
+      ActiveCanvasTool.VISIBLE_ERASER -> "ডাস্টার"
+      ActiveCanvasTool.FLOOD_FILL -> "বালতি"
+      ActiveCanvasTool.LASSO_FILL -> "ল্যাসো"
+      ActiveCanvasTool.GRADIENT_FILL -> "গ্রেড"
+      else -> if (activePencil.code.startsWith("custom_")) activePencil.name.take(6) else activePencil.code
+    },
+    brushColor = brushColor,
+    brushSize = brushSize,
+    isEraser = isEraser,
+    isLayerPanelOpen = isLayerPanelOpen,
+    layersCount = layersCount,
+    isMoreOpen = isMoreOpen,
+    isColorOpen = isColorOpen,
+    isSizeOpen = isSizeOpen,
+    onBrushClick = callbacks::onBrushClick,
+    onEraserClick = callbacks::onEraserClick,
+    onEraserLongClick = callbacks::onEraserLongClick,
+    onColorClick = callbacks::onColorClick,
+    onSizeClick = callbacks::onSizeClick,
+    onLayersClick = callbacks::onLayersClick,
+    onMoreClick = callbacks::onMoreClick
+  )
+  if (autoHideActive) {
+    com.example.ui.AutoHideFloatingPill(
+      isEraser = isEraser,
+      brushColor = brushColor,
+      brushSize = brushSize,
+      onRestoreChrome = callbacks::onRestoreChrome,
+      onUndo = onUndo,
+      modifier = Modifier
+        .align(Alignment.BottomCenter)
+        .padding(bottom = 14.dp)
+        .zIndex(32f)
+    )
+  }
+}
+
+@Composable
+private fun TakesSectionHost(
+  context: android.content.Context,
+  coroutineScope: kotlinx.coroutines.CoroutineScope,
+  takeRepository: TakeRepository,
+  currentDraftId: String,
+  currentDraftTitle: String,
+  takes: List<RecordingTakeMeta>,
+  isTakesSheetOpen: Boolean,
+  appendSession: AppendSessionState?,
+  activeExportTakeContext: ActiveExportTakeContext?,
+  pendingAppendSafetyTarget: RecordingTakePayload?,
+  pendingAppendGapTarget: RecordingTakePayload?,
+  refreshDraftTakes: (Boolean) -> Unit,
+  startAppendSession: (RecordingTakePayload, Long) -> Unit,
+  callbacks: TakesSectionCallbacks
+) {
+  TakesModalsHost(
+    isTakesSheetOpen = isTakesSheetOpen,
+    draftTitle = currentDraftTitle,
+    takes = takes,
+    activeAppendTakeId = appendSession?.takeId,
+    pendingAppendSafetyTarget = pendingAppendSafetyTarget,
+    pendingAppendGapTarget = pendingAppendGapTarget,
+    onContinueTake = { takeMeta, isNewest ->
+      coroutineScope.launch {
+        val payload = takeRepository.loadTake(currentDraftId, takeMeta.id)
+        if (payload == null) {
+          refreshDraftTakes(false)
+          Toast.makeText(context, "এই টেকের ডেটা পড়া যায়নি", Toast.LENGTH_SHORT).show()
+        } else {
+          callbacks.onSetTakesSheetOpen(false)
+          if (takeMeta.hasBeenExported || !isNewest) callbacks.onSetAppendSafetyTarget(payload) else callbacks.onSetAppendGapTarget(payload)
+        }
+      }
+    },
+    onDuplicateTake = { takeMeta ->
+      coroutineScope.launch {
+        val copy = takeRepository.duplicateTake(currentDraftId, takeMeta.id)
+        refreshDraftTakes(false)
+        Toast.makeText(context, if (copy != null) "কপি হয়েছে: ${copy.name}" else "টেক কপি করা যায়নি", Toast.LENGTH_SHORT).show()
+      }
+    },
+    onExportTake = { takeMeta ->
+      coroutineScope.launch {
+        val payload = takeRepository.loadTake(currentDraftId, takeMeta.id)
+        if (payload == null) {
+          refreshDraftTakes(false)
+          Toast.makeText(context, "এই টেকের ডেটা পড়া যায়নি", Toast.LENGTH_SHORT).show()
+        } else {
+          val recName = payload.layersSnapshot.find { it.id == payload.recTargetLayerId }?.name ?: payload.meta.name
+          callbacks.onSetActiveExportTakeContext(
+            ActiveExportTakeContext(
+              draftId = currentDraftId,
+              takeId = payload.meta.id,
+              takeName = payload.meta.name,
+              layerName = recName,
+              canvasSize = payload.canvasSize,
+              canvasColor = payload.canvasBackgroundColor,
+              paperTexture = payload.paperTexture,
+              layers = payload.layersSnapshot,
+              strokes = payload.recordedStrokes,
+              timelineEvents = payload.timelineEvents,
+              boardConfig = payload.boardConfig?.deepCopy()
+            )
+          )
+          callbacks.onSetTakesSheetOpen(false)
+          callbacks.onOpenCreator()
+        }
+      }
+    },
+    onRenameTake = { takeMeta, newName ->
+      coroutineScope.launch {
+        if (takeRepository.renameTake(currentDraftId, takeMeta.id, newName)) {
+          refreshDraftTakes(false)
+          if (activeExportTakeContext?.takeId == takeMeta.id) {
+            callbacks.onSetActiveExportTakeContext(activeExportTakeContext.copy(takeName = newName.trim()))
+          }
+          if (appendSession?.takeId == takeMeta.id) {
+            callbacks.onSetAppendSession(appendSession.copy(takeName = newName.trim()))
+          }
+        }
+      }
+    },
+    onDeleteTake = { takeMeta ->
+      if (appendSession?.takeId == takeMeta.id) {
+        Toast.makeText(context, "এই টেকে এখন আঁকা হচ্ছে—আগে 'সম্পন্ন' বা 'বাতিল' করুন", Toast.LENGTH_SHORT).show()
+      } else {
+        coroutineScope.launch {
+          takeRepository.deleteTake(currentDraftId, takeMeta.id)
+          if (activeExportTakeContext?.takeId == takeMeta.id) callbacks.onSetActiveExportTakeContext(null)
+          refreshDraftTakes(false)
+          Toast.makeText(context, "টেক মুছে ফেলা হয়েছে", Toast.LENGTH_SHORT).show()
+        }
+      }
+    },
+    onDismissTakesSheet = { callbacks.onSetTakesSheetOpen(false) },
+    onDuplicateAndAppend = { target ->
+      callbacks.onSetAppendSafetyTarget(null)
+      coroutineScope.launch {
+        val dupMeta = takeRepository.duplicateTake(currentDraftId, target.meta.id)
+        val dupPayload = dupMeta?.let { takeRepository.loadTake(currentDraftId, it.id) }
+        refreshDraftTakes(false)
+        if (dupPayload != null) callbacks.onSetAppendGapTarget(dupPayload) else Toast.makeText(context, "কপি তৈরি করা যায়নি", Toast.LENGTH_SHORT).show()
+      }
+    },
+    onAppendDirectly = { target ->
+      callbacks.onSetAppendSafetyTarget(null)
+      callbacks.onSetAppendGapTarget(target)
+    },
+    onDismissAppendSafety = { callbacks.onSetAppendSafetyTarget(null) },
+    onSelectAppendGap = { target, gapMs -> startAppendSession(target, gapMs) },
+    onDismissAppendGap = { callbacks.onSetAppendGapTarget(null) }
+  )
+}
+
+private fun reloadRestoredSettings(
+  context: android.content.Context,
+  onLiveSound: (Boolean) -> Unit,
+  onPredictive: (Boolean) -> Unit,
+  onFavBrushes: (List<String>) -> Unit,
+  onRecentBrushes: (List<String>) -> Unit,
+  onCustomBrushes: (List<com.example.model.CustomBrushPreset>) -> Unit,
+  onFavGradients: (List<com.example.model.FavoriteGradientPreset>) -> Unit,
+  onPalettes: (List<com.example.model.ColorPalette>) -> Unit,
+  onGestures: (GestureSettings) -> Unit,
+  onUiCustom: (UiCustomizationSettings) -> Unit,
+  recentColors: MutableList<Color>
+) {
+  onLiveSound(StudioPreferences.loadLiveCanvasSoundEnabled(context))
+  onPredictive(StudioPreferences.loadPredictiveStrokeEnabled(context))
+  onFavBrushes(CustomBrushManager.loadFavoriteCodes(context))
+  onRecentBrushes(CustomBrushManager.loadRecentCodes(context))
+  onCustomBrushes(CustomBrushManager.loadCustomBrushes(context))
+  onFavGradients(CustomBrushManager.loadFavoriteGradients(context))
+  onPalettes(ColorPaletteManager.loadPalettes(context))
+  onGestures(StudioPreferences.loadGestureSettings(context))
+  onUiCustom(StudioPreferences.loadUiCustomization(context))
+  recentColors.clear()
+  recentColors.addAll(StudioPreferences.loadRecentColors(context).map { Color(it) })
+  Toast.makeText(context, "সেটিংস সফলভাবে রিস্টোর হয়েছে", Toast.LENGTH_SHORT).show()
 }
 

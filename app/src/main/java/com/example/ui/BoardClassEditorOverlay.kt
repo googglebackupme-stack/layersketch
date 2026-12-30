@@ -54,27 +54,30 @@ fun BoardClassDrawOverlay(
     onOpenTitleEditor: () -> Unit,
     onOpenPageManager: () -> Unit,
     onOpenVoiceSubtitles: () -> Unit,
-    onBoardUpdated: (BoardLessonConfig, newCanvasStrokes: List<PencilStroke>?, toastMessage: String?) -> Unit
+    onBoardUpdated: (BoardLessonConfig, newCanvasStrokes: List<PencilStroke>?, toastMessage: String?) -> Unit,
+    showTopTitleChip: Boolean = true
 ) {
     if (boardConfig == null || !boardConfig.isActiveBoardClass) return
 
-    androidx.compose.material3.Surface(
-        onClick = onOpenTitleEditor,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
-        color = androidx.compose.ui.graphics.Color(boardConfig.template.boardSurfaceColorArgb).copy(alpha = 0.92f),
-        border = androidx.compose.foundation.BorderStroke(1.dp, AkibukiColors.LightBorder),
-        modifier = topModifier
-            .testTag("board_top_title_chip")
-    ) {
-        Text(
-            text = "${boardConfig.effectiveSeriesTitle()}  •  ${boardConfig.toPageIndicatorText()}",
-            fontFamily = HindSiliguri,
-            fontWeight = FontWeight.Bold,
-            fontSize = 12.sp,
-            color = if (boardConfig.template.isDarkSurface) androidx.compose.ui.graphics.Color(0xFFFAF6EA) else AkibukiColors.LightInk,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-        )
+    if (showTopTitleChip) {
+        androidx.compose.material3.Surface(
+            onClick = onOpenTitleEditor,
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+            color = androidx.compose.ui.graphics.Color(boardConfig.template.boardSurfaceColorArgb).copy(alpha = 0.92f),
+            border = androidx.compose.foundation.BorderStroke(1.dp, AkibukiColors.LightBorder),
+            modifier = topModifier
+                .testTag("board_top_title_chip")
+        ) {
+            Text(
+                text = "${boardConfig.effectiveSeriesTitle()}  •  ${boardConfig.toPageIndicatorText()}",
+                fontFamily = HindSiliguri,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+                color = if (boardConfig.template.isDarkSurface) androidx.compose.ui.graphics.Color(0xFFFAF6EA) else AkibukiColors.LightInk,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+            )
+        }
     }
 
     BoardPagesBar(

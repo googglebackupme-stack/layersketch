@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,6 +36,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Pause
@@ -541,49 +543,43 @@ fun CreatorStudioScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
         horizontalAlignment = Alignment.CenterHorizontally
       ) {
-        // 1. Header ("আঁকিবুঁকি" + format chips Reels / Shorts / YouTube)
+        // 1. Header ("আঁকায় ফিরুন" + "আঁকিবুঁকি" + takes/format chips)
         item {
           Row(
-            modifier = Modifier.fillMaxWidth().widthIn(max = 600.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .widthIn(max = 600.dp)
+              .padding(bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
           ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(10.dp)
+            Surface(
+              onClick = onSelectDraw,
+              shape = RoundedCornerShape(24.dp),
+              color = AkibukiColors.DarkSurfaceElevated,
+              border = BorderStroke(1.dp, AkibukiColors.DarkBorder),
+              modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("creator_back_to_draw_btn")
             ) {
-              Box(
-                modifier = Modifier
-                  .size(40.dp)
-                  .clip(RoundedCornerShape(12.dp))
-                  .background(AkibukiColors.DarkAmberContainer)
-                  .border(1.dp, AkibukiColors.DarkAmber.copy(alpha = 0.5f), RoundedCornerShape(12.dp)),
-                contentAlignment = Alignment.Center
+              Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
               ) {
-                Text(
-                  text = "আ",
-                  fontFamily = HindSiliguri,
-                  fontSize = 20.sp,
-                  fontWeight = FontWeight.Bold,
-                  color = AkibukiColors.DarkAmber
+                Icon(
+                  imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                  contentDescription = null,
+                  tint = AkibukiColors.DarkText,
+                  modifier = Modifier.size(18.dp)
                 )
-              }
-              Column {
                 Text(
-                  text = "আঁকিবুঁকি",
+                  text = "আঁকায় ফিরুন",
                   fontFamily = HindSiliguri,
-                  fontSize = 20.sp,
+                  fontSize = 13.sp,
                   fontWeight = FontWeight.Bold,
                   color = AkibukiColors.DarkText,
-                  lineHeight = 24.sp
-                )
-                Text(
-                  text = "$draftTitle • ${toBanglaDigits(effectiveStrokes.size)} স্ট্রোক",
-                  fontFamily = HindSiliguri,
-                  fontSize = 11.sp,
-                  color = AkibukiColors.DarkSecondary,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis
+                  maxLines = 1
                 )
               }
             }
@@ -594,19 +590,65 @@ fun CreatorStudioScreen(
                 shape = RoundedCornerShape(12.dp),
                 color = AkibukiColors.DarkSurfaceElevated,
                 border = BorderStroke(1.dp, AkibukiColors.DarkAmber.copy(alpha = 0.55f)),
-                modifier = Modifier.testTag("creator_takes_btn")
+                modifier = Modifier
+                  .heightIn(min = 48.dp)
+                  .testTag("creator_takes_btn")
               ) {
-                Text(
-                  text = if (takesCount > 0) "রেকর্ডিং (${toBanglaDigits(takesCount)})" else "রেকর্ডিং",
-                  fontFamily = HindSiliguri,
-                  fontSize = 11.sp,
-                  fontWeight = FontWeight.Bold,
-                  color = AkibukiColors.DarkAmber,
-                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                )
+                Box(
+                  contentAlignment = Alignment.Center,
+                  modifier = Modifier.padding(horizontal = 12.dp)
+                ) {
+                  Text(
+                    text = if (takesCount > 0) "রেকর্ডিং (${toBanglaDigits(takesCount)})" else "রেকর্ডিং",
+                    fontFamily = HindSiliguri,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AkibukiColors.DarkAmber
+                  )
+                }
               }
               val isWide = ratioLabel == "16:9"
               FormatStatusPill(label = "Reels", active = !isWide)
+            }
+          }
+          Row(
+            modifier = Modifier.fillMaxWidth().widthIn(max = 600.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            Box(
+              modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(AkibukiColors.DarkAmberContainer)
+                .border(1.dp, AkibukiColors.DarkAmber.copy(alpha = 0.5f), RoundedCornerShape(12.dp)),
+              contentAlignment = Alignment.Center
+            ) {
+              Text(
+                text = "আ",
+                fontFamily = HindSiliguri,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = AkibukiColors.DarkAmber
+              )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "আঁকিবুঁকি",
+                fontFamily = HindSiliguri,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Bold,
+                color = AkibukiColors.DarkText,
+                lineHeight = 23.sp
+              )
+              Text(
+                text = "$draftTitle • ${toBanglaDigits(effectiveStrokes.size)} স্ট্রোক",
+                fontFamily = HindSiliguri,
+                fontSize = 11.sp,
+                color = AkibukiColors.DarkSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+              )
             }
           }
           if (!activeTakeLabel.isNullOrBlank()) {
